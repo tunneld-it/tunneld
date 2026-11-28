@@ -796,6 +796,7 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 		run.WithPiped(piped),
 		run.WithHint(hint),
 		run.WithAuth(b.auth),
+		run.WithReadyOnConnect(os.Getenv(v1.ReadyOnConnectEnv) == "true"),
 	)
 }
 

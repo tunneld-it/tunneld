@@ -3266,7 +3266,13 @@ func TestARunEndsWithItsPrograms(t *testing.T) {
 			}
 			h.attacher.exited = make(chan []int, 1)
 			h.cache.onSave = func() { h.attacher.exited <- tc.codes }
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			// A run still up is only seen by the deadline passing. One that
+			// should end gets long enough that a slow start cannot reach it.
+			deadline := 30 * time.Second
+			if tc.want < 0 {
+				deadline = time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), deadline)
 			defer cancel()
 
 			err := h.run(t, ctx, "--multiview=false")
@@ -4455,4 +4461,71 @@ func urlsOf(origins v1.Origins) []*url.URL {
 		out[i] = all[i].URL()
 	}
 	return out
+}
+
+// connectingTunnel never passes the public address check: Ready never
+// delivers. once connects, or ends, as soon as it is given its origin.
+type connectingTunnel struct {
+	*fakeTunnel
+	once func()
+}
+
+func (c connectingTunnel) Ready() <-chan libtunnel.TunnelV1 { return make(chan libtunnel.TunnelV1) }
+func (c connectingTunnel) Hostname() string                 { return "name.localhost" }
+func (c connectingTunnel) WithLocalURL(u *url.URL) libtunnel.TunnelV1 {
+	c.fakeTunnel.WithLocalURL(u)
+	go c.once()
+	return c
+}
+
+// The fake's other builders answer the fake itself, which would drop the
+// overrides above, so each answers the wrapper.
+func (c connectingTunnel) WithToken(s string) libtunnel.TunnelV1 { c.fakeTunnel.WithToken(s); return c }
+func (c connectingTunnel) WithHeader(k, v string) libtunnel.TunnelV1 {
+	c.fakeTunnel.WithHeader(k, v)
+	return c
+}
+func (c connectingTunnel) WithContext(ctx context.Context) libtunnel.TunnelV1 {
+	c.fakeTunnel.WithContext(ctx)
+	return c
+}
+func (c connectingTunnel) WithEventListener(fn func(libtunnel.Event)) libtunnel.TunnelV1 {
+	c.fakeTunnel.WithEventListener(fn)
+	return c
+}
+func (c connectingTunnel) WithLogger(*slog.Logger) libtunnel.TunnelV1 { return c }
+
+func TestReadyOnConnect(t *testing.T) {
+	for name, connects := range map[string]bool{"up at the first connection": true, "ended before one": false} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan libtunnel.TunnelV1, 1)}
+			refused := errors.New("refused")
+			tun := connectingTunnel{fakeTunnel: fake}
+			tun.once = func() {
+				if connects {
+					fake.listen(libtunnel.Event{Kind: libtunnel.EventHostnameReady})
+				} else {
+					fake.Cancel(refused)
+				}
+			}
+			h := newRunHarness(t, fake, "http://localhost:3000")
+			t.Setenv(v1.ReadyOnConnectEnv, "true")
+			WithTunnelFactory(func(string) libtunnel.TunnelV1 { return tun })(h.b)
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			saved := false
+			h.cache.onSave = func() { saved = true; cancel() }
+
+			err := h.run(t, ctx)
+			if connects && (err != nil || !saved) {
+				t.Fatalf("run() = %v, saved %v; want a run that came up", err, saved)
+			}
+			if !connects && (!errors.Is(err, refused) || saved) {
+				t.Fatalf("run() = %v, saved %v; want %v", err, saved, refused)
+			}
+			if slices.Contains(h.order, "url") {
+				t.Errorf("URL was asked, which waits for the public address: %v", h.order)
+			}
+		})
+	}
 }
