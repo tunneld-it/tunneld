@@ -3266,7 +3266,13 @@ func TestARunEndsWithItsPrograms(t *testing.T) {
 			}
 			h.attacher.exited = make(chan []int, 1)
 			h.cache.onSave = func() { h.attacher.exited <- tc.codes }
-			ctx, cancel := context.WithTimeout(t.Context(), time.Second)
+			// A run still up is only seen by the deadline passing. One that
+			// should end gets long enough that a slow start cannot reach it.
+			deadline := 30 * time.Second
+			if tc.want < 0 {
+				deadline = time.Second
+			}
+			ctx, cancel := context.WithTimeout(t.Context(), deadline)
 			defer cancel()
 
 			err := h.run(t, ctx, "--multiview=false")
