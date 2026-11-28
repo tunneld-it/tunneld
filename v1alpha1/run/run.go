@@ -108,6 +108,8 @@ type RunImpl struct {
 	screen console.Screen
 	// auth is the tunnel's gate, read at every mint.
 	auth auth.Auth
+	// readyOnConnect takes a tunnel as up at its first edge connection.
+	readyOnConnect bool
 }
 
 // New returns a RunImpl configured by opts: a logger that discards, a spinner
@@ -124,6 +126,10 @@ func WithSpec(spec string) Option { return func(r *RunImpl) { r.spec = spec } }
 func WithTunnel(from func(spec string) libtunnel.TunnelV1) Option {
 	return func(r *RunImpl) { r.tunnel = from }
 }
+
+// WithReadyOnConnect takes a tunnel as up once an edge connection registers,
+// rather than once its public address answers from here.
+func WithReadyOnConnect(on bool) Option { return func(r *RunImpl) { r.readyOnConnect = on } }
 
 // WithToken sets the mint's credential; "" mints anonymously.
 func WithToken(token string) Option { return func(r *RunImpl) { r.token = token } }
@@ -274,11 +280,11 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 
 	spec := run.spec
 	for {
-		tun, stop := run.mint(ctx, spec)
+		tun, connected, stop := run.mint(ctx, spec)
 		mu.Lock()
 		live = tun
 		mu.Unlock()
-		saved, err := run.up(ctx, tun)
+		saved, err := run.up(ctx, tun, connected)
 		if err != nil {
 			stop()
 			return err
@@ -304,8 +310,8 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 
 // mint makes spec into the run's tunnel — the stop that ends it and nothing
 // else alongside — and hands it back before it is up: up is what waits for
-// that.
-func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, context.CancelFunc) {
+// that. connected closes once an edge connection has registered.
+func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, <-chan struct{}, context.CancelFunc) {
 	log, token, local := r.log, r.token, r.local
 
 	// Events: the tunnel's lifecycle, logged. Nothing is decided here any
@@ -315,8 +321,14 @@ func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, co
 	// carries it, and wait returns it. There used to
 	// be a counter here folding gone verdicts into that decision, from when
 	// libtunnel only reported and never acted.
+	connected := make(chan struct{})
+	var once sync.Once
 	listen := func(e libtunnel.Event) {
 		log.Debug("received event", "e", e)
+		// libtunnel's name for its first edge connection; it checks no name.
+		if e.Kind == ltv1.EventHostnameReady {
+			once.Do(func() { close(connected) })
+		}
 	}
 
 	// What the cache has is what the mint is hinted with, and nothing when it
@@ -351,7 +363,7 @@ func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, co
 		// One address, whatever the run exposes: which origin a request
 		// reaches is decided in front of them, by the router.
 		WithLocalURL(local)
-	return tun, stop
+	return tun, connected, stop
 }
 
 // up waits for tun to come up and puts it in front of everybody: the addresses
@@ -359,9 +371,24 @@ func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, co
 // the provider's messages learned, the browser or the console opened, the spec
 // saved, a waiting launcher handed back, the stop hint. It answers with the
 // spec it saved; a tunnel that never comes up is the error.
-func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1) (string, error) {
+func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-chan struct{}) (string, error) {
 	cmd, log, origins, attached, spec := r.cmd, r.log, r.current, r.attached, r.cache
 	stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
+
+	// Taken as up at the first connection, the wait ends there, or with the
+	// tunnel.
+	var settled chan struct{}
+	if r.readyOnConnect {
+		settled = make(chan struct{})
+		go func() {
+			defer close(settled)
+			select {
+			case <-connected:
+			case <-tun.Done():
+			case <-ctx.Done():
+			}
+		}()
+	}
 
 	// Something turning, because the wait below is the long one: minting,
 	// dialing the edge, and the public URL answering from here, which is
@@ -385,14 +412,24 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1) (string, error
 	// Not while a frame an earlier tunnel drew is up: the console is the
 	// frame's, and a spinner there animates over it.
 	if (display.IsInteractive(cmd) || r.piped) && r.spinner && !r.silent && r.screen == nil {
-		console.Loading(stderr, tun.Ready(), "Creating tunnel...")
+		if settled != nil {
+			console.Loading(stderr, settled, "Creating tunnel...")
+		} else {
+			console.Loading(stderr, tun.Ready(), "Creating tunnel...")
+		}
 	}
 
 	// URL blocks until the public URL is verified to work from here — the
 	// edge's route registered and answering, which is the moment an address
 	// is worth handing to anybody — and is nil if the tunnel, or the context
 	// this run gave it, ends first. Err is why.
-	public := tun.URL()
+	var public *url.URL
+	if settled == nil {
+		public = tun.URL()
+	} else if <-settled; tun.Err() == nil && ctx.Err() == nil {
+		// What URL answers, without its wait.
+		public = &url.URL{Scheme: "https", Host: tun.Hostname(), Path: "/"}
+	}
 	if public == nil {
 		return "", cmp.Or(tun.Err(), ctx.Err(), v1.ErrNotReady)
 	}

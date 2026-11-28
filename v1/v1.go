@@ -228,6 +228,13 @@ const (
 	// DefaultProvider.
 	ProviderEnv = "TUNNELD_PROVIDER"
 
+	// ReadyOnConnectEnv, set to "true", has a run take its tunnel as up once an
+	// edge connection registers, without waiting for the public address to
+	// answer from this machine. For a provider whose addresses this machine
+	// cannot reach: elsewhere an address announced this early may not work yet.
+	// Internal: not a flag.
+	ReadyOnConnectEnv = "TUNNELD_READY_ON_CONNECT"
+
 	// NoCacheEnv turns the spec cache off — the mirror of --no-cache, which
 	// beats it. Any value strconv.ParseBool reads as true turns it off; unset
 	// or false leaves it on.
