@@ -5,14 +5,14 @@ package wait
 
 import (
 	"context"
-	"time"
-
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool/output"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"go.opentelemetry.io/otel/attribute"
+	"time"
 )
 
 // Tool is terminal_wait.
@@ -21,7 +21,7 @@ var Tool = tool.New(sdk.Tool{
 	Title:       "Wait for a terminal's output",
 	Description: "terminal_read on this machine, once until matches, the program falls quiet for idle_ms, or timeout_ms passes. Needs the scope of the origin's scheme: tunnel:exec for a program.",
 	Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
-}, run())
+}, run(), tool.Attributes[In, types.Reply]{Args: In.attributes, Result: types.Reply.Attributes})
 
 // In is what terminal_wait takes.
 type In struct {
@@ -50,4 +50,13 @@ func run() tool.RunFunc[In, types.Reply] {
 		c.Logged(ctx, "terminal_wait", "read", start)
 		return nil, reply, nil
 	}
+}
+
+// attributes is what a terminal_wait span says of in: the terminal, whether
+// it reads from a cursor, and what the wait is for.
+func (in In) attributes() []attribute.KeyValue {
+	return append([]attribute.KeyValue{
+		attribute.String("tunneld.terminal.url", in.URL),
+		attribute.Bool("tunneld.cursor.given", in.Cursor != ""),
+	}, in.For.Attributes()...)
 }

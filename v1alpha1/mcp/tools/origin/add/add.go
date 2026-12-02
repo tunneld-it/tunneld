@@ -5,9 +5,6 @@ package add
 import (
 	"context"
 	"errors"
-	"net/http"
-	"time"
-
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	v1types "github.com/tunnel-pizza/tunneld/v1/types"
@@ -17,7 +14,10 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"go.opentelemetry.io/otel/attribute"
 	"golang.org/x/net/http/httpguts"
+	"net/http"
+	"time"
 )
 
 // Tool is origin_add.
@@ -28,7 +28,7 @@ var Tool = tool.New(sdk.Tool{
 	// Adds an origin, starting a program or attaching a container, and takes
 	// nothing away.
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(false), OpenWorldHint: new(true)},
-}, run())
+}, run(), tool.Attributes[In, types.Origin]{Args: In.attributes, Result: types.Origin.Attributes})
 
 // In is what origin_add takes.
 type In struct {
@@ -102,9 +102,9 @@ func run() tool.RunFunc[In, types.Origin] {
 				return refuse(refusals.Fixed("origin_add"))
 			}
 			if origin.Scheme == v1.ExecScheme {
-				tool.Progress(ctx, "Starting the program")
+				tool.Event(ctx, "Starting the program")
 			} else {
-				tool.Progress(ctx, "Attaching the container")
+				tool.Event(ctx, "Attaching the container")
 			}
 			var err error
 			if added, err = c.Attached.Add(origin); err != nil {
@@ -131,4 +131,10 @@ func run() tool.RunFunc[In, types.Origin] {
 			Session: v1types.Session{Origin: added, Address: tool.Address(machine.Tunnel, added.Index, c.Origins.Len())},
 		}, nil
 	}
+}
+
+// attributes is what an origin_add span says of in: how many headers, never
+// their values, and never the origin, whose program arguments may be secret.
+func (in In) attributes() []attribute.KeyValue {
+	return []attribute.KeyValue{attribute.Int("tunneld.headers.count", len(in.Headers))}
 }

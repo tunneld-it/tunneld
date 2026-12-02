@@ -363,20 +363,40 @@ sign-in shares it, so an agent that may share a terminal with another
 passes back the `cursor` each answer gives, which reads from where it says
 whatever the position.
 
-**Progress.** A call whose client passes `_meta.progressToken` is sent
-`notifications/progress` while it runs, and a call without one gets none.
-The notifications are:
-- What the tool is doing, once it has held for a second: "Waiting for the
-  command to end", "Waiting for the output to match until", "Waiting for the
-  program to fall quiet", "Starting the program", "Attaching the container".
-  A call done within that second is sent nothing.
-- After five seconds with nothing sent, the same again with how long the
-  call has run ("Waiting for the command to end, 6s").
+**Progress, and traces.** Every call is an OpenTelemetry span,
+`tools/call <tool>`, of kind server, continuing the trace its HTTP request
+names in `traceparent` (and `tracestate`); over stdio it starts its own. The
+span carries:
+- `mcp.method.name`, `gen_ai.operation.name` (`execute_tool`) and
+  `gen_ai.tool.name`;
+- `tunneld.auth.by` (`stdio`, `secret` or `token`), and for a token its
+  `tunneld.auth.sub` and `tunneld.auth.act`;
+- the tool's own `tunneld.*` attributes, each listed by hand, so a span never
+  carries a command's arguments, a file's contents, a header's value, an
+  origin's program arguments or a program's output. `terminal_exec` records a
+  command line's first word and how many follow it, and nothing when the
+  first word is an assignment (`VAR=value`);
+- an event for what the tool waited on ("Waiting for the command to end",
+  "Starting the program", ...), and an error status for a refusal or a
+  failure.
 
-`progress` counts up from 1, there is no `total`, and `_meta` names the tool
-as `tunneld.it/tool`. A message is always one of tunneld's own, never a
-program's output or a call's arguments. Every notification goes out before
-the answer, and one that fails to send is dropped, never the call.
+A call whose client passes `_meta.progressToken` is sent
+`notifications/progress` every five seconds while it runs, whatever happens,
+and once more as it ends, before the answer. The message is one of a few
+words in turn, from a random one: "Digging...", "Shoveling...",
+"Tunneling...", "Burrowing...", "Excavating...". `progress` counts up from 1,
+with no `total`. `_meta` names the tool as `tunneld.it/tool` and, in
+`otlp.tunneld.it/traces`, carries every span of the call that ended since the
+notification before, as an OTLP/JSON `ExportTraceServiceRequest` in a string.
+`otlp.tunneld.it/logs` carries, the same way as an `ExportLogsServiceRequest`,
+the records at info and above logged with the call's context, each under
+the call's trace and span: today that is the call's own line, `mcp: call`,
+with the tool, the token's `sub` and `act`, how the call ended and how long
+it took. A record logged without the call's context, as tunneld's others
+are, stays in the run's own log, since one can carry an origin's arguments.
+Each key is there only when it has something. The call's own span and line
+are in the last notification. A call without a token is sent none,
+and a notification that fails to send is dropped, never the call.
 
 **Refusals, as data.** A tool error tunneld refuses a call with is texts
 for the model to read, what went wrong and then what to do, and, in

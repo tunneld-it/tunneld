@@ -30,7 +30,7 @@ type out struct {
 var echo = tool.New(sdk.Tool{Name: "echo", Description: "echo"}, func(c tool.Context, ctx context.Context, _ *sdk.CallToolRequest, i in) (*sdk.CallToolResult, out, error) {
 	access, _ := auth.AccessOf(ctx)
 	return nil, out{Said: i.Say, Who: access.Sub, Origins: len(c.All())}, nil
-})
+}, tool.Attributes[in, out]{})
 
 // TestCall pins Call: the tool runs over HTTP with the Context it is given
 // and the access on the request, and the answer comes back as sent.

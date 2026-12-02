@@ -12,6 +12,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Waits stay short: the relay holds one request per call, and the edge ends
@@ -64,11 +65,11 @@ func Wait(c tool.Context, ctx context.Context, name string, term attach.Terminal
 	}
 	switch {
 	case watching:
-		tool.Progress(ctx, "Waiting for the command to end")
+		tool.Event(ctx, "Waiting for the command to end")
 	case until != nil:
-		tool.Progress(ctx, "Waiting for the output to match until")
+		tool.Event(ctx, "Waiting for the output to match until")
 	default:
-		tool.Progress(ctx, "Waiting for the program to fall quiet")
+		tool.Event(ctx, "Waiting for the program to fall quiet")
 	}
 	waiting, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -103,4 +104,17 @@ func Wait(c tool.Context, ctx context.Context, name string, term attach.Terminal
 	}
 	reply.Text, reply.Truncated = tool.Capped(reply.Text)
 	return reply, nil
+}
+
+// Attributes is what a span says of a wait asked for w: whether until is
+// set, never the pattern, and the idle and timeout given.
+func (w For) Attributes() []attribute.KeyValue {
+	kv := []attribute.KeyValue{
+		attribute.Bool("tunneld.wait.until", w.Until != ""),
+		attribute.Int("tunneld.wait.timeout_ms", w.TimeoutMs),
+	}
+	if w.IdleMs != nil {
+		kv = append(kv, attribute.Int("tunneld.wait.idle_ms", *w.IdleMs))
+	}
+	return kv
 }

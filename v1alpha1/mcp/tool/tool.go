@@ -6,6 +6,7 @@ package tool
 
 import (
 	"context"
+	"log/slog"
 	"strconv"
 	"time"
 	"unicode/utf8"
@@ -18,6 +19,9 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Context is the run a tool reads: its origins, nil when it was given none,
@@ -41,16 +45,58 @@ type Tool struct {
 // and its input, answering a tool error, or the output.
 type RunFunc[In, Out any] func(Context, context.Context, *sdk.CallToolRequest, In) (*sdk.CallToolResult, Out, error)
 
-// New is the tool def, run by run with the run's Context. In and Out are
-// what the SDK infers the input and output schemas from. A call whose client
-// asked for progress is told it, what run says through Progress.
-func New[In, Out any](def sdk.Tool, run RunFunc[In, Out]) Tool {
+// New is the tool def, run by run with the run's Context, its span carrying
+// attrs. In and Out are what the SDK infers the input and output schemas
+// from.
+//
+// Every call is a span, tools/call and the tool's name, continuing the trace
+// its HTTP request named: who called, then attrs, an error status for a tool
+// error or a Go one, and what run marked with Event. A call whose client
+// asked for progress is sent it, the spans with it, and the records logged
+// with its context.
+func New[In, Out any](def sdk.Tool, run RunFunc[In, Out], attrs Attributes[In, Out]) Tool {
 	return Tool{Tool: def, add: func(s *sdk.Server, c Context) {
+		if c.Log != nil {
+			c.Log = slog.New(logs{Handler: c.Log.Handler()})
+		}
 		listed := def
 		sdk.AddTool(s, &listed, func(ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
-			p, ctx := startProgress(ctx, req, def.Name)
-			defer p.close()
-			return run(c, ctx, req, in)
+			by := "secret"
+			called := []attribute.KeyValue{
+				attribute.String("mcp.method.name", "tools/call"),
+				attribute.String("gen_ai.operation.name", "execute_tool"),
+				attribute.String("gen_ai.tool.name", def.Name),
+			}
+			if access, byToken := auth.AccessOf(ctx); Stdio(req) {
+				by = "stdio"
+			} else if byToken {
+				by = "token"
+				called = append(called, attribute.String("tunneld.auth.sub", access.Sub))
+				if access.Actor != "" {
+					called = append(called, attribute.String("tunneld.auth.act", access.Actor))
+				}
+			}
+			called = append(called, attribute.String("tunneld.auth.by", by))
+			if attrs.Args != nil {
+				called = append(called, attrs.Args(in)...)
+			}
+			ctx, span := tracer.Start(parent(ctx, req), "tools/call "+def.Name, trace.WithSpanKind(trace.SpanKindServer), trace.WithAttributes(called...))
+			p := startProgress(ctx, req, def.Name, span)
+
+			res, out, err := run(c, ctx, req, in)
+			if attrs.Result != nil {
+				span.SetAttributes(attrs.Result(out)...)
+			}
+			switch {
+			case err != nil:
+				span.RecordError(err)
+				span.SetStatus(codes.Error, err.Error())
+			case res != nil && res.IsError:
+				span.SetStatus(codes.Error, "refused")
+			}
+			span.End()
+			p.close()
+			return res, out, err
 		})
 	}}
 }
@@ -160,7 +206,7 @@ func Capped(text string) (string, bool) {
 // answer.
 func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time) {
 	access, _ := auth.AccessOf(ctx)
-	c.Log.Info("mcp: call", "tool", tool, "sub", access.Sub, "actor", access.Actor, "ended", ended, "took", time.Since(start).Round(time.Millisecond))
+	c.Log.InfoContext(ctx, "mcp: call", "tool", tool, "sub", access.Sub, "actor", access.Actor, "ended", ended, "took", time.Since(start).Round(time.Millisecond))
 }
 
 // Address is origin i's public address on tunnel, a run of n origins: the
