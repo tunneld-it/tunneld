@@ -7,6 +7,7 @@ import (
 	v1types "github.com/tunnel-pizza/tunneld/v1/types"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
+	"go.opentelemetry.io/otel/attribute"
 )
 
 // Reply is what terminal_wait and terminal_exec answer: the output read, and
@@ -57,4 +58,88 @@ type Sessions struct {
 	Machine  v1types.Machine   `json:"machine"`
 	Sessions []v1types.Session `json:"sessions"`
 	Refusal  *refusals.Detail  `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
+}
+
+// Attributes is what a terminal_exec or terminal_wait span says of r: the
+// output's size, how the wait ended, and how the command, the program and a
+// refusal stood. Never the text.
+func (r Reply) Attributes() []attribute.KeyValue {
+	kv := []attribute.KeyValue{
+		attribute.Int("tunneld.output.bytes", len(r.Text)),
+		attribute.Bool("tunneld.output.dropped", r.Dropped),
+		attribute.Bool("tunneld.output.truncated", r.Truncated),
+		attribute.Bool("tunneld.wait.matched", r.Matched),
+		attribute.Bool("tunneld.wait.timed_out", r.TimedOut),
+	}
+	return append(append(append(kv, command(r.Command)...), program(r.Program)...), refusal(r.Refusal)...)
+}
+
+// Attributes is what a terminal_read span says of r.
+func (r Read) Attributes() []attribute.KeyValue {
+	kv := []attribute.KeyValue{
+		attribute.Int("tunneld.output.bytes", len(r.Text)),
+		attribute.Bool("tunneld.output.dropped", r.Dropped),
+		attribute.Bool("tunneld.output.truncated", r.Truncated),
+	}
+	return append(append(append(kv, command(r.Command)...), program(r.Program)...), refusal(r.Refusal)...)
+}
+
+// Attributes is what a terminal_screen span says of s: its size and whether
+// a full-screen program is up. Never its rows or title.
+func (s Screen) Attributes() []attribute.KeyValue {
+	return append([]attribute.KeyValue{
+		attribute.Int("tunneld.screen.width", s.Width),
+		attribute.Int("tunneld.screen.height", s.Height),
+		attribute.Bool("tunneld.screen.alt", s.AltScreen),
+	}, refusal(s.Refusal)...)
+}
+
+// Attributes is what a terminal_sessions span says of s: how many.
+func (s Sessions) Attributes() []attribute.KeyValue {
+	return append([]attribute.KeyValue{attribute.Int("tunneld.sessions.count", len(s.Sessions))}, refusal(s.Refusal)...)
+}
+
+// Attributes is what an origin_add or origin_remove span says of o: the
+// origin's index, scheme and ref, a program's path and never its arguments.
+func (o Origin) Attributes() []attribute.KeyValue {
+	if o.Refusal != nil {
+		return refusal(o.Refusal)
+	}
+	return []attribute.KeyValue{
+		attribute.Int("tunneld.origin.index", o.Session.Index),
+		attribute.String("tunneld.origin.scheme", string(o.Session.Scheme)),
+		attribute.String("tunneld.origin.ref", o.Session.Ref),
+	}
+}
+
+// command is how a command line stood, when there was one.
+func command(c *attach.Command) []attribute.KeyValue {
+	if c == nil || c.Running == nil {
+		return nil
+	}
+	kv := []attribute.KeyValue{attribute.Bool("tunneld.command.running", *c.Running)}
+	if c.ExitCode != nil {
+		kv = append(kv, attribute.Int("tunneld.command.exit_code", *c.ExitCode))
+	}
+	return kv
+}
+
+// program is how the terminal's program stood, for one that runs one.
+func program(p *attach.Program) []attribute.KeyValue {
+	if p == nil {
+		return nil
+	}
+	kv := []attribute.KeyValue{attribute.Bool("tunneld.program.exited", p.Exited)}
+	if p.ExitCode != nil {
+		kv = append(kv, attribute.Int("tunneld.program.exit_code", *p.ExitCode))
+	}
+	return kv
+}
+
+// refusal is why a call was refused, when it was: its code alone.
+func refusal(r *refusals.Detail) []attribute.KeyValue {
+	if r == nil {
+		return nil
+	}
+	return []attribute.KeyValue{attribute.String("tunneld.refusal.code", r.Code)}
 }

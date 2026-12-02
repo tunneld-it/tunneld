@@ -4,12 +4,12 @@ package screen
 
 import (
 	"context"
-	"time"
-
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"go.opentelemetry.io/otel/attribute"
+	"time"
 )
 
 // Tool is terminal_screen.
@@ -19,7 +19,7 @@ var Tool = tool.New(sdk.Tool{
 	Description: "What a terminal on this machine, at url, shows now: its size, visible rows, cursor and title, and whether a full-screen program is up. Needs the scope of the origin's scheme: tunnel:exec for a program.",
 	// Reads the screen and changes nothing, but a program is drawing it.
 	Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
-}, run())
+}, run(), tool.Attributes[In, types.Screen]{Args: In.attributes, Result: types.Screen.Attributes})
 
 // In is what terminal_screen takes.
 type In struct {
@@ -37,4 +37,9 @@ func run() tool.RunFunc[In, types.Screen] {
 		c.Logged(ctx, "terminal_screen", "read", start)
 		return nil, types.Screen{Screen: term.Screen()}, nil
 	}
+}
+
+// attributes is what a terminal_screen span says of in.
+func (in In) attributes() []attribute.KeyValue {
+	return []attribute.KeyValue{attribute.String("tunneld.terminal.url", in.URL)}
 }

@@ -2,110 +2,122 @@ package tool
 
 import (
 	"context"
-	"fmt"
+	"math/rand/v2"
 	"sync"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	sdktrace "go.opentelemetry.io/otel/sdk/trace"
+	"go.opentelemetry.io/otel/trace"
 )
 
-// How long an event waits for quiet before it is sent, and how long a call
-// goes with nothing sent before a heartbeat.
+// tick is how often a call's progress is sent; words is what it says, in
+// turn from a random one.
 var (
-	settle    = time.Second
-	heartbeat = 5 * time.Second
+	tick  = 5 * time.Second
+	words = []string{"Digging...", "Shoveling...", "Tunneling...", "Burrowing...", "Excavating..."}
 )
 
 // progress is one call's notifications/progress, for a client that asked
-// with a progress token: what a tool says it is doing, once it has said
-// nothing newer for settle, and after heartbeat with nothing sent, the same
-// again with how long the call has run. progress counts up from 1 with no
-// total; _meta names the tool. A send that fails is dropped, never the call.
-//
-// Every message is one a tool wrote, never a program's output or a call's
-// arguments.
+// with a progress token: one each tick, whatever happened, saying the next
+// word, and carrying in _meta the tool's name, every span of the call that
+// ended since the last and every record logged with its context, each as
+// OTLP/JSON. The last goes out once the call's span has ended, before its
+// answer, with whatever is left. progress counts
+// up from 1 with no total; a send that fails is dropped, never the call.
 type progress struct {
 	session *sdk.ServerSession
 	ctx     context.Context
 	token   any
 	tool    string
-	start   time.Time
+	first   int
+	stop    chan struct{}
+	done    chan struct{}
 
-	mu     sync.Mutex
-	n      float64
-	doing  string
-	event  *time.Timer
-	beat   *time.Timer
-	closed bool
+	mu      sync.Mutex
+	n       float64
+	spans   []sdktrace.ReadOnlySpan
+	records []record
+	closed  bool
 }
 
-// progressKey is where a call's progress rides its context.
-type progressKey struct{}
-
-// startProgress is the progress of the call req makes to tool, and ctx
-// carrying it; nil, and ctx as it is, when the client asked for none.
-func startProgress(ctx context.Context, req *sdk.CallToolRequest, tool string) (*progress, context.Context) {
+// startProgress is the progress of the call req makes to tool, whose span is
+// span; nil when the client asked for none.
+func startProgress(ctx context.Context, req *sdk.CallToolRequest, tool string, span trace.Span) *progress {
 	if req == nil || req.Session == nil || req.Params == nil || req.Params.GetProgressToken() == nil {
-		return nil, ctx
+		return nil
 	}
-	p := &progress{session: req.Session, ctx: ctx, token: req.Params.GetProgressToken(), tool: tool, start: time.Now(), doing: "Working"}
-	p.beat = time.AfterFunc(heartbeat, p.heartbeat)
-	return p, context.WithValue(ctx, progressKey{}, p)
+	p := &progress{
+		session: req.Session, ctx: ctx, token: req.Params.GetProgressToken(), tool: tool,
+		first: rand.IntN(len(words)), stop: make(chan struct{}), done: make(chan struct{}),
+	}
+	collected.watch(span, p)
+	go func() {
+		defer close(p.done)
+		t := time.NewTicker(tick)
+		defer t.Stop()
+		for {
+			select {
+			case <-t.C:
+				p.send()
+			case <-p.stop:
+				return
+			}
+		}
+	}()
+	return p
 }
 
-// Progress says what the call ctx carries is doing now, for a client that
-// asked to be told; nothing otherwise.
-func Progress(ctx context.Context, doing string) {
-	p, _ := ctx.Value(progressKey{}).(*progress)
-	if p == nil {
-		return
-	}
+// ended keeps span for the next send.
+func (p *progress) ended(span sdktrace.ReadOnlySpan) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.doing = doing
-	if p.event != nil {
-		p.event.Stop()
-	}
-	p.event = time.AfterFunc(settle, func() { p.send(doing) })
+	p.spans = append(p.spans, span)
 }
 
-// heartbeat sends what the call is doing with how long it has run.
-func (p *progress) heartbeat() {
+// logged keeps r for the next send.
+func (p *progress) logged(r record) {
 	p.mu.Lock()
-	doing := p.doing
-	p.mu.Unlock()
-	p.send(fmt.Sprintf("%s, %ds", doing, int(time.Since(p.start).Round(time.Second).Seconds())))
+	defer p.mu.Unlock()
+	p.records = append(p.records, r)
 }
 
-// send sends message, one at a time and none once the call has answered,
-// and puts the next heartbeat off.
-func (p *progress) send(message string) {
+// send sends the next word and what was kept since the last, one at a time
+// and none once the call has answered.
+func (p *progress) send() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	if p.closed {
 		return
 	}
+	meta := sdk.Meta{"tunneld.it/tool": p.tool}
+	if len(p.spans) > 0 {
+		meta["otlp.tunneld.it/traces"] = traces(p.spans)
+		p.spans = nil
+	}
+	if len(p.records) > 0 {
+		meta["otlp.tunneld.it/logs"] = logRecords(p.records)
+		p.records = nil
+	}
 	p.n++
 	_ = p.session.NotifyProgress(p.ctx, &sdk.ProgressNotificationParams{
 		ProgressToken: p.token,
 		Progress:      p.n,
-		Message:       message,
-		Meta:          sdk.Meta{"tunneld.it/tool": p.tool},
+		Message:       words[(p.first+int(p.n)-1)%len(words)],
+		Meta:          meta,
 	})
-	p.beat.Reset(heartbeat)
 }
 
-// close ends the call's progress before its answer goes out: a send under
-// way finishes first, and nothing is sent after.
+// close sends the last, after the call's span has ended and before its
+// answer goes out, and stops the ticks: nothing is sent after.
 func (p *progress) close() {
 	if p == nil {
 		return
 	}
+	close(p.stop)
+	<-p.done
+	p.send()
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	p.closed = true
-	p.beat.Stop()
-	if p.event != nil {
-		p.event.Stop()
-	}
+	p.mu.Unlock()
 }

@@ -335,6 +335,10 @@ tunneld is a thin layer over other people's work. Thank you to:
 - **[MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk)**
   (`github.com/modelcontextprotocol/go-sdk`): the Model Context Protocol
   server tunneld serves to agents on its control path.
+- **[OpenTelemetry Go](https://github.com/open-telemetry/opentelemetry-go)**
+  (`go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/sdk`,
+  `go.opentelemetry.io/otel/trace`): the span each MCP tool call is, sent to
+  the client in its progress notifications.
 - **[xterm.js](https://xtermjs.org)**: `@xterm/xterm@6.0.0`, with
   `@xterm/addon-fit@0.11.0`, `@xterm/addon-webgl@0.19.0` and
   `@xterm/addon-clipboard@0.2.0`. It is the terminal in a browser tab, loaded

@@ -5,9 +5,6 @@ package exec
 
 import (
 	"context"
-	"slices"
-	"time"
-
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors"
@@ -15,6 +12,10 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool/output"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"go.opentelemetry.io/otel/attribute"
+	"slices"
+	"strings"
+	"time"
 )
 
 // Tool is terminal_exec.
@@ -23,7 +24,7 @@ var Tool = tool.New(sdk.Tool{
 	Title:       "Run in a terminal",
 	Description: "Types input into a terminal on this machine, at url, then waits for the reply as terminal_wait does. It first writes attachments, files such as a script, to this machine; that write is not shown in the terminal, so the command should name what it runs (sh /tmp/probe.sh). In a shell that marks its commands, as tunneld's own shell does, a command line is answered with command_cursor, running and exit_code, the wait lasts until the command ends unless idle_ms says otherwise, and a command line sent while one runs is refused; input alone, an answer or Ctrl-C, still goes through. Needs the scope of the origin's scheme: tunnel:exec for a program.",
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(false)},
-}, run())
+}, run(), tool.Attributes[In, types.Reply]{Args: In.attributes, Result: types.Reply.Attributes})
 
 // In is what terminal_exec takes.
 type In struct {
@@ -108,4 +109,20 @@ func run() tool.RunFunc[In, types.Reply] {
 		c.Logged(ctx, "terminal_exec", "sent", start)
 		return nil, reply, nil
 	}
+}
+
+// attributes is what a terminal_exec span says of in: the terminal, how many
+// input steps and attachments, a command line's program and how many words
+// follow it, never the words themselves, and what the wait is for.
+func (in In) attributes() []attribute.KeyValue {
+	kv := append([]attribute.KeyValue{
+		attribute.String("tunneld.terminal.url", in.URL),
+		attribute.Int("tunneld.input.steps", len(in.Input)),
+		attribute.Int("tunneld.attachments.count", len(in.Attachments)),
+	}, in.For.Attributes()...)
+	// A first word carrying = is an assignment, VAR=value, maybe a secret.
+	if words := strings.Fields(in.Command); len(words) > 0 && !strings.Contains(words[0], "=") {
+		kv = append(kv, attribute.String("tunneld.command.name", words[0]), attribute.Int("tunneld.command.args.count", len(words)-1))
+	}
+	return kv
 }

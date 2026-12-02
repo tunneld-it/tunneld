@@ -5,13 +5,13 @@ package read
 
 import (
 	"context"
-	"time"
-
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"go.opentelemetry.io/otel/attribute"
+	"time"
 )
 
 // Tool is terminal_read.
@@ -20,7 +20,7 @@ var Tool = tool.New(sdk.Tool{
 	Title:       "Read a terminal's output",
 	Description: "What the program in a terminal on this machine, at url, has printed since this sign-in last read, or since cursor, answered at once. Needs the scope of the origin's scheme: tunnel:exec for a program.",
 	Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
-}, run())
+}, run(), tool.Attributes[In, types.Read]{Args: In.attributes, Result: types.Read.Attributes})
 
 // In is what terminal_read takes.
 type In struct {
@@ -51,5 +51,13 @@ func run() tool.RunFunc[In, types.Read] {
 		out.Text, out.Truncated = tool.Capped(out.Text)
 		c.Logged(ctx, "terminal_read", "read", start)
 		return nil, out, nil
+	}
+}
+
+// attributes is what a terminal_read span says of in.
+func (in In) attributes() []attribute.KeyValue {
+	return []attribute.KeyValue{
+		attribute.String("tunneld.terminal.url", in.URL),
+		attribute.Bool("tunneld.cursor.given", in.Cursor != ""),
 	}
 }

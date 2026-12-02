@@ -4,13 +4,13 @@ package remove
 
 import (
 	"context"
-	"time"
-
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"go.opentelemetry.io/otel/attribute"
+	"time"
 )
 
 // Tool is origin_remove.
@@ -20,7 +20,7 @@ var Tool = tool.New(sdk.Tool{
 	Description: "Removes an origin from this machine's tunnel, named by its index or its public address; its index is never given to another. Answers the machine and the removed origin's session. Only the client that started this tunneld, over stdio, the tunnel's secret, or a sign-in holding tunnel:origins, may call it. Not implemented yet: it refuses every call.",
 	// Ends the program or the container attach the origin's terminal holds.
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(false)},
-}, run())
+}, run(), tool.Attributes[In, types.Origin]{Args: In.attributes, Result: types.Origin.Attributes})
 
 // In is what origin_remove takes.
 type In struct {
@@ -39,3 +39,6 @@ func run() tool.RunFunc[In, types.Origin] {
 		return errors.ErrOriginRemove(refusals.NotImplemented("origin_remove"))
 	}
 }
+
+// attributes is what an origin_remove span says of in: nothing yet.
+func (in In) attributes() []attribute.KeyValue { return nil }

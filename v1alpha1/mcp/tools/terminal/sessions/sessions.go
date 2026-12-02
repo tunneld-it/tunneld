@@ -4,8 +4,6 @@ package sessions
 
 import (
 	"context"
-	"time"
-
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	v1types "github.com/tunnel-pizza/tunneld/v1/types"
@@ -14,6 +12,8 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"go.opentelemetry.io/otel/attribute"
+	"time"
 )
 
 // Tool is terminal_sessions.
@@ -23,7 +23,7 @@ var Tool = tool.New(sdk.Tool{
 	Description: "This machine and its tunnel's public hostname, and its origins of one scheme, each with its index and ref.",
 	// Answered from the run itself: the same each time, reaching nothing.
 	Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)},
-}, run())
+}, run(), tool.Attributes[In, types.Sessions]{Args: In.attributes, Result: types.Sessions.Attributes})
 
 // In is what terminal_sessions takes.
 type In struct {
@@ -57,4 +57,9 @@ func run() tool.RunFunc[In, types.Sessions] {
 		c.Logged(ctx, "terminal_sessions", "ok", start)
 		return nil, out, nil
 	}
+}
+
+// attributes is what a terminal_sessions span says of in.
+func (in In) attributes() []attribute.KeyValue {
+	return []attribute.KeyValue{attribute.String("tunneld.sessions.scheme", string(in.Scheme))}
 }
