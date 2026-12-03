@@ -729,10 +729,20 @@ jobs:
       - name: warm proxy.golang.org
         run: |
           tag="${{ needs.prepare.outputs.tag }}"
-          mod="github.com/${GITHUB_REPOSITORY}"
-          curl -fsSL "https://proxy.golang.org/${mod}/@v/${tag}.info" >/dev/null
-          curl -fsSL "https://proxy.golang.org/${mod}/@v/${tag}.mod"  >/dev/null
-          curl -fsSL "https://sum.golang.org/lookup/${mod}@${tag}"    >/dev/null
+          # go.mod's module path, which is what go get asks for: the
+          # repository's own name has moved under it before.
+          mod=$(awk '$1 == "module" { print $2; exit }' go.mod)
+          # The proxy can take a moment to see a tag pushed seconds ago, or
+          # fail a fetch of its own; two minutes each, then it is said.
+          for url in "https://proxy.golang.org/${mod}/@v/${tag}.info" \
+                     "https://proxy.golang.org/${mod}/@v/${tag}.mod" \
+                     "https://sum.golang.org/lookup/${mod}@${tag}"; do
+            for try in $(seq 12); do
+              curl -fsSL "$url" >/dev/null && break
+              if [ "$try" = 12 ]; then echo "::error::$url did not answer"; exit 1; fi
+              sleep 10
+            done
+          done
 
       # The npm packages carry the binaries already in dist/, so this job
       # needs no Go toolchain. Last in the job so a registry failure never
