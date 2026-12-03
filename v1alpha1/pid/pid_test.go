@@ -80,9 +80,8 @@ func TestNewTakesTheStatusPipeOnlyFromALauncher(t *testing.T) {
 }
 
 // TestRegister pins a run's registration: <key>.pid, naming the pid, held
-// open until release, and gone after. Held open is what the npm launcher's -k
-// tells a live run by, so it is checked the way -k checks it where that is
-// cheap: Linux, through /proc.
+// open until release, and gone after. Held open is checked through /proc,
+// where that is cheap: Linux.
 func TestRegister(t *testing.T) {
 	p, o, stem := fixed(t)
 	path := stem + ".pid"

@@ -649,10 +649,11 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	if detached {
 		r.logs.Detach()
 	}
-	if screen == nil && !detached && !r.silent {
+	if screen == nil && !detached && !r.silent && r.hint != "" {
 		// Nothing is going to be drawn here. The addresses are up, the run
 		// blocks from now on, and the signal is the only thing left on this
-		// side of it.
+		// side of it. No hint, none: a run handed off from a command, whose
+		// Ctrl+C is the command's.
 		fmt.Fprintln(stderr, r.hint)
 	}
 

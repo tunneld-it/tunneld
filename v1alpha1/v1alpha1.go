@@ -370,10 +370,11 @@ type BuilderImpl struct {
 	preflight bool
 
 	// detach is whether the run is left in the background once it is up,
-	// and list whether the command lists the runs registered instead.
-	// Flag-backed like the rest.
+	// list whether the command lists the runs registered instead, and kill
+	// whether it stops them. Flag-backed like the rest.
 	detach bool
 	list   bool
+	kill   bool
 
 	// pid is how the run is found and handed back from outside it, for the
 	// npm launcher; nil, the default, is neither. See WithPid.

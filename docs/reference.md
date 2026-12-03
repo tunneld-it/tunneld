@@ -505,7 +505,10 @@ origin: a bare port like `:3000`, a URL with a scheme, or the program's own
 word again. That word starts the next origin, so `tunneld bash :8000` is a
 shell beside a service, `tunneld bash bash` is two shells, and
 `tunneld htop -d 5 :3000` is the same run as the second line above. A flag, a
-path, any other bare word or a `host:port` after a program is the program's. A
+path, any other bare word or a `host:port` after a program is the program's,
+but not a bare `--`, which ends the origins (see
+[Handing off to a command](#handing-off-to-a-command)): a program that needs
+one is quoted with its arguments, `tunneld 'npx -- foo'`. A
 program can also be quoted together with its arguments, which every shell hands
 over as one word — `tunneld :8000 "python3 -m http.server 8000"`. A quoted
 group is complete: the words after it are origins again, so
@@ -1147,6 +1150,7 @@ default.**
 | `-s`, `--silent` | `TUNNELD_SILENT` | Print only the address on stdout, once the tunnel is up, and none of tunneld's own lines on stderr: no banner, origin lines, spinner or stop hint, and no frame or tab. Errors, logs, a program's output and `--qr` still reach stderr. See [Output contract](#output-contract). **Default off.** |
 | `-d`, `--detach` | `TUNNELD_DETACH` | Run in the background: the run is started again in a session of its own, and the prompt comes back once its address is out, with a summary on stderr (none with `-s`). The same run already going is handed back instead. Not on Windows. See [In the background](#in-the-background). **Default off.** |
 | `-l`, `--list` | `TUNNELD_LIST` | List the runs registered on this machine, a line each, and exit; with `-s`, as one JSON array. Takes no origins. See [In the background](#in-the-background). **Default off.** |
+| `-k`, `--kill` | `TUNNELD_KILL` | Stop every run registered on this machine, or the one a pid after it names, the way Ctrl+C would, and exit. See [In the background](#in-the-background). Not on Windows. **Default off.** |
 | `--preflight` | `TUNNELD_PREFLIGHT` | Check every network path a tunnel depends on, say which route a run would take, and exit; mints nothing and opens no tunnel. With `-s`, the report as JSON. See [Preflight](#preflight). **Default off.** |
 | `--identity-providers` | `TUNNELD_IDENTITY_PROVIDERS` | Identity providers to find a mint credential with, all asked at once, the first in the list to find one winning. **Default `github,anthropic`**: `gh auth token` and then the GitHub environment variables, then a Claude Code workspace's OAuth token. Empty sends no credential. A name with no provider behind it is an error before the tunnel is minted, so a typo does not quietly send nothing. `LIBTUNNEL_TOKEN` outranks all of it. |
 
@@ -1165,10 +1169,49 @@ docker run -e TUNNELD_ORIGINS=http://host.docker.internal:3000,http://host.docke
 A subcommand's name is read as the subcommand, not as a program: to expose a
 program called `version`, spell it `exec:///path/to/version`.
 
-`-k` is not tunneld's: it is the npm launcher's, below, and the binary
-refuses it as an unknown flag like any other, so `tunneld -k` and
-`npx tunneld -k` cannot come to mean two things. `-d` and `-l` are the
-binary's; see [In the background](#in-the-background).
+`-d`, `-l` and `-k` are the binary's, and the npm launcher passes them on as
+typed, so `tunneld -k` and `npx tunneld -k` are one flag; see
+[In the background](#in-the-background).
+
+## Handing off to a command
+
+**`--` hands the process to a command.** The words after the first bare `--`
+are a command, and the words before it the run's own:
+
+```sh
+tunneld /bin/bash -- python3
+```
+
+```dockerfile
+ENTRYPOINT ["/usr/local/bin/tunneld", "/bin/bash", "--"]
+CMD ["/sbin/init"]
+```
+
+The run is started again with the words before the `--`, in a session of its
+own, `/dev/null` for stdin and its output on stderr. Then tunneld becomes the
+command: the command is found on `$PATH` and run in tunneld's own process,
+keeping its pid, which in a container is PID 1. So an init that must be
+PID 1, such as systemd, can be the command. The command gets the environment
+as tunneld got it, and stdin and stdout untouched. Nothing it does is
+tunneled. The command is started at once, without waiting for the tunnel.
+
+The command's exit is the process's, a container's included. When the
+command exits, the run ends too: in a container the kernel ends everything
+with PID 1, and anywhere else the run sees its parent go within a second and
+stops. An origin exiting does not end the command. The run prints no Ctrl+C
+hint, since Ctrl+C is the command's.
+
+- A command not found is refused before the run is started.
+- `--` with nothing after it hands nothing off: the run is the words before
+  it, as if the `--` were not there.
+- A `--` ahead of every origin works too: `tunneld -- /sbin/init` hands off
+  beside this machine's shell, as a run with no origins serves.
+- `tunneld -l` and `tunneld -k` reach the run left behind, from the command's
+  own shell or `docker exec`: it is registered like any other. `-k` ends the
+  tunnel and leaves the command running.
+- With `-d`, refused: there is nothing left to return to.
+- Only from tunneld's own command line, since the run is started again from
+  it; not on Windows, which has no exec.
 
 ## In the background
 
@@ -1272,37 +1315,28 @@ A run is one holding its
 run that ended without removing it, and is cleared. With none, it says
 "no runs" on stderr, or, with `-s`, `[]`.
 
-## The npm launcher
-
-`npx tunneld` runs a small Node launcher, `v1/v1.cjs`, that finds the binary
-for the machine and hands it the command line. Everything above is the
-binary's, `-d` and `-l` included. The launcher adds two things of its own.
-
-**`-k` ends every run.** As the only word. Every tunneld run on the machine,
+**`-k` ends every run.** `-k`, `--kill` or `TUNNELD_KILL`. Every tunneld run on the machine,
 for this user — detached or in the foreground of another terminal, started
 through npx or not — gets `SIGINT`, which is what Ctrl+C sends a foreground
 run, so each tears down the same way: the programs its origins started, the
 attach servers, the tunnel. `-k` waits for them, names each one it stopped by
 pid and key, and exits non-zero if one is still going after 30 seconds.
 
-`-k<pid>`, the pid with no space before it, ends just that run, the same way.
-It signals runs and nothing else, so a pid that is no run is refused: "no run
-with pid 1234", status 1.
-
-`-k` is the launcher's only flag, and only as the only word. Any other first
-word is the binary's, so `-kd` and `-dk` reach it and it refuses them as
-unknown flags. A restart is `npx tunneld -k`, then `npx tunneld -d …`.
+`-k <pid>` ends just that run, the same way. It signals runs and nothing
+else, so a pid that is no run is refused: "no run with pid 1234", status 1.
+More than one word after it is refused too. A restart is `tunneld -k`, then
+`tunneld -d …`. A zombie, a run that has ended but whose parent has not yet
+reaped it, as a shell that is PID 1 may not, counts as stopped.
 
 **How `-k` finds a run.** The binary registers every run as `<key>.pid` in the
 cache directory, beside the `<key>.env` its spec is cached in — whether or
 not the spec is, since `--no-cache` is about the hostname and a run that mints
 a fresh one is still a run. It holds the file open for as long as it runs and
-removes it after teardown. `-k` signals every process holding such a file,
-and nothing else: the kernel closes the file however a process ends,
-`kill -9` included, so a file nobody holds is a run that is gone even when the
-pid in it has since been handed to another program, and `-k` clears it
-without signalling anything. Linux answers who holds it from `/proc`, other
-systems through `lsof`.
+removes it after teardown, and locks it. `-k` signals the pid written in each
+file whose lock is held, and nothing else: the kernel drops the lock however a
+process ends, `kill -9` included, so a file nobody holds is a run that is gone
+even when the pid in it has since been handed to another program, and `-k`
+clears it without signalling anything.
 
 **The same run twice is refused.** The file is locked as well as held, so a
 second run of the same thing — the same directory, origins and arguments,
@@ -1330,9 +1364,16 @@ with `v1alpha1.WithPid(pid.New())`. See [embedding.md](./embedding.md).
 `make clean` removes the cache directory, registrations included, so a run
 started before it has to be ended by pid.
 
-`-k` is not offered on Windows yet. Node there can only terminate another
-process, which would skip the teardown `-k` exists to run, and a run nothing
-can end cleanly is not one to leave behind.
+`-k` is not offered on Windows yet. Nothing there can deliver a Ctrl+C to a
+process on another console, so a stop would skip the teardown `-k` exists to
+run, and a run nothing can end cleanly is not one to leave behind.
+
+## The npm launcher
+
+`npx tunneld` runs a small Node launcher, `v1/v1.cjs`, that finds the binary
+for the machine and hands it the command line. Everything above is the
+binary's, `-d`, `-l` and `-k` included. The launcher adds one thing of its
+own.
 
 **An ambiguous line is refused.** A bare program takes every word after it,
 up to a port or a URL, so
@@ -1633,7 +1674,7 @@ after construction still lands.
 | -------- | ------- | ------ |
 | `TUNNELD_ORIGINS` | the arguments | Local origins, comma-separated in the order argv would take them. An origin URL containing a literal comma has to arrive as an argument, which is parsed for no separator. |
 | `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip the spec cache, so every run mints a fresh hostname. Any value `strconv.ParseBool` accepts. |
-| `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached spec, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A spec is credentials, so one inside a checkout is one `git add` can commit. `npx tunneld -k` and `-l` look there too. `make clean` does not remove it. |
+| `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached spec, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A spec is credentials, so one inside a checkout is one `git add` can commit. `-k` and `-l` look there too. `make clean` does not remove it. |
 | `TUNNELD_PROVIDER` | `--provider` | Quick-tunnel provider host. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |
@@ -1643,6 +1684,7 @@ after construction still lands.
 | `TUNNELD_SILENT` | `-s`, `--silent` | Whether to print only the address on stdout, and none of tunneld's own lines on stderr. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_DETACH` | `-d`, `--detach` | Whether to run in the background, handing the prompt back once the address is out. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_LIST` | `-l`, `--list` | Whether to list the runs registered on this machine and exit. Any value `strconv.ParseBool` accepts. |
+| `TUNNELD_KILL` | `-k`, `--kill` | Whether to stop the runs registered on this machine and exit. Any value `strconv.ParseBool` accepts. Not on Windows. |
 | `TUNNELD_PREFLIGHT` | `--preflight` | Whether to check the network and exit instead of running. Any value `strconv.ParseBool` accepts. |
 | `HTTP_ORIGIN` | *(no flag)* | Written, never read: set for the programs a run starts to the tunnel's origin, `https://<hostname>`; see [Programs](#programs). |
 | `TUNNELD_OWNER` | *(no flag)* | Written, never read: the tunnel's owner as its latest mint named it; see [The owner](#the-owner). Absent when the mint named nobody. |

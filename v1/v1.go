@@ -290,6 +290,11 @@ const (
 	// strconv.ParseBool accepts works.
 	ListEnv = "TUNNELD_LIST"
 
+	// KillEnv names whether to stop the runs registered on this machine and
+	// exit — the mirror of -k and --kill, which beat it. Any value
+	// strconv.ParseBool accepts works. Not on Windows.
+	KillEnv = "TUNNELD_KILL"
+
 	// PreflightEnv names whether a run checks the network paths a tunnel
 	// depends on and exits, minting nothing — the mirror of --preflight,
 	// which beats it. Any value strconv.ParseBool accepts works.

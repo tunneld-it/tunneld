@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
@@ -1523,6 +1524,42 @@ func TestRun(t *testing.T) {
 		}
 	})
 
+	t.Run("-k stops the runs, or the pid it names, and starts nothing", func(t *testing.T) {
+		if runtime.GOOS == "windows" {
+			t.Skip("no -k on Windows")
+		}
+		sleeper := exec.Command("sleep", "30")
+		if err := sleeper.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { _ = sleeper.Wait() }()
+		t.Cleanup(func() { _ = sleeper.Process.Kill() })
+		running := []pid.Run{{Pid: sleeper.Process.Pid, Key: "k1"}}
+
+		h := newRunHarness(t, live(public))
+		v1.Apply(h.b, WithPid(&fakePid{order: &h.order, runs: running}))
+		if err := h.run(t, t.Context(), "-k", strconv.Itoa(sleeper.Process.Pid)); err != nil {
+			t.Fatalf("-k <pid> = %v", err)
+		}
+		if want := "stopped pid " + strconv.Itoa(sleeper.Process.Pid) + " (k1)"; !strings.Contains(h.stderr.String(), want) || len(h.specs) != 0 || len(h.order) != 0 {
+			t.Errorf("stderr %q, minted %q, effects %v; want %q and nothing else", h.stderr.String(), h.specs, h.order, want)
+		}
+
+		for args, says := range map[string]string{"1 2": "at most one pid", "x": `"x" is not a pid`, "0": `"0" is not a pid`} {
+			h := newRunHarness(t, live(public))
+			v1.Apply(h.b, WithPid(&fakePid{order: &h.order}))
+			if err := h.run(t, t.Context(), append([]string{"-k"}, strings.Fields(args)...)...); err == nil || !strings.Contains(err.Error(), says) {
+				t.Errorf("-k %s = %v, want it refused saying %q", args, err, says)
+			}
+		}
+		h = newRunHarness(t, live(public))
+		v1.Apply(h.b, WithPid(&fakePid{order: &h.order}))
+		t.Setenv(v1.KillEnv, "1")
+		if err := h.run(t, t.Context()); err != nil || !strings.Contains(h.stderr.String(), "no runs") {
+			t.Errorf("%s=1 with no runs = %v, stderr %q; want it said", v1.KillEnv, err, h.stderr.String())
+		}
+	})
+
 	t.Run("-l lists the runs and starts nothing; -s is JSON", func(t *testing.T) {
 		runs := []pid.Run{{Pid: 7, Key: "k", Env: map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "PWD": "/work", "TUNNELD_ORIGINS": "http://localhost:3000"}}}
 		for args, want := range map[string]string{
@@ -1596,6 +1633,60 @@ func TestRun(t *testing.T) {
 					t.Errorf("stderr = %q, want the summary saying %q", got, tc.summary)
 				}
 			})
+		}
+	})
+
+	t.Run("a command after -- is handed the process, the run started again before it", func(t *testing.T) {
+		for name, tc := range map[string]struct {
+			argv, run, command []string
+		}{
+			"after an origin":       {[]string{"/bin/bash", "--", "python3", "-u"}, []string{"/bin/bash"}, []string{"python3", "-u"}},
+			"flags, then origins":   {[]string{"--log-level", "debug", "bash", ":3000", "--", "systemd"}, []string{"--log-level", "debug", "bash", ":3000"}, []string{"systemd"}},
+			"no origins":            {[]string{"--", "/sbin/init"}, []string{}, []string{"/sbin/init"}},
+			"its own -- is its own": {[]string{"bash", "--", "npx", "--", "foo"}, []string{"bash"}, []string{"npx", "--", "foo"}},
+		} {
+			t.Run(name, func(t *testing.T) {
+				h := newRunHarness(t, live(public))
+				v1.Apply(h.b, WithPid(&fakePid{order: &h.order}))
+				was, args := handoff, os.Args
+				var ran, command []string
+				handoff = func(_ string, r, _, c []string) error { ran, command = r, c; return nil }
+				os.Args = append([]string{"tunneld"}, tc.argv...)
+				t.Cleanup(func() { handoff, os.Args = was, args })
+				if err := h.run(t, t.Context(), tc.argv...); err != nil {
+					t.Fatalf("run() = %v", err)
+				}
+				if !slices.Equal(ran, tc.run) || !slices.Equal(command, tc.command) || len(h.specs) != 0 || len(h.order) != 0 {
+					t.Errorf("handed %q off, the run started with %q, minted %q, effects %v; want %q, %q, nothing here", command, ran, h.specs, h.order, tc.command, tc.run)
+				}
+			})
+		}
+
+		h := newRunHarness(t, live(public))
+		v1.Apply(h.b, WithPid(&fakePid{order: &h.order}))
+		if err := h.run(t, t.Context(), "-d", "bash", "--", "python3"); err == nil || !strings.Contains(err.Error(), "--detach with a command") {
+			t.Errorf("-d with a command = %v, want it refused", err)
+		}
+		h = newRunHarness(t, live(public))
+		v1.Apply(h.b, WithPid(&fakePid{order: &h.order}))
+		if err := h.run(t, t.Context(), "bash", "--", "python3"); err == nil || !strings.Contains(err.Error(), "this process's own command line") {
+			t.Errorf("a command not on this process's command line = %v, want it refused", err)
+		}
+	})
+
+	t.Run("a -- with nothing after it hands nothing off", func(t *testing.T) {
+		h := newRunHarness(t, live(public))
+		v1.Apply(h.b, WithPid(&fakePid{order: &h.order}))
+		was := handoff
+		handoff = func(string, []string, []string, []string) error { t.Error("handed off"); return nil }
+		t.Cleanup(func() { handoff = was })
+		ctx, cancel := context.WithCancel(t.Context())
+		h.cache.onSave = cancel
+		if err := h.run(t, ctx, ":3000", "--"); err != nil {
+			t.Fatalf("run() = %v", err)
+		}
+		if got := h.b.Origins().All(); len(got) != 1 || got[0].Ref != "localhost:3000" {
+			t.Errorf("origins = %+v, want :3000 alone", got)
 		}
 	})
 
@@ -2600,34 +2691,17 @@ func TestFlagsStopAtTheFirstOrigin(t *testing.T) {
 	}
 }
 
-// TestTheLauncherFlagIsNotTunnelds pins that -k stays the npm launcher's,
-// which takes it before the binary sees the line. It is not defined here, so
-// `npx tunneld -k` and `tunneld -k` cannot come to mean two things, and the
-// command knows nothing of it: one that reaches it is an unknown flag like
-// any other, cobra's error, or the error of the command this one is mounted
-// under, which is what an embedding program's own handler expects.
-func TestTheLauncherFlagIsNotTunnelds(t *testing.T) {
-	for _, s := range []string{"k"} {
-		if f := New().Command().Flags().ShorthandLookup(s); f != nil {
-			t.Errorf("-%s is defined as --%s: it is the npm launcher's", s, f.Name)
-		}
+// TestKillIsTunnelds pins that -k is the binary's, --kill, as -d and -l
+// are, so `npx tunneld -k` and `tunneld -k` are one flag, the launcher
+// passing it on as typed; a flag the command does not know is cobra's error,
+// or the error of the command this one is mounted under, which is what an
+// embedding program's own handler expects.
+func TestKillIsTunnelds(t *testing.T) {
+	if f := New().Command().Flags().ShorthandLookup("k"); f == nil || f.Name != "kill" {
+		t.Errorf("-k is %v, want --kill", f)
 	}
-
-	for _, tc := range []struct {
-		name string
-		args []string
-		want string
-	}{
-		{"-k", []string{"-k"}, "unknown shorthand flag: 'k' in -k"},
-		{"-kd", []string{"-kd", ":3000"}, "unknown shorthand flag: 'k' in -kd"},
-		{"another", []string{"-z"}, "unknown shorthand flag: 'z' in -z"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := execute(t, New(), tc.args...)
-			if err == nil || !strings.Contains(err.Error(), tc.want) {
-				t.Errorf("error = %v, want it to contain %q", err, tc.want)
-			}
-		})
+	if _, _, err := execute(t, New(), "-z"); err == nil || !strings.Contains(err.Error(), "unknown shorthand flag: 'z' in -z") {
+		t.Errorf("-z: error = %v, want cobra's", err)
 	}
 
 	t.Run("mounted", func(t *testing.T) {
@@ -2639,7 +2713,7 @@ func TestTheLauncherFlagIsNotTunnelds(t *testing.T) {
 		for args, want := range map[string]string{
 			"tunneld -z":         "the host's",
 			"tunneld version -z": "the host's",
-			"tunneld -k":         "the host's",
+			"tunneld -k":         "does not register its runs",
 		} {
 			parent.SetArgs(strings.Fields(args))
 			if err := parent.ExecuteContext(t.Context()); err == nil || !strings.Contains(err.Error(), want) {

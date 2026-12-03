@@ -17,7 +17,7 @@ const { test } = require("node:test");
 const { ambiguous, misread, isOrigin, quote } = require("./v1.cjs");
 
 const win = process.platform === "win32";
-const posixOnly = { skip: win && "-k is refused on Windows" };
+const posixOnly = { skip: win && "the stand-in binary is a shell script" };
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "tunneld-launcher-"));
@@ -222,15 +222,6 @@ function pkg(t) {
   return { root, bin, env, cache: env.CACHE, marker: env.MARKER, events, launch, start };
 }
 
-const ls = (dir) => (fs.existsSync(dir) ? fs.readdirSync(dir).sort() : []);
-const pids = (dir) => ls(dir).filter((n) => n.endsWith(".pid"));
-
-async function until(ok) {
-  while (!ok()) {
-    await new Promise((r) => setTimeout(r, 20));
-  }
-}
-
 test("a plain run hands the binary every word and relays its status", posixOnly, (t) => {
   const { launch } = pkg(t);
   const got = launch("fail", "7", "-d");
@@ -248,71 +239,12 @@ test("a run refused as already running gets what to do about it from the launche
   assert.doesNotMatch(launch("fail", "7").stderr, /-k ends it/);
 });
 
-test("-k ends a run in the foreground too", posixOnly, async (t) => {
-  const { launch, start, cache, marker } = pkg(t);
-  const fg = start(":3000");
-  t.after(() => fg.kill("SIGKILL"));
-  await until(() => pids(cache).length === 1);
-
-  const down = launch("-k");
-  assert.equal(down.status, 0, down.stderr);
-  assert.match(down.stderr, /^tunneld: stopped pid \d+ \(_3000\)\n$/);
-  const status = await new Promise((r) => fg.on("exit", (code) => r(code)));
-  assert.equal(status, 0, "the foreground launcher passes on the run's own exit");
-  assert.equal(fs.readFileSync(marker, "utf8"), "torn down\n");
-});
-
-test("-kd and -dk are not the launcher's: they reach the binary and end nothing", posixOnly, async (t) => {
-  const { launch, start, cache } = pkg(t);
-  const fg = start(":3000");
-  t.after(() => fg.kill("SIGKILL"));
-  await until(() => pids(cache).length === 1);
-  for (const flag of ["-kd", "-dk"]) {
-    const got = launch(flag, ":4000");
-    assert.equal(got.status, 1, flag);
-    assert.equal(got.stderr, `argv: ${flag} :4000\nunknown shorthand flag: ${flag}\n`, flag);
-    assert.doesNotMatch(got.stderr, /stopped pid/, flag);
+test("-k, in any form, is the binary's: it reaches it as typed", posixOnly, (t) => {
+  const { launch } = pkg(t);
+  for (const args of [["-k"], ["-k", "4242"], ["-k4242"], ["-kd", ":3000"]]) {
+    const got = launch(...args);
+    assert.match(got.stderr, new RegExp(`^argv: ${args.join(" ")}\\n`), args.join(" "));
   }
-  assert.deepEqual(pids(cache), ["_3000.pid"], "nothing was ended");
-  assert.equal(launch("-k").status, 0);
-});
-
-test("-k signals only a process holding its file", posixOnly, (t) => {
-  const { launch, cache } = pkg(t);
-  fs.mkdirSync(cache, { recursive: true });
-  // This process's pid, alive but holding nothing: a pid handed on after its
-  // run died without removing the file. A SIGINT would end this test runner.
-  fs.writeFileSync(path.join(cache, "gone.pid"), `${process.pid}\n`);
-  const got = launch("-k");
-  assert.equal(got.status, 0, got.stderr);
-  assert.equal(got.stderr, "tunneld: no runs\n");
-  assert.deepEqual(pids(cache), []);
-  process.kill(process.pid, 0);
-});
-
-test("-k signals the run, not a child of it holding its file", posixOnly, async (t) => {
-  const { bin, launch, start, cache, root } = pkg(t);
-  // A child forked with the file still open: what a run's child is between
-  // fork and exec, held open here so the case does not depend on timing.
-  const child = path.join(root, "child");
-  fs.writeFileSync(bin, STAND_IN.replace("while :;", `sleep 30 & echo $! > "${child}"; while :;`), { mode: 0o755 });
-  const run = start(":3000");
-  await until(() => pids(cache).length === 1 && fs.existsSync(child));
-  const pid = Number(fs.readFileSync(path.join(cache, "_3000.pid"), "utf8"));
-  const kid = Number(fs.readFileSync(child, "utf8"));
-  t.after(() => {
-    run.kill("SIGKILL");
-    for (const p of [pid, kid]) {
-      try {
-        process.kill(p, "SIGKILL");
-      } catch {}
-    }
-  });
-
-  const down = launch("-k");
-  assert.equal(down.status, 0, down.stderr);
-  assert.equal(down.stderr, `tunneld: stopped pid ${pid} (_3000)\n`);
-  process.kill(kid, 0);
 });
 
 test("an ambiguous line is refused before the binary runs", posixOnly, (t) => {
@@ -327,61 +259,5 @@ test("an ambiguous line is refused before the binary runs", posixOnly, (t) => {
     assert.equal(got.status, 1);
     assert.match(got.stderr, /^tunneld: ambiguous: 'next dev' could be claude's argument/);
     assert.doesNotMatch(got.stderr, /argv:/, "the binary ran");
-  }
-});
-
-test("-k<pid> ends that run and no other", posixOnly, async (t) => {
-  const { launch, start, cache, marker } = pkg(t);
-  const one = start(":3000");
-  const two = start(":4000");
-  t.after(() => {
-    one.kill("SIGKILL");
-    two.kill("SIGKILL");
-  });
-  await until(() => pids(cache).length === 2);
-  const pid = Number(fs.readFileSync(path.join(cache, "_3000.pid"), "utf8"));
-
-  const down = launch(`-k${pid}`);
-  assert.equal(down.status, 0, down.stderr);
-  assert.equal(down.stderr, `tunneld: stopped pid ${pid} (_3000)\n`);
-  assert.equal(fs.readFileSync(marker, "utf8"), "torn down\n", "SIGINT, not a kill");
-  assert.deepEqual(pids(cache), ["_4000.pid"]);
-
-  const none = launch("-k999999");
-  assert.equal(none.status, 1);
-  assert.equal(none.stderr, "tunneld: no run with pid 999999\n");
-  assert.deepEqual(pids(cache), ["_4000.pid"], "a pid that is no run ends nothing");
-
-  assert.equal(launch(`-k${pid}`, ":3000").stderr, "tunneld: -k takes no arguments: it ends every run, or the one -k<pid> names\n");
-  assert.equal(launch("-k").status, 0);
-});
-
-test("-k finds runs in $TUNNELD_CACHE_DIR", posixOnly, async (t) => {
-  const { launch, start, env, root } = pkg(t);
-  const moved = path.join(root, "volume");
-  env.TUNNELD_CACHE_DIR = moved;
-  env.CACHE = moved;
-  const run = start(":3000");
-  t.after(() => run.kill("SIGKILL"));
-  await until(() => pids(moved).length === 1);
-
-  const down = launch("-k");
-  assert.equal(down.status, 0, down.stderr);
-  assert.match(down.stderr, /^tunneld: stopped pid \d+ \(_3000\)\n$/);
-  await until(() => pids(moved).length === 0);
-});
-
-test("-k takes no arguments", posixOnly, (t) => {
-  const { launch } = pkg(t);
-  const got = launch("-k", ":3000");
-  assert.equal(got.status, 1);
-  assert.equal(got.stderr, "tunneld: -k takes no arguments: it ends every run, or the one -k<pid> names\n");
-});
-
-test("-k is refused on Windows", { skip: !win && "Windows only" }, () => {
-  for (const flag of ["-k"]) {
-    const got = spawnSync(process.execPath, [path.join(__dirname, "v1.cjs"), flag], { encoding: "utf8" });
-    assert.equal(got.status, 1);
-    assert.match(got.stderr, new RegExp(`${flag} is not supported on Windows`));
   }
 });
