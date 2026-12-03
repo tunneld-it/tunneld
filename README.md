@@ -239,17 +239,16 @@ Every flag and variable in full: [docs/reference.md](./docs/reference.md#flags).
 `-d` (or `TUNNELD_DETACH=1`) detaches: the addresses print, the prompt comes
 back with a summary, and the tunnel stays up; run again, it hands back the
 run already going. `-l` lists every run on the machine. With `-s`, `-d`
-prints only the address and `-l` prints JSON. Under
-`npx`, `npx tunneld -k` ends every tunneld run on the machine, detached or
-not, the way Ctrl+C would, and `-k<pid>` ends just that one; `-k` belongs to
-the npm launcher. None of them is available on Windows yet.
+prints only the address and `-l` prints JSON. `-k` ends every tunneld run on
+the machine, detached or not, the way Ctrl+C would, and `-k <pid>` ends just
+that one. `-d` and `-k` are not available on Windows yet.
 
 ```sh
 tunneld -d :3000 claude
 addr=$(tunneld -d -s :3000)
 tunneld -l
-npx tunneld -k73146    # end the run with pid 73146
-npx tunneld -k         # end every run
+tunneld -k 73146       # end the run with pid 73146
+tunneld -k             # end every run
 ```
 
 The launcher also refuses a line that could mean two things:

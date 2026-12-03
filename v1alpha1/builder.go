@@ -13,6 +13,7 @@ import (
 	"os/user"
 	"reflect"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -129,6 +130,12 @@ func WithList(list bool) Option {
 	return func(b *BuilderImpl) { b.list = list }
 }
 
+// WithKill seeds whether the command stops the runs registered on this
+// machine and exits. -k, --kill and v1.KillEnv all beat it. It needs WithPid.
+func WithKill(kill bool) Option {
+	return func(b *BuilderImpl) { b.kill = kill }
+}
+
 // WithSilent seeds whether a run prints only its address on stdout, once the
 // tunnel is up, and none of its own lines on stderr: no banner, no map of
 // origins, no spinner, no stop hint, and no frame or tab. Errors and the log
@@ -217,6 +224,7 @@ var flagEnv = map[string]string{
 	"silent":    v1.SilentEnv,
 	"detach":    v1.DetachEnv,
 	"list":      v1.ListEnv,
+	"kill":      v1.KillEnv,
 }
 
 // Command assembles the configured command. It is the terminal step; the
@@ -376,6 +384,8 @@ to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
 			"run in the background, handing the console back once the address is out [$"+v1.DetachEnv+"]")
 		cmd.Flags().BoolVarP(&b.list, "list", "l", b.list,
 			"list the runs registered on this machine and exit [$"+v1.ListEnv+"]")
+		cmd.Flags().BoolVarP(&b.kill, "kill", "k", b.kill,
+			"stop the runs registered on this machine, or the one a pid after it names, and exit [$"+v1.KillEnv+"]")
 
 		// Docker's rule: options before the image. Flag parsing stops at the
 		// first origin, and every word after it is positional — so the words
@@ -489,12 +499,63 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 		return nil
 	}
 
+	// -k stops runs, every one or the pid it is given, as Ctrl+C would.
+	if b.kill {
+		var only int
+		switch args := cmd.Flags().Args(); {
+		case len(args) > 1:
+			return errors.New("--kill takes at most one pid: it stops every run, or the one it names")
+		case len(args) == 1:
+			n, err := strconv.Atoi(args[0])
+			if err != nil || n <= 0 {
+				return fmt.Errorf("--kill: %q is not a pid", args[0])
+			}
+			only = n
+		}
+		if b.pid == nil {
+			return errors.New("--kill: this program does not register its runs")
+		}
+		runs, err := b.pid.Runs()
+		if err != nil {
+			return fmt.Errorf("--kill: %w", err)
+		}
+		if err := pid.Stop(stderr, cmd.Name(), runs, only); errors.Is(err, errors.ErrUnsupported) {
+			return fmt.Errorf("--kill is not supported on %s yet", runtime.GOOS)
+		} else if err != nil {
+			return err
+		}
+		return nil
+	}
+
+	// A command after --: the run is started again with the words before it,
+	// in a session of its own, and this process becomes the command, which
+	// keeps its pid: PID 1 in a container, for an init such as systemd.
+	if _, command := b.argv(); len(command) > 0 {
+		if b.detach {
+			return errors.New("--detach with a command after --: the command takes this process, so nothing is left to return")
+		}
+		// The run is started again from this process's own command line, as
+		// -d starts it, with the command and its -- taken off the end.
+		at := len(os.Args) - len(command) - 1
+		if at < 1 || os.Args[at] != "--" || !slices.Equal(os.Args[at+1:], command) {
+			return errors.New("a command after -- is handed off only from this process's own command line")
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return fmt.Errorf("--: %w", err)
+		}
+		return handoff(exe, os.Args[1:at], os.Environ(), command)
+	}
+
 	// -d: the run is started again in a session of its own and this returns
 	// once it is up. That run is one a launcher waits on, so it never
 	// detaches again.
 	if b.detach && (b.pid == nil || !b.pid.Launched()) {
 		return b.background(cmd, stderr)
 	}
+
+	// The run a command after -- was handed off from ends with it.
+	ctx, handedOff := pid.HandedOff(ctx)
 
 	// An MCP run's stdin and stdout are its client's (mcp.WithStdio), locked
 	// before anything writes: the transport holds stdout alone, and what the
@@ -758,6 +819,10 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 			stop()
 		}()
 		hint = detachHint
+	}
+	// Ctrl+C is the command's that this run was handed off from.
+	if handedOff {
+		hint = ""
 	}
 
 	// The run takes its origins from a channel; the settled set is the only
@@ -1053,7 +1118,7 @@ func (b *BuilderImpl) settle() *origins.OriginsImpl {
 	if env := b.environment(); env.IsSet(originsKey) {
 		settled = splitList(env.GetString(originsKey))
 	}
-	if args := b.Command().Flags().Args(); len(args) > 0 {
+	if args, _ := b.argv(); len(args) > 0 {
 		settled = args
 	}
 
@@ -1278,6 +1343,26 @@ func isAgent() bool {
 
 // background is how -d starts the run again; a test stands in for it.
 var background = pid.Background
+
+// handoff is how a command after -- is handed the process; a test stands in
+// for it.
+var handoff = pid.Handoff
+
+// argv is the run's words: the origins, and the command after the first --,
+// none without one. A -- ahead of every origin is flag parsing's, which keeps
+// where it was; one after an origin is still among the words, since parsing
+// stops at the first.
+func (b *BuilderImpl) argv() (origins, command []string) {
+	flags := b.Command().Flags()
+	args := flags.Args()
+	if n := flags.ArgsLenAtDash(); n >= 0 {
+		return args[:n], args[n:]
+	}
+	if i := slices.Index(args, "--"); i >= 0 {
+		return args[:i], args[i+1:]
+	}
+	return args, nil
+}
 
 // background runs this executable again with its own arguments, left in the
 // background once it is up, and says so: the summary on stderr, or, silent,

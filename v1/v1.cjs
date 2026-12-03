@@ -25,22 +25,14 @@
 // duplicate a Ctrl-C produces is harmless: tunneld's signal context swallows
 // repeats until it exits.
 //
-// Beyond that, the launcher does what the binary does not:
+// Beyond that, the launcher refuses a command line that could mean two
+// things (misread, below), before the run starts, and names the quoting for
+// each.
 //
-//   - It refuses a command line that could mean two things (misread, below),
-//     before the run starts, and names the quoting for each.
-//   - `-k`, as the only word, ends every run on the machine, detached or
-//     not, the way Ctrl-C would, so the teardown runs; `-k<pid>` ends the one
-//     run with that pid. The binary registers each run as a file it holds
-//     open beside its cached spec (v1alpha1/cache), and -k ends whatever
-//     holds one.
-//
-// -d and -l are the binary's own flags, so they reach it as typed. -k is
-// read only as the only word; anything else, -kd included, is the binary's,
-// and it refuses them as unknown flags, so a brew user and an npx user never
-// mean different things by the same flag.
+// -d, -l and -k are the binary's own flags, so they reach it as typed, and a
+// brew user and an npx user never mean different things by the same flag.
 
-const { spawn, execFileSync } = require("child_process");
+const { spawn } = require("child_process");
 const fs = require("fs");
 const { constants } = require("os");
 const path = require("path");
@@ -61,8 +53,6 @@ const PLATFORMS = [
 
 // How long -k waits for a run it has signalled to finish tearing down, and
 // how often it looks.
-const STOP_MS = 30000;
-const POLL_MS = 50;
 
 
 // The status the binary exits with when another run holds this one's
@@ -281,50 +271,6 @@ function ambiguous(reading, prefix) {
   );
 }
 
-// cacheDir is the binary's own: $TUNNELD_CACHE_DIR when set, else
-// <user cache dir>/tunneld, Go's os.UserCacheDir spelled out. Each run
-// registers there as <key>.pid, beside its spec, and logs to <key>.log, which
-// the binary writes and this only names.
-function cacheDir() {
-  const env = process.env;
-  if (env.TUNNELD_CACHE_DIR) {
-    return path.resolve(env.TUNNELD_CACHE_DIR);
-  }
-  let base;
-  switch (process.platform) {
-    case "darwin":
-      base = env.HOME && path.join(env.HOME, "Library", "Caches");
-      break;
-    case "win32":
-      base = env.LocalAppData;
-      break;
-    default:
-      base = env.XDG_CACHE_HOME || (env.HOME && path.join(env.HOME, ".cache"));
-  }
-  if (!base || !path.isAbsolute(base)) {
-    fail("no cache directory: $HOME is not set");
-  }
-  return path.join(base, BINARY_NAME);
-}
-
-// Windows has no way for this process to deliver a Ctrl-C to one that is not
-// on its console: process.kill there is TerminateProcess, which skips the
-// teardown -k exists to run. A run -k could only cut short is not one to
-// leave behind, so neither flag is offered there.
-function refuseOnWindows(flag) {
-  if (process.platform === "win32") {
-    fail(`${flag} is not supported on Windows yet`);
-  }
-}
-
-function read(file) {
-  try {
-    return fs.readFileSync(file, "utf8");
-  } catch {
-    return "";
-  }
-}
-
 function signum(signal) {
   return 128 + (constants.signals[signal] ?? 0);
 }
@@ -371,181 +317,8 @@ function start(bin, args) {
   });
 }
 
-// paint wraps text in an ANSI style when stderr is a terminal that wants
-// one: not when it is a file or a pipe, not under NO_COLOR, not on a dumb
-// terminal.
-
-// holders is every run holding file open. A run keeps its <key>.pid open
-// for as long as it runs, and the kernel closes it however the process ends,
-// so this is the live runs registered there and nothing else — not a process
-// that has since been given a dead run's pid. Two runs of the same thing at
-// once share the file, so it can be more than one.
-//
-// A child the run forks holds the file too, from the fork until its exec
-// closes it. That child is not a run, and its parent is one: a holder whose
-// parent also holds the file is left out. Linux answers from /proc, where
-// only this user's processes can be read, which are the only ones this could
-// signal anyway; everywhere else lsof does, which macOS always has.
-function holders(file) {
-  const found = new Map(); // pid -> parent pid
-  try {
-    if (process.platform === "linux") {
-      const target = fs.realpathSync(file);
-      for (const pid of fs.readdirSync("/proc").filter((n) => /^\d+$/.test(n))) {
-        let fds;
-        try {
-          fds = fs.readdirSync(`/proc/${pid}/fd`);
-        } catch {
-          continue; // Not ours, or gone.
-        }
-        for (const fd of fds) {
-          try {
-            if (fs.readlinkSync(`/proc/${pid}/fd/${fd}`) === target) {
-              // stat is "pid (comm) state ppid ...", and comm may hold spaces
-              // or parentheses of its own.
-              const stat = fs.readFileSync(`/proc/${pid}/stat`, "utf8");
-              found.set(Number(pid), Number(stat.slice(stat.lastIndexOf(")") + 2).split(" ")[1]));
-              break;
-            }
-          } catch {
-            // Closed or gone while being looked at.
-          }
-        }
-      }
-    } else {
-      // -F pR: a p line per process, then its R line, the parent pid.
-      const out = execFileSync("lsof", ["-F", "pR", "--", file], {
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "ignore"],
-      });
-      let pid;
-      for (const line of out.split("\n")) {
-        if (line.startsWith("p")) {
-          pid = Number(line.slice(1));
-          found.set(pid, 0);
-        } else if (line.startsWith("R") && pid !== undefined) {
-          found.set(pid, Number(line.slice(1)));
-        }
-      }
-    }
-  } catch {
-    return [];
-  }
-  return [...found].filter(([, parent]) => !found.has(parent)).map(([pid]) => pid);
-}
-
-function alive(pid) {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (err) {
-    return err.code === "EPERM";
-  }
-}
-
-// runs is every registered run, as { pid, key }, sorted by key: whatever
-// holds a <key>.pid in cacheDir, detached or not, npx or brew. A file nobody
-// holds is a run that ended without removing it — kill -9, a crash — and is
-// cleared without a word.
-function runs() {
-  const dir = cacheDir();
-  let names = [];
-  try {
-    names = fs.readdirSync(dir);
-  } catch (err) {
-    if (err.code !== "ENOENT") {
-      fail(`cannot read ${dir}: ${err.message}`);
-    }
-  }
-
-  const found = [];
-  for (const name of names.filter((n) => n.endsWith(".pid")).sort()) {
-    const file = path.join(dir, name);
-    const pids = holders(file);
-    if (pids.length === 0) {
-      fs.rmSync(file, { force: true });
-      continue;
-    }
-    for (const pid of pids) {
-      if (!found.some((r) => r.pid === pid)) {
-        found.push({ pid, key: path.basename(name, ".pid") });
-      }
-    }
-  }
-  return found;
-}
-
-// kill ends every run, or only the one whose pid is only, with SIGINT, which
-// is what Ctrl-C sends a foreground run, so each one tears down the way it
-// would there: the programs its origins started, the attach servers, the
-// tunnel. It signals runs and nothing else, so a pid that is no run is
-// refused rather than signalled. It waits for them to finish, and names each
-// one it stopped.
-//
-// One still going after STOP_MS is named and the exit status is 1: it was
-// asked, and asking twice changes nothing, since the binary swallows repeats.
-function kill(only) {
-  const stopping = [];
-  for (const run of runs()) {
-    if (only && run.pid !== only) {
-      continue;
-    }
-    try {
-      process.kill(run.pid, "SIGINT");
-    } catch (err) {
-      console.error(`${WRAPPER_NAME}: cannot stop pid ${run.pid}: ${err.message}`);
-      continue;
-    }
-    stopping.push(run);
-  }
-
-  if (stopping.length === 0) {
-    if (only) {
-      console.error(`${WRAPPER_NAME}: no run with pid ${only}`);
-      process.exitCode = 1;
-    } else {
-      console.error(`${WRAPPER_NAME}: no runs`);
-    }
-    return;
-  }
-
-  const deadline = Date.now() + STOP_MS;
-  const timer = setInterval(() => {
-    for (const r of stopping.filter((r) => !r.done && !alive(r.pid))) {
-      r.done = true;
-      console.error(`${WRAPPER_NAME}: stopped pid ${r.pid} (${r.key})`);
-    }
-    const left = stopping.filter((r) => !r.done);
-    if (left.length === 0) {
-      clearInterval(timer);
-      return;
-    }
-    if (Date.now() > deadline) {
-      clearInterval(timer);
-      for (const r of left) {
-        console.error(`${WRAPPER_NAME}: pid ${r.pid} is still tearing down after ${STOP_MS / 1000}s`);
-      }
-      process.exitCode = 1;
-    }
-  }, POLL_MS);
-}
-
-// FLAG is the launcher's own first word: -k, or -k with a pid and no space
-// between.
-const FLAG = /^-k([1-9]\d*)?$/;
-
 function main() {
   const argv = process.argv.slice(2);
-  const match = FLAG.exec(argv[0] ?? "");
-  if (match) {
-    refuseOnWindows("-k");
-    if (argv.length > 1) {
-      fail("-k takes no arguments: it ends every run, or the one -k<pid> names");
-    }
-    kill(match[1] && Number(match[1]));
-    return;
-  }
-
   const reading = misread(argv);
   if (reading) {
     fail(ambiguous(reading, `npx ${WRAPPER_NAME}`));

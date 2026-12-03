@@ -1,10 +1,9 @@
 // Package pid is how a run is found and handed back from outside it.
 //
-// Two things, both for the npm launcher. A run registers itself as <key>.pid
-// beside its cached spec, a file it holds open for as long as it runs, which
-// is what the launcher's -k finds every run by. And a run the launcher
-// detached tells it, once its addresses are out, that it can hand the console
-// back: it moves its stdout and stderr off the caller's — to the run's log
+// Two things. A run registers itself as <key>.pid beside its cached spec, a
+// file it holds open and locked for as long as it runs, which is what -l and
+// -k (Runs, Stop) find every run by. And a run -d detached tells it, once its
+// addresses are out, that it can hand the console back: it moves its stdout and stderr off the caller's — to the run's log
 // file, which v1alpha1/logs keeps — and signals its parent.
 package pid
 
@@ -24,10 +23,10 @@ import (
 // errLocked is what lock returns when another process holds the lock.
 var errLocked = errors.New("locked by another process")
 
-// Pid is how a run is found and handed back from outside it, by the npm
-// launcher.
+// Pid is how a run is found and handed back from outside it: by -l, -k and
+// -d.
 //
-// Register marks the run as running, for the launcher's -k to find and end,
+// Register marks the run as running, for -l to find and -k to end,
 // until release is called, and refuses with v1.ErrRunning when the same run
 // is already going. Detach, once the addresses are out, hands the run
 // back from a launcher waiting on it — pointing its stdout and stderr at out,
@@ -127,8 +126,8 @@ func (p *PidImpl) file(origins v1.Origins, ext string) string {
 
 // Register marks this run as running, as <key>.pid: the file names the pid,
 // and this process holds it open, and locked, until release is called, which
-// removes it and closes it. The npm launcher's -k ends every process holding
-// one with SIGINT.
+// removes it and closes it. -k ends the run holding each one's lock with
+// SIGINT.
 //
 // Held open is the fingerprint. A pid on its own names whatever the system has
 // since handed that number to; a file a process holds open is closed by the

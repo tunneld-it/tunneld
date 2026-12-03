@@ -107,8 +107,8 @@ and a test's concern, not an embedder's — see
 [CONTRIBUTING.md → Design conventions](../CONTRIBUTING.md#design-conventions).
 
 `WithPid` is the one of them an embedder may want. It is how a run is found
-and handed back by the npm launcher: `npx tunneld -k` ends every run
-registered through it, and `-d` waits on it to hand the console back. Unset,
+and handed back: `tunneld -k` ends every run registered through it, `-l`
+lists them, and `-d` waits on it to hand the console back. Unset,
 the default, a run is neither — a program that mounts tunneld under its own
 name is a process `-k` would end whole, so it stays out of reach unless it
 passes `WithPid(pid.New())`, which is what the tunneld binary does.
