@@ -42,13 +42,14 @@ const (
 // HooksServiceClient is a client for the tunneld.hooks.v1.HooksService service.
 type HooksServiceClient interface {
 	// The spec first, then, if the caller has any, stdin and
-	// terminal resizes; closing its side closes the command's stdin. The
-	// command's id comes back first, then when it started, its output as it
-	// comes, and how it exited. A detached command's stream ends once it has
+	// terminal resizes; closing its side closes the command's stdin, on a
+	// terminal by typing its end of input. The command's id comes back first,
+	// then when it started, its output as it comes, never before, and how it
+	// exited. A detached command's stream ends once it has
 	// started; it runs on, and Output reads it.
 	Exec(context.Context) *connect.BidiStreamForClient[v1.ExecRequest, v1.ExecResponse]
-	// What a command printed from cursor on, for a
-	// reader that wasn't attached.
+	// What a command printed from cursor on, for a reader that wasn't
+	// attached.
 	Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error)
 }
 
@@ -97,13 +98,14 @@ func (c *hooksServiceClient) Output(ctx context.Context, req *connect.Request[v1
 // HooksServiceHandler is an implementation of the tunneld.hooks.v1.HooksService service.
 type HooksServiceHandler interface {
 	// The spec first, then, if the caller has any, stdin and
-	// terminal resizes; closing its side closes the command's stdin. The
-	// command's id comes back first, then when it started, its output as it
-	// comes, and how it exited. A detached command's stream ends once it has
+	// terminal resizes; closing its side closes the command's stdin, on a
+	// terminal by typing its end of input. The command's id comes back first,
+	// then when it started, its output as it comes, never before, and how it
+	// exited. A detached command's stream ends once it has
 	// started; it runs on, and Output reads it.
 	Exec(context.Context, *connect.BidiStream[v1.ExecRequest, v1.ExecResponse]) error
-	// What a command printed from cursor on, for a
-	// reader that wasn't attached.
+	// What a command printed from cursor on, for a reader that wasn't
+	// attached.
 	Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error)
 }
 

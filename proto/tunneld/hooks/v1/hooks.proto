@@ -9,13 +9,14 @@ option go_package = "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1;hooksv
 // /_tunneld/tunneld.hooks.v1.HooksService/<Method>.
 service HooksService {
   // The spec first, then, if the caller has any, stdin and
-  // terminal resizes; closing its side closes the command's stdin. The
-  // command's id comes back first, then when it started, its output as it
-  // comes, and how it exited. A detached command's stream ends once it has
+  // terminal resizes; closing its side closes the command's stdin, on a
+  // terminal by typing its end of input. The command's id comes back first,
+  // then when it started, its output as it comes, never before, and how it
+  // exited. A detached command's stream ends once it has
   // started; it runs on, and Output reads it.
   rpc Exec(stream ExecRequest) returns (stream ExecResponse);
-  // What a command printed from cursor on, for a
-  // reader that wasn't attached.
+  // What a command printed from cursor on, for a reader that wasn't
+  // attached.
   rpc Output(OutputRequest) returns (OutputResponse);
 }
 
@@ -85,8 +86,8 @@ message ExecResponse {
 // Which command's output to read, from where, and how long to wait for it.
 message OutputRequest {
   string cmd_id = 1;
-  // Where the last read stopped, from the last OutputResponse; from the
-  // start when left out.
+  // Where in the command's records the last read stopped, from the last
+  // OutputResponse; from the start when left out.
   optional string cursor = 2;
   // One stream alone; both when unspecified.
   Stream stream = 3;
@@ -104,14 +105,14 @@ message OutputResponse {
 }
 
 // One of a command's ExecResponses, as kept for a reader that wasn't
-// attached: one protojson line each under a "tunneld.exec" key, on stdout and
+// attached: one protojson line each under a "tunneld.exec" key, on stderr and
 // in exec/<cmd_id>.jsonl in tunneld's run directory, and what Output reads.
 message ExecRecord {
   string cmd_id = 1;
   // From 0, per command, in the order written.
   uint64 seq = 2;
   ExecResponse event = 3;
-  // The command's stdout and stderr stop being kept past here; the stream
+  // The command's output past here was cut from what is kept; the stream
   // itself isn't limited.
   bool dropped = 4;
 }

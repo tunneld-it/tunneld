@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -32,16 +33,18 @@ var (
 )
 
 // records is one command's ExecRecords, written as they happen to the run
-// directory's exec/<cmd_id>.jsonl and to the hooks' stdout, a line each.
+// directory's exec/<cmd_id>.jsonl and to the hooks' log stream, stderr, a
+// line each.
 type records struct {
 	h    *HooksImpl
 	id   string
 	file *os.File
 
-	mu      sync.Mutex
-	seq     uint64
-	kept    int
-	dropped bool
+	mu   sync.Mutex
+	seq  uint64
+	kept int
+	// full is output kept up to the limit exactly, and dropped output cut.
+	full, dropped bool
 }
 
 // recordsFor is cmd_id's records. A file that cannot be made is said and
@@ -65,8 +68,8 @@ func (h *HooksImpl) recordsFor(id string) *records {
 	return r
 }
 
-// write keeps ev: output in pieces, until the limit, then one record saying
-// the rest is dropped; anything else as it is.
+// write keeps ev: output in pieces, up to the limit, then, once output
+// past it is cut, one record saying so; anything else as it is.
 func (r *records) write(ev *hooksv1.ExecResponse) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -75,7 +78,15 @@ func (r *records) write(ev *hooksv1.ExecResponse) {
 		r.line(ev, false)
 		return
 	}
-	if r.dropped {
+	cut := func() {
+		r.dropped = true
+		r.line(&hooksv1.ExecResponse{Event: &hooksv1.ExecResponse_Output_{Output: &hooksv1.ExecResponse_Output{Stream: out.Stream}}}, true)
+	}
+	switch {
+	case r.dropped || len(out.Payload) == 0:
+		return
+	case r.full:
+		cut()
 		return
 	}
 	for p := out.Payload; len(p) > 0; {
@@ -84,8 +95,11 @@ func (r *records) write(ev *hooksv1.ExecResponse) {
 		r.kept += n
 		p = p[n:]
 		if r.kept >= recordLimit {
-			r.dropped = true
-			r.line(&hooksv1.ExecResponse{Event: &hooksv1.ExecResponse_Output_{Output: &hooksv1.ExecResponse_Output{Stream: out.Stream}}}, true)
+			if len(p) > 0 {
+				cut()
+			} else {
+				r.full = true
+			}
 			return
 		}
 	}
@@ -117,26 +131,32 @@ func (r *records) close() {
 }
 
 // outputWait bounds how long Output waits, and outputEvery how often it
-// looks again while it does.
+// looks again while it does; outputTail is how much of a file's end is read
+// for its exit and a cut, which are its last records.
 var (
 	outputWait  = 25 * time.Second
 	outputEvery = 100 * time.Millisecond
+	outputTail  = int64(4 * recordChunk)
 )
 
 // Output implements HooksService: the command's kept output from cursor on,
 // both streams or the one asked for, with the cursor to read on from, its
-// exit code once it has one, and whether any was dropped. With timeout_ms and
-// nothing new yet, it waits that long, at most outputWait, for more or the
-// exit.
+// exit code once it has one, and whether any was dropped. The cursor is
+// where in the command's file the last read stopped, so a read from one
+// reads only what follows it. With timeout_ms and nothing new yet, it waits
+// that long, at most outputWait, for more or the exit.
 func (h *HooksImpl) Output(ctx context.Context, req *connect.Request[hooksv1.OutputRequest]) (*connect.Response[hooksv1.OutputResponse], error) {
 	in := req.Msg
+	if h.dir == "" {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, errors.New("this machine keeps no command output: it has no run directory"))
+	}
 	if b, err := hex.DecodeString(in.CmdId); err != nil || len(b) != 16 {
 		return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("%q is not a command's id", in.CmdId))
 	}
-	var from uint64
+	var from int64
 	if in.Cursor != nil {
-		n, err := strconv.ParseUint(*in.Cursor, 10, 64)
-		if err != nil {
+		n, err := strconv.ParseInt(*in.Cursor, 10, 64)
+		if err != nil || n < 0 {
 			return nil, connect.NewError(connect.CodeInvalidArgument, fmt.Errorf("%q is not a cursor", *in.Cursor))
 		}
 		from = n
@@ -163,48 +183,78 @@ func (h *HooksImpl) Output(ctx context.Context, req *connect.Request[hooksv1.Out
 	}
 }
 
-// read is the records at path from seq from on: the output of stream, or of
-// both when unspecified, the cursor after the last record, the exit code if
-// the file has one, whether any output was dropped, and whether any of that
-// output, or the exit, is past from. A last line not yet ended is left for
-// the next read.
-func read(path string, from uint64, stream hooksv1.Stream) (*hooksv1.OutputResponse, bool, error) {
+// read is the records at path from byte from on: the output of stream, or
+// of both when unspecified, the cursor after the last whole record, and
+// whether any of that output is new; then, from the file's end, its exit
+// code and whether output was cut, whatever the cursor. A last line not yet
+// ended is left for the next read.
+func read(path string, from int64, stream hooksv1.Stream) (*hooksv1.OutputResponse, bool, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, false, err
 	}
 	defer f.Close()
-	out := &hooksv1.OutputResponse{Cursor: strconv.FormatUint(from, 10)}
+	info, err := f.Stat()
+	if err != nil {
+		return nil, false, err
+	}
+	from = min(from, info.Size())
+	if _, err := f.Seek(from, io.SeekStart); err != nil {
+		return nil, false, err
+	}
+	out := &hooksv1.OutputResponse{}
 	var text bytes.Buffer
 	fresh := false
-	scanner := bufio.NewScanner(f)
-	scanner.Buffer(make([]byte, 0, 64<<10), 4*recordChunk)
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		body, ok := bytes.CutPrefix(line, []byte(`{"`+recordKey+`":`))
-		if !ok || !bytes.HasSuffix(body, []byte("}")) {
+	at := from
+	lines := bufio.NewReaderSize(f, 64<<10)
+	for {
+		line, err := lines.ReadBytes('\n')
+		if err != nil {
+			break
+		}
+		at += int64(len(line))
+		rec, ok := record(line)
+		if !ok {
 			continue
 		}
-		var rec hooksv1.ExecRecord
-		if protojson.Unmarshal(body[:len(body)-1], &rec) != nil {
-			continue
-		}
-		ex := rec.Event.GetExited()
-		if ex != nil {
-			code := ex.Code
-			out.ExitCode = &code
-		}
-		if rec.Seq < from {
-			continue
-		}
-		out.Cursor = strconv.FormatUint(rec.Seq+1, 10)
-		out.Dropped = out.Dropped || rec.Dropped
 		if o := rec.Event.GetOutput(); o != nil && (stream == hooksv1.Stream_STREAM_UNSPECIFIED || o.Stream == stream) {
 			text.Write(o.Payload)
 			fresh = fresh || len(o.Payload) > 0
 		}
-		fresh = fresh || ex != nil
+		out.Dropped = out.Dropped || rec.Dropped
+		if ex := rec.Event.GetExited(); ex != nil {
+			out.ExitCode, fresh = &ex.Code, true
+		}
 	}
-	out.Text = text.Bytes()
-	return out, fresh, scanner.Err()
+	out.Text, out.Cursor = text.Bytes(), strconv.FormatInt(at, 10)
+
+	// The exit and a cut are the last records, so the end of the file has
+	// them, read before the cursor or not.
+	start := max(0, info.Size()-outputTail)
+	tail := make([]byte, info.Size()-start)
+	if _, err := f.ReadAt(tail, start); err != nil && !errors.Is(err, io.EOF) {
+		return nil, false, err
+	}
+	for _, line := range bytes.Split(tail, []byte("\n")) {
+		if rec, ok := record(line); ok {
+			out.Dropped = out.Dropped || rec.Dropped
+			if ex := rec.Event.GetExited(); ex != nil {
+				out.ExitCode = &ex.Code
+			}
+		}
+	}
+	return out, fresh, nil
+}
+
+// record is the ExecRecord on line, and whether it holds one.
+func record(line []byte) (*hooksv1.ExecRecord, bool) {
+	body, ok := bytes.CutPrefix(bytes.TrimSpace(line), []byte(`{"`+recordKey+`":`))
+	if !ok || !bytes.HasSuffix(body, []byte("}")) {
+		return nil, false
+	}
+	var rec hooksv1.ExecRecord
+	if protojson.Unmarshal(body[:len(body)-1], &rec) != nil {
+		return nil, false
+	}
+	return &rec, true
 }

@@ -27,6 +27,9 @@ import (
 	"testing"
 	"time"
 
+	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
+	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
+
 	"github.com/cnuss/libtunnel"
 	ltv1 "github.com/cnuss/libtunnel/v1"
 	"github.com/creack/pty"
@@ -2857,6 +2860,33 @@ func TestRunServesTheHooks(t *testing.T) {
 				t.Errorf("run() = %v, want %v", err, tc.err)
 			}
 		})
+	}
+}
+
+// TestCacheDirHoldsTheHooksRecords pins WithCacheDir reaching the hooks: a
+// command's records land in exec/ under the directory it names.
+func TestCacheDirHoldsTheHooksRecords(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no exec on Windows")
+	}
+	dir := t.TempDir()
+	addr, err := New(WithCacheDir(dir)).hooks.Serve(t.Context(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2 := new(http.Protocols)
+	h2.SetUnencryptedHTTP2(true)
+	client := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: &http.Transport{Protocols: h2}}, "http://"+addr.String()+"/_tunneld")
+	stream := client.Exec(t.Context())
+	_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "true"}}})
+	_ = stream.CloseRequest()
+	for {
+		if _, err := stream.Receive(); err != nil {
+			break
+		}
+	}
+	if kept, _ := filepath.Glob(filepath.Join(dir, "exec", "*.jsonl")); len(kept) != 1 {
+		t.Errorf("records under %s = %v, want the command's", dir, kept)
 	}
 }
 

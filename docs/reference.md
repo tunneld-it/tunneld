@@ -1853,23 +1853,32 @@ opened.
    127, before anything starts.
 5. After the spec, the caller sends stdin and resizes. Closing its side
    closes the command's stdin, so a caller that sends nothing gives it an
-   empty one.
-6. A caller that hangs up ends the command: SIGTERM to its group, then
-   SIGKILL five seconds on. A `detached` command's stream ends once it has
-   started instead, and the command runs on.
+   empty one; on a terminal, it types the terminal's end of input, Ctrl-D.
+6. A caller that hangs up ends the command, and everything it started in
+   its session, every group a shell made included: SIGTERM, then SIGKILL
+   five seconds on. A `detached` command's stream ends once it has started
+   instead, and the command runs on.
+
+The command's output never comes before `started`, so the caller has the
+pid first. The command's environment never carries `TUNNELD_HOOKS_ADDR`,
+so a tunneld it starts opens no hooks of its own.
 
 **Every event is kept** as an `ExecRecord`, one protojson line under a
-`tunneld.exec` key: to stdout, which is the VM's log, and to
-`exec/<cmd_id>.jsonl` in tunneld's run directory (`TUNNELD_CACHE_DIR`, or
-`tunneld` under the user's cache directory). Output is kept in pieces of at
-most 48 KiB, and no more than 16 MiB of a command's stdout and stderr,
-after which one record says the rest was `dropped`. The stream itself is
-not limited, and the exit is always kept.
+`tunneld.exec` key: to stderr, the VM's log beside tunneld's own lines
+(stdout stays a run's addresses), and to `exec/<cmd_id>.jsonl` in tunneld's
+run directory (`v1alpha1.WithCacheDir`, `TUNNELD_CACHE_DIR`, or `tunneld`
+under the user's cache directory). Output is kept in pieces of at most
+48 KiB, and no more than 16 MiB of a command's stdout and stderr; output
+past that is cut, and one record says it was `dropped`. The stream itself
+is not limited, and the exit is always kept.
 
 **`Output`** reads a command's kept output from a `cursor` on, both streams
 or one, with the cursor to read on from, the exit code once it has one,
-and whether any was dropped. With `timeout_ms` and nothing new, it waits up
-to that long, at most 25 seconds, for more or for the exit.
+and whether any output was cut, wherever the cursor is. The cursor is a
+place in the command's file, so a read from one reads only what follows
+it. With `timeout_ms` and nothing new, it waits up to that long, at most 25
+seconds, for more or for the exit. A machine with no run directory keeps no
+output, and `Output` says so.
 
 ## Running in a container
 

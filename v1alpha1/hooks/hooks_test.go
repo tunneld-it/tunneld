@@ -31,12 +31,12 @@ func (l *lockedBuffer) String() string {
 }
 
 // served is a HooksImpl serving on loopback for the test, its records in a
-// directory of its own and its stdout kept, with a client over HTTP/2
+// directory of its own and the stream it logs them to kept, with a client over HTTP/2
 // without TLS and one over HTTP/1.1.
 type served struct {
 	h      *HooksImpl
 	dir    string
-	stdout *lockedBuffer
+	logged *lockedBuffer
 	base   string
 	h2     hooksv1connect.HooksServiceClient
 	h1     hooksv1connect.HooksServiceClient
@@ -44,8 +44,8 @@ type served struct {
 
 func serve(t *testing.T, opts ...Option) served {
 	t.Helper()
-	s := served{dir: t.TempDir(), stdout: &lockedBuffer{}}
-	s.h = New(append([]Option{WithDir(s.dir), WithStdout(s.stdout)}, opts...)...)
+	s := served{dir: t.TempDir(), logged: &lockedBuffer{}}
+	s.h = New(append([]Option{WithDir(s.dir), WithRecordsTo(s.logged)}, opts...)...)
 	addr, err := s.h.Serve(t.Context(), "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)

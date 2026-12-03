@@ -1,4 +1,4 @@
-package shell
+package procutil
 
 import (
 	"bytes"
@@ -6,11 +6,11 @@ import (
 	"strconv"
 )
 
-// session lists the processes in session sid, read off /proc: the fourth
+// Session lists the processes in session sid, read off /proc: the fourth
 // field after the command's closing parenthesis in each stat, which is the
 // one place the command — which may hold anything, parentheses included —
 // cannot be mistaken for a field.
-func session(sid int) ([]int, error) {
+func Session(sid int) ([]int, error) {
 	entries, err := os.ReadDir("/proc")
 	if err != nil {
 		return nil, err

@@ -6,8 +6,11 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -109,8 +112,8 @@ func TestExec(t *testing.T) {
 	if strings.Join(r.order, " ") != "id started exited" {
 		t.Errorf("order = %v, want id, started, exited", r.order)
 	}
-	if got := s.stdout.String(); !strings.Contains(got, `{"tunneld.exec":`) || !strings.Contains(got, r.id) {
-		t.Errorf("stdout = %q, want the command's records", got)
+	if got := s.logged.String(); !strings.Contains(got, `{"tunneld.exec":`) || !strings.Contains(got, r.id) {
+		t.Errorf("logged = %q, want the command's records", got)
 	}
 	if _, err := filepathGlob(filepath.Join(s.dir, "exec", r.id+".jsonl")); err != nil {
 		t.Errorf("no records file: %v", err)
@@ -210,4 +213,96 @@ func filepathGlob(path string) (string, error) {
 		return "", errors.Join(err, errors.New("no file "+path))
 	}
 	return matches[0], nil
+}
+
+// TestExecOrder pins that a command's output never comes before its start:
+// the caller learns its pid first.
+func TestExecOrder(t *testing.T) {
+	// Long enough after the start for the command to have printed.
+	afterStart = func() { time.Sleep(50 * time.Millisecond) }
+	t.Cleanup(func() { afterStart = func() {} })
+	s := serve(t)
+	for range 5 {
+		stream := s.h2.Exec(t.Context())
+		_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "echo", Args: []string{"hi"}}}})
+		_ = stream.CloseRequest()
+		var order []string
+		for {
+			ev, err := stream.Receive()
+			if err != nil {
+				break
+			}
+			switch ev.Event.(type) {
+			case *hooksv1.ExecResponse_Started_:
+				order = append(order, "started")
+			case *hooksv1.ExecResponse_Output_:
+				order = append(order, "output")
+			}
+		}
+		if len(order) < 2 || order[0] != "started" {
+			t.Fatalf("events = %v, want started before any output", order)
+		}
+	}
+}
+
+// TestExecHangUpWhileStdinIsFull pins that a caller hanging up is noticed
+// even while stdin is full, a command that never reads it.
+func TestExecHangUpWhileStdinIsFull(t *testing.T) {
+	s := serve(t)
+	s.h.grace = time.Second
+	ctx, cancel := context.WithCancel(t.Context())
+	stream := s.h2.Exec(ctx)
+	_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "sleep", Args: []string{"30"}}}})
+	first, _ := stream.Receive()
+	_, _ = stream.Receive()
+	chunk := strings.Repeat("x", 64<<10)
+	for range 8 {
+		_ = stream.Send(stdin(chunk))
+	}
+	time.Sleep(200 * time.Millisecond)
+	cancel()
+	_ = stream.CloseResponse()
+	if out := output(t, s, first.GetCmdId(), nil, 5000); out.ExitCode == nil {
+		t.Errorf("after a hang-up with stdin full, Output = %+v, want the command ended", out)
+	}
+}
+
+// TestExecTerminalEnds pins two ends on a terminal: closing the caller's
+// side is an end of input to what reads it, and a hang-up reaches the whole
+// session, a job its shell put in a group of its own included.
+func TestExecTerminalEnds(t *testing.T) {
+	s := serve(t)
+	s.h.grace = time.Second
+	if r := run(t, s, &hooksv1.ExecSpec{Cmd: "cat", Tty: &hooksv1.Size{Rows: 24, Cols: 80}}); code(r) != 0 {
+		t.Errorf("cat on a terminal, its caller's side closed = %+v, want it ended, exit 0", r)
+	}
+
+	shell := "bash"
+	if _, err := exec.LookPath(shell); err != nil {
+		t.Skip("no bash")
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	stream := s.h2.Exec(ctx)
+	_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: shell, Args: []string{"-c", "set -m; sleep 30 & echo job:$!; wait"}, Tty: &hooksv1.Size{Rows: 24, Cols: 80}}}})
+	var job int
+	for job == 0 {
+		ev, err := stream.Receive()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if o := ev.GetOutput(); o != nil {
+			if _, after, ok := strings.Cut(string(o.Payload), "job:"); ok {
+				job, _ = strconv.Atoi(strings.TrimSpace(after))
+			}
+		}
+	}
+	cancel()
+	_ = stream.CloseResponse()
+	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		if syscall.Kill(job, 0) != nil {
+			return
+		}
+	}
+	_ = syscall.Kill(job, syscall.SIGKILL)
+	t.Errorf("the job in a group of its own, pid %d, outlived the hang-up", job)
 }

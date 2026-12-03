@@ -31,13 +31,14 @@ type Hooks interface {
 type Option = v1.Option[*HooksImpl]
 
 // HooksImpl is the default: commands run on this machine, their records
-// kept in tunneld's run directory and logged to stdout.
+// kept in tunneld's run directory and logged to stderr.
 type HooksImpl struct {
 	hooksv1connect.UnimplementedHooksServiceHandler
 
 	// dir is where exec/<cmd_id>.jsonl go: tunneld's run directory.
 	dir string
-	// out is where every record is logged as well: the VM's log.
+	// out is where every record is logged as well: stderr, the VM's log,
+	// beside tunneld's own lines, leaving stdout to a run's addresses.
 	out   io.Writer
 	outMu sync.Mutex
 	log   v1.Logger
@@ -49,11 +50,11 @@ type HooksImpl struct {
 var _ Hooks = (*HooksImpl)(nil)
 
 // New returns a HooksImpl configured by opts: records in tunneld's run
-// directory and on stdout, and a log that discards.
+// directory and on stderr, and a log that discards.
 func New(opts ...Option) *HooksImpl {
 	return v1.Apply(&HooksImpl{
 		dir:   cacheutil.Dir(),
-		out:   os.Stdout,
+		out:   os.Stderr,
 		log:   slog.New(slog.DiscardHandler),
 		grace: 5 * time.Second,
 	}, opts...)
@@ -62,8 +63,8 @@ func New(opts ...Option) *HooksImpl {
 // WithDir replaces the directory exec/<cmd_id>.jsonl go in.
 func WithDir(dir string) Option { return func(h *HooksImpl) { h.dir = dir } }
 
-// WithStdout replaces where every record is logged as well.
-func WithStdout(w io.Writer) Option { return func(h *HooksImpl) { h.out = w } }
+// WithRecordsTo replaces where every record is logged as well.
+func WithRecordsTo(w io.Writer) Option { return func(h *HooksImpl) { h.out = w } }
 
 // WithLog sets where the server's own lines go.
 func WithLog(log v1.Logger) Option { return func(h *HooksImpl) { h.log = log } }

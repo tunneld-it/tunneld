@@ -21,6 +21,7 @@ import (
 	"github.com/creack/pty"
 	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/procutil"
 	"golang.org/x/sys/unix"
 )
 
@@ -28,6 +29,10 @@ import (
 // exited: what a child it left holding its stdout or terminal writes, until
 // the stream is closed on it.
 var drain = 2 * time.Second
+
+// afterStart runs between a command starting and its start being sent; a
+// test stands in for it.
+var afterStart = func() {}
 
 // Exec implements HooksService: a command, as one two-way stream.
 //
@@ -41,7 +46,8 @@ var drain = 2 * time.Second
 //
 // What the caller sends after the spec is stdin and resizes; closing its
 // side closes the command's stdin, so a caller that sends nothing gives it an
-// empty one. A hang-up ends the command, SIGTERM to its group then SIGKILL
+// empty one, and on a terminal types its end of input. A hang-up ends the
+// command's session, every group a shell made in it, SIGTERM then SIGKILL
 // after the grace, unless it is detached: a detached command's stream ends
 // once it has started, and it runs on, kept for Output.
 func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1.ExecRequest, hooksv1.ExecResponse]) error {
@@ -112,8 +118,15 @@ func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1
 		}
 	}
 
+	// Output waits for the start to be sent, so the caller has the pid
+	// first.
+	startSent := make(chan struct{})
+	var sentOnce sync.Once
+	sent := func() { sentOnce.Do(func() { close(startSent) }) }
+	defer sent()
 	output := func(s hooksv1.Stream) io.Writer {
 		return writerFunc(func(p []byte) (int, error) {
+			<-startSent
 			emit(&hooksv1.ExecResponse{Event: &hooksv1.ExecResponse_Output_{Output: &hooksv1.ExecResponse_Output{Stream: s, Payload: slices.Clone(p)}}})
 			return len(p), nil
 		})
@@ -151,8 +164,9 @@ func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1
 		exited(startCode(err), "", err.Error())
 		return nil
 	}
-	pid := cmd.Process.Pid
-	emit(&hooksv1.ExecResponse{Event: &hooksv1.ExecResponse_Started_{Started: &hooksv1.ExecResponse_Started{Pid: int64(pid), AtUnixMs: time.Now().UnixMilli()}}})
+	afterStart()
+	emit(&hooksv1.ExecResponse{Event: &hooksv1.ExecResponse_Started_{Started: &hooksv1.ExecResponse_Started{Pid: int64(cmd.Process.Pid), AtUnixMs: time.Now().UnixMilli()}}})
+	sent()
 
 	// Whatever the caller sends now, until it closes its side or goes.
 	hungUp := make(chan struct{})
@@ -167,8 +181,11 @@ func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1
 			for {
 				msg, err := stream.Receive()
 				if errors.Is(err, io.EOF) {
+					// The end of input: a terminal's is its EOF character.
 					if terminal == nil {
 						_ = stdin.Close()
+					} else {
+						_, _ = terminal.Write([]byte{4})
 					}
 					<-ctx.Done()
 					return
@@ -194,22 +211,24 @@ func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1
 		go h.finish(cmd, done, terminal, copied, exited, rec)
 		return nil
 	}
+	// Hung up is the request ending, or its stream breaking: watched here
+	// too, since the loop above can be held in a write to a full stdin.
 	select {
 	case err := <-done:
 		h.end(cmd, err, terminal, copied, exited)
 		return nil
 	case <-hungUp:
-		// The stream broke, or ended after the caller closed its side: hung
-		// up either way, since a caller still there keeps the stream open.
+	case <-ctx.Done():
 	}
-	// Hung up: the command is ended, and its end still kept.
+	// Hung up: the command's session is ended, every group a shell made in
+	// it, and its end still kept.
 	letGo()
-	_ = unix.Kill(-pid, unix.SIGTERM)
+	_ = procutil.SignalSession(cmd.Process, syscall.SIGTERM)
 	select {
 	case err := <-done:
 		h.end(cmd, err, terminal, copied, exited)
 	case <-time.After(h.grace):
-		_ = unix.Kill(-pid, unix.SIGKILL)
+		_ = procutil.SignalSession(cmd.Process, syscall.SIGKILL)
 		h.end(cmd, <-done, terminal, copied, exited)
 	}
 	return ctx.Err()

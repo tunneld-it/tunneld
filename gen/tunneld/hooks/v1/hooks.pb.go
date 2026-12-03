@@ -439,8 +439,8 @@ func (*ExecResponse_Exited_) isExecResponse_Event() {}
 type OutputRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	CmdId string                 `protobuf:"bytes,1,opt,name=cmd_id,json=cmdId,proto3" json:"cmd_id,omitempty"`
-	// Where the last read stopped, from the last OutputResponse; from the
-	// start when left out.
+	// Where in the command's records the last read stopped, from the last
+	// OutputResponse; from the start when left out.
 	Cursor *string `protobuf:"bytes,2,opt,name=cursor,proto3,oneof" json:"cursor,omitempty"`
 	// One stream alone; both when unspecified.
 	Stream Stream `protobuf:"varint,3,opt,name=stream,proto3,enum=tunneld.hooks.v1.Stream" json:"stream,omitempty"`
@@ -579,7 +579,7 @@ func (x *OutputResponse) GetDropped() bool {
 }
 
 // One of a command's ExecResponses, as kept for a reader that wasn't
-// attached: one protojson line each under a "tunneld.exec" key, on stdout and
+// attached: one protojson line each under a "tunneld.exec" key, on stderr and
 // in exec/<cmd_id>.jsonl in tunneld's run directory, and what Output reads.
 type ExecRecord struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -587,7 +587,7 @@ type ExecRecord struct {
 	// From 0, per command, in the order written.
 	Seq   uint64        `protobuf:"varint,2,opt,name=seq,proto3" json:"seq,omitempty"`
 	Event *ExecResponse `protobuf:"bytes,3,opt,name=event,proto3" json:"event,omitempty"`
-	// The command's stdout and stderr stop being kept past here; the stream
+	// The command's output past here was cut from what is kept; the stream
 	// itself isn't limited.
 	Dropped       bool `protobuf:"varint,4,opt,name=dropped,proto3" json:"dropped,omitempty"`
 	unknownFields protoimpl.UnknownFields

@@ -111,10 +111,22 @@ func WithCache(c Cache) Option {
 // cache that puts it there. An embedder wanting more than the directory
 // reaches the same lever with cache.New and its own options.
 //
+// The hooks keep their commands' records there too, as exec/<cmd_id>.jsonl:
+// what a command printed is kept beside the run's other files, not in the
+// user's cache directory. That hands over the default hooks, in place of any
+// WithHooks before it.
+//
 // It beats v1.CacheDirEnv, which sets the same directory from the
 // environment.
 func WithCacheDir(dir string) Option {
-	return WithCache(cache.New(cache.WithDir(dir)))
+	return func(b *BuilderImpl) {
+		WithCache(cache.New(cache.WithDir(dir)))(b)
+		opts := []hooks.Option{hooks.WithDir(dir)}
+		if b.log != nil {
+			opts = append(opts, hooks.WithLog(b.log.Logger()))
+		}
+		WithHooks(hooks.New(opts...))(b)
+	}
 }
 
 // Console is console.Console.
