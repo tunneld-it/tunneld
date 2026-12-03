@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 )
 
@@ -91,7 +92,7 @@ func (a *TargetImpl) attachPipes(ctx context.Context, in io.Reader, out, errw io
 	cmd := exec.CommandContext(ctx, a.path, pipeArgs(a.path, a.args)...)
 	// dumb says what the output is going to: no cursor to move, no colors
 	// anybody asked for.
-	cmd.Env = append(environ(), "TERM=dumb")
+	cmd.Env = append(envutil.Environ(), "TERM=dumb")
 	// Through oproc, the one piece of a terminal's output processing a
 	// program counts on. out and errw are one writer when the caller passes
 	// one, and stay one — exec gives both streams a single pipe when they

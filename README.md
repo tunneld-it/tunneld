@@ -334,6 +334,10 @@ tunneld is a thin layer over other people's work. Thank you to:
 - **[MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk)**
   (`github.com/modelcontextprotocol/go-sdk`): the Model Context Protocol
   server tunneld serves to agents on its control path.
+- **[Connect](https://connectrpc.com)** (`connectrpc.com/connect`) and
+  **[Protocol Buffers for Go](https://github.com/protocolbuffers/protobuf-go)**
+  (`google.golang.org/protobuf`): the hooks a microVM's caller runs commands
+  through, served as gRPC, gRPC-Web and Connect from one handler.
 - **[OpenTelemetry Go](https://github.com/open-telemetry/opentelemetry-go)**
   (`go.opentelemetry.io/otel`, `go.opentelemetry.io/otel/sdk`,
   `go.opentelemetry.io/otel/trace`): the span each MCP tool call is, sent to

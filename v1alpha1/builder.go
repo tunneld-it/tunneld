@@ -770,6 +770,14 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 	running, end := context.WithCancel(ctx)
 	defer end()
 
+	// A microVM's hooks, on a listener of their own when one is named, for
+	// as long as the run: never the router's, which the tunnel reaches.
+	if addr := os.Getenv(v1.HooksAddrEnv); addr != "" && b.hooks != nil {
+		if _, err := b.hooks.Serve(ctx, addr); err != nil {
+			return err
+		}
+	}
+
 	// The router lasts the run, not one tunnel: the run cancels it once it is
 	// over and its tunnel has drained. It is stood up here, immediately before
 	// the tunnel it is handed to, so nothing between the two can return and

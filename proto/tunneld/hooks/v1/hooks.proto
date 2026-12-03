@@ -1,0 +1,117 @@
+syntax = "proto3";
+
+package tunneld.hooks.v1;
+
+option go_package = "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1;hooksv1";
+
+// What a microVM's caller asks of tunneld on its hooks listener: running a
+// command, and reading what it printed, served at
+// /_tunneld/tunneld.hooks.v1.HooksService/<Method>.
+service HooksService {
+  // The spec first, then, if the caller has any, stdin and
+  // terminal resizes; closing its side closes the command's stdin. The
+  // command's id comes back first, then when it started, its output as it
+  // comes, and how it exited. A detached command's stream ends once it has
+  // started; it runs on, and Output reads it.
+  rpc Exec(stream ExecRequest) returns (stream ExecResponse);
+  // What a command printed from cursor on, for a
+  // reader that wasn't attached.
+  rpc Output(OutputRequest) returns (OutputResponse);
+}
+
+// The spec, first and once, then stdin and resizes.
+message ExecRequest {
+  oneof event {
+    ExecSpec spec = 1;
+    bytes stdin = 2;
+    Size resize = 3;
+  }
+}
+
+// What to run, where, with what environment, and a terminal, if the caller
+// wants one.
+message ExecSpec {
+  string cmd = 1;
+  repeated string args = 2;
+  optional string cwd = 3;
+  map<string, string> env = 4;
+  bool detached = 5;
+  // A PTY of this size, with TERM, in place of pipes: its output comes as
+  // stdout alone.
+  optional Size tty = 6;
+  optional string term = 7;
+}
+
+message Size {
+  uint32 rows = 1;
+  uint32 cols = 2;
+}
+
+// Which of a command's output streams: stdout 1 and stderr 2, as a file
+// descriptor numbers them.
+enum Stream {
+  STREAM_UNSPECIFIED = 0;
+  STREAM_STDOUT = 1;
+  STREAM_STDERR = 2;
+}
+
+// One thing that happened to a command: its id, its start, its output, its
+// exit.
+message ExecResponse {
+  oneof event {
+    string cmd_id = 1;
+    Started started = 2;
+    Output output = 3;
+    Exited exited = 4;
+  }
+  // When the command was spawned, by the VM's clock, and its pid.
+  message Started {
+    int64 pid = 1;
+    int64 at_unix_ms = 2;
+  }
+  message Output {
+    Stream stream = 1;
+    bytes payload = 2;
+  }
+  // How it ended: its exit code, 128 plus the signal for one a signal ended,
+  // with the signal's name, and why, for one that never ran.
+  message Exited {
+    int32 code = 1;
+    optional string signal = 2;
+    optional string message = 3;
+  }
+}
+
+// Which command's output to read, from where, and how long to wait for it.
+message OutputRequest {
+  string cmd_id = 1;
+  // Where the last read stopped, from the last OutputResponse; from the
+  // start when left out.
+  optional string cursor = 2;
+  // One stream alone; both when unspecified.
+  Stream stream = 3;
+  // How long to wait for more when there is none yet.
+  optional uint32 timeout_ms = 4;
+}
+
+// A command's output from a cursor on, the cursor to read on from, and its
+// exit code once it has one.
+message OutputResponse {
+  bytes text = 1;
+  string cursor = 2;
+  optional int32 exit_code = 3;
+  bool dropped = 4;
+}
+
+// One of a command's ExecResponses, as kept for a reader that wasn't
+// attached: one protojson line each under a "tunneld.exec" key, on stdout and
+// in exec/<cmd_id>.jsonl in tunneld's run directory, and what Output reads.
+message ExecRecord {
+  string cmd_id = 1;
+  // From 0, per command, in the order written.
+  uint64 seq = 2;
+  ExecResponse event = 3;
+  // The command's stdout and stderr stop being kept past here; the stream
+  // itself isn't limited.
+  bool dropped = 4;
+}

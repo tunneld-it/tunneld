@@ -18,6 +18,7 @@ import (
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
 	"github.com/tunnel-pizza/tunneld/v1alpha1/attach/shell/ttyshim"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // firstSizeWait is how long a run waits for the page's first size before
@@ -156,7 +157,7 @@ func (a *TargetImpl) attachShim(ctx context.Context, in io.Reader, out, errw io.
 	}
 	defer func() { _ = pg.Close() }()
 
-	args, env := a.marked(shimEnv(environ(), so, pagePath, dir))
+	args, env := a.marked(shimEnv(envutil.Environ(), so, pagePath, dir))
 	cmd := exec.CommandContext(ctx, a.path, args...)
 	cmd.Env = env
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = theirs, theirs, theirs
