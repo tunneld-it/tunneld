@@ -146,15 +146,32 @@ func TestExec(t *testing.T) {
 }
 
 // TestExecTerminal pins a command on a terminal: of the spec's size, with
-// TERM, its output as stdout, resized as asked.
+// TERM, its output as stdout, resized as asked once it has said its first
+// size.
 func TestExecTerminal(t *testing.T) {
 	s := serve(t)
 	term := "xterm-test"
-	r := run(t, s, &hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", `[ -t 0 ] && echo tty; echo "$TERM"; stty size; read x; stty size`}, Tty: &hooksv1.Size{Rows: 30, Cols: 100}, Term: &term},
-		&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Resize{Resize: &hooksv1.Size{Rows: 40, Cols: 120}}}, stdin("\n"))
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Second)
+	defer cancel()
+	stream := s.h2.Exec(ctx)
+	_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", `[ -t 0 ] && echo tty; echo "$TERM"; stty size; read x; stty size`}, Tty: &hooksv1.Size{Rows: 30, Cols: 100}, Term: &term}}})
+	// The resize goes once the first size is out, however slow the start.
+	var out strings.Builder
+	for !strings.Contains(out.String(), "30 100") {
+		ev, err := stream.Receive()
+		if err != nil {
+			t.Fatalf("before the first size: %v; output %q", err, out.String())
+		}
+		out.Write(ev.GetOutput().GetPayload())
+	}
+	_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Resize{Resize: &hooksv1.Size{Rows: 40, Cols: 120}}})
+	_ = stream.Send(stdin("\n"))
+	_ = stream.CloseRequest()
+	r := received(t, stream)
+	all := out.String() + r.stdout
 	for _, want := range []string{"tty", "xterm-test", "30 100", "40 120"} {
-		if !strings.Contains(r.stdout, want) {
-			t.Errorf("terminal output %q lacks %q", r.stdout, want)
+		if !strings.Contains(all, want) {
+			t.Errorf("terminal output %q lacks %q", all, want)
 		}
 	}
 	if r.stderr != "" || code(r) != 0 {
