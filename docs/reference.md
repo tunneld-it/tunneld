@@ -1675,6 +1675,7 @@ after construction still lands.
 | `TUNNELD_ORIGINS` | the arguments | Local origins, comma-separated in the order argv would take them. An origin URL containing a literal comma has to arrive as an argument, which is parsed for no separator. |
 | `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip the spec cache, so every run mints a fresh hostname. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached spec, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A spec is credentials, so one inside a checkout is one `git add` can commit. `-k` and `-l` look there too. `make clean` does not remove it. |
+| `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768`: see [A microVM's hooks](#a-microvms-hooks). Unset, none is opened. Nothing but what reaches the address guards it. |
 | `TUNNELD_PROVIDER` | `--provider` | Quick-tunnel provider host. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |
@@ -1821,6 +1822,63 @@ get through, or when the address check cannot succeed. A run never uses QUIC:
 it reaches the edge over HTTP/2 on TCP only, since some networks drop UDP to
 the edge while cloudflared retries QUIC there forever, so there is no QUIC
 check.
+
+## A microVM's hooks
+
+`TUNNELD_HOOKS_ADDR=:32768` opens a listener of its own for a microVM's
+caller: `HooksService`, running commands and reading their output, as gRPC, at
+`/_tunneld/tunneld.hooks.v1.HooksService/<Method>`, defined in
+[`proto/tunneld/hooks/v1/hooks.proto`](../proto/tunneld/hooks/v1/hooks.proto).
+The listener speaks Connect, gRPC and gRPC-Web, over HTTP/1.1 and over HTTP/2
+without TLS, which `Exec`'s two-way stream needs; anything else on it is a
+404. The router's own listener, which the tunnel reaches, never serves the
+hooks. Nothing but the listener guards them: what reaches the address is
+the gate, AWS's token on a microVM's endpoint or a host-only network, and
+anyone who reaches it can run commands as tunneld's user. Unset, nothing is
+opened.
+
+**`Exec`** is one two-way stream:
+
+1. The caller sends the spec: `cmd`, `args`, and optionally `cwd`, `env`,
+   `detached`, and a terminal size `tty` with `term`.
+2. The command starts from `cwd`, in tunneld's environment for a program it
+   starts, without the tunnel's secrets, with `env` over it. It leads a
+   process group of its own, on pipes, or on a terminal of that size with
+   `TERM`.
+3. The stream answers the command's id, then `started` with its pid and
+   when, then its output as it comes, stdout and stderr apart (a
+   terminal's is all stdout), then `exited`: the code, or 128 plus the
+   signal for one a signal ended, with the signal's name.
+4. A missing `cwd` exits 1 and says so, and a command not found exits
+   127, before anything starts.
+5. After the spec, the caller sends stdin and resizes. Closing its side
+   closes the command's stdin, so a caller that sends nothing gives it an
+   empty one; on a terminal, it types the terminal's end of input, Ctrl-D.
+6. A caller that hangs up ends the command, and everything it started in
+   its session, every group a shell made included: SIGTERM, then SIGKILL
+   five seconds on. A `detached` command's stream ends once it has started
+   instead, and the command runs on.
+
+The command's output never comes before `started`, so the caller has the
+pid first. The command's environment never carries `TUNNELD_HOOKS_ADDR`,
+so a tunneld it starts opens no hooks of its own.
+
+**Every event is kept** as an `ExecRecord`, one protojson line under a
+`tunneld.exec` key: to stderr, the VM's log beside tunneld's own lines
+(stdout stays a run's addresses), and to `exec/<cmd_id>.jsonl` in tunneld's
+run directory (`v1alpha1.WithCacheDir`, `TUNNELD_CACHE_DIR`, or `tunneld`
+under the user's cache directory). Output is kept in pieces of at most
+48 KiB, and no more than 16 MiB of a command's stdout and stderr; output
+past that is cut, and one record says it was `dropped`. The stream itself
+is not limited, and the exit is always kept.
+
+**`Output`** reads a command's kept output from a `cursor` on, both streams
+or one, with the cursor to read on from, the exit code once it has one,
+and whether any output was cut, wherever the cursor is. The cursor is a
+place in the command's file, so a read from one reads only what follows
+it. With `timeout_ms` and nothing new, it waits up to that long, at most 25
+seconds, for more or for the exit. A machine with no run directory keeps no
+output, and `Output` says so.
 
 ## Running in a container
 

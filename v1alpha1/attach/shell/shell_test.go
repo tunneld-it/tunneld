@@ -8,7 +8,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -362,36 +361,5 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 				t.Errorf("the program saw %q, want no password, no mint token, no spec, and the rest kept", got)
 			}
 		})
-	}
-}
-
-// TestEnviron pins the environment a program starts from: tunneld's own,
-// without the tunnel's password, the mint token or the tunnel's spec, under
-// any spelling a case-blind environment would read as it. The hostname,
-// which is no secret, stays.
-func TestEnviron(t *testing.T) {
-	t.Setenv(v1.WWWAuthenticateEnv, "Basic pw=x")
-	t.Setenv(ltv1.TokenEnv, "a.mint.token")
-	t.Setenv(ltv1.SpecEnv, `{"backend":"cloudflare"}`)
-	t.Setenv(ltv1.HostnameEnv, "0t8qsb6pq3.tunneld.domain")
-	t.Setenv("TUNNELD_ENV_FIXTURE", "kept")
-	got := environ()
-	for _, want := range []string{"TUNNELD_ENV_FIXTURE=kept", ltv1.HostnameEnv + "=0t8qsb6pq3.tunneld.domain"} {
-		if !slices.Contains(got, want) {
-			t.Errorf("environ() lost %q: %q", want, got)
-		}
-	}
-	for _, kv := range got {
-		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) {
-			t.Errorf("environ() kept %q", kv)
-		}
-	}
-	if runtime.GOOS != "windows" {
-		t.Setenv(strings.ToLower(v1.WWWAuthenticateEnv), "Basic pw=y")
-		for _, kv := range environ() {
-			if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) {
-				t.Errorf("environ() kept %q", kv)
-			}
-		}
 	}
 }

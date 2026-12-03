@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -25,6 +26,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
+	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 
 	"github.com/cnuss/libtunnel"
 	ltv1 "github.com/cnuss/libtunnel/v1"
@@ -2813,6 +2817,76 @@ func TestRunComesUpWithNoOrigins(t *testing.T) {
 	}
 	if !h.cache.saved {
 		t.Error("the tunnel never came up: nothing was saved")
+	}
+}
+
+// fakeHooks stands in for the hooks package: it records the address it was
+// asked to serve on, answering err.
+type fakeHooks struct {
+	addrs []string
+	err   error
+}
+
+func (f *fakeHooks) Serve(_ context.Context, addr string) (net.Addr, error) {
+	f.addrs = append(f.addrs, addr)
+	return &net.TCPAddr{}, f.err
+}
+
+// TestRunServesTheHooks pins the hooks' listener: opened once, at the
+// address v1.HooksAddrEnv names, beside the router; none without it; and a
+// run whose hooks cannot be served ends saying why.
+func TestRunServesTheHooks(t *testing.T) {
+	for name, tc := range map[string]struct {
+		addr  string
+		err   error
+		asked []string
+	}{
+		"named":       {":32768", nil, []string{":32768"}},
+		"none":        {"", nil, nil},
+		"cannot bind": {":32768", errors.New("address already in use"), []string{":32768"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRunHarness(t, live("https://foo.tunneld.domain/"))
+			hooks := &fakeHooks{err: tc.err}
+			v1.Apply(h.b, WithHooks(hooks))
+			t.Setenv(v1.HooksAddrEnv, tc.addr)
+			ctx, cancel := context.WithCancel(t.Context())
+			h.cache.onSave = cancel
+			err := h.run(t, ctx)
+			if !slices.Equal(hooks.addrs, tc.asked) {
+				t.Errorf("served at %q, want %q", hooks.addrs, tc.asked)
+			}
+			if (tc.err == nil) != (err == nil) || tc.err != nil && !strings.Contains(err.Error(), tc.err.Error()) {
+				t.Errorf("run() = %v, want %v", err, tc.err)
+			}
+		})
+	}
+}
+
+// TestCacheDirHoldsTheHooksRecords pins WithCacheDir reaching the hooks: a
+// command's records land in exec/ under the directory it names.
+func TestCacheDirHoldsTheHooksRecords(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no exec on Windows")
+	}
+	dir := t.TempDir()
+	addr, err := New(WithCacheDir(dir)).hooks.Serve(t.Context(), "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	h2 := new(http.Protocols)
+	h2.SetUnencryptedHTTP2(true)
+	client := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: &http.Transport{Protocols: h2}}, "http://"+addr.String()+"/_tunneld")
+	stream := client.Exec(t.Context())
+	_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "true"}}})
+	_ = stream.CloseRequest()
+	for {
+		if _, err := stream.Receive(); err != nil {
+			break
+		}
+	}
+	if kept, _ := filepath.Glob(filepath.Join(dir, "exec", "*.jsonl")); len(kept) != 1 {
+		t.Errorf("records under %s = %v, want the command's", dir, kept)
 	}
 }
 

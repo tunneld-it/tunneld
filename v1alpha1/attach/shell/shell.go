@@ -22,8 +22,6 @@ import (
 	"log/slog"
 	"os"
 	"os/exec"
-	"slices"
-	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -31,9 +29,9 @@ import (
 	"github.com/creack/pty"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // The contracts this package satisfies, checked here so a drift fails the
@@ -357,7 +355,7 @@ func (a *TargetImpl) AttachContainer(ctx context.Context, _, _, _ string, in io.
 	// TERM is what makes a full-screen program willing to draw. The value is
 	// the one the page's terminal emulator implements, and the same one the
 	// frame announces to a container.
-	args, env := a.marked(append(environ(), "TERM=xterm-256color"))
+	args, env := a.marked(append(envutil.Environ(), "TERM=xterm-256color"))
 	cmd := exec.CommandContext(ctx, a.path, args...)
 	cmd.Env = env
 
@@ -508,17 +506,4 @@ func (a *TargetImpl) ExitCode() int {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	return a.code
-}
-
-// environ is tunneld's environment for a program it starts, without the
-// tunnel's password, which a viewer at the program could try passwords
-// against offline, the mint credential, which mints in its owner's name, or
-// the spec libtunnel exports, which holds the tunnel's secret. Matched
-// without case, as Windows reads names. A program running as the same user
-// can still read tunneld's own from /proc/<pid>/environ.
-func environ() []string {
-	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
-		name, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv)
-	})
 }

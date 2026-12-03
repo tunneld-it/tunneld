@@ -331,21 +331,25 @@ func TestAuthorize(t *testing.T) {
 	ping := strings.TrimSuffix(env, ".env") + "ping"
 	login := strings.TrimSuffix(env, ".env") + "login"
 	logout := strings.TrimSuffix(env, ".env") + "logout"
+	// The microVM's hooks are served on a listener of their own, never here,
+	// where the tunnel reaches.
+	hooks := strings.TrimSuffix(env, ".env") + "tunneld.hooks.v1.HooksService/Exec"
 	for name, tc := range map[string]struct {
 		method, url, auth string
 		wantStatus        int
 	}{
-		"no header":                     {"GET", env, "", 401},
-		"another scheme":                {"GET", env, "Bearer " + base64.StdEncoding.EncodeToString(secret), 401},
-		"a wrong token":                 {"GET", env, tokenOf([]byte("guess")), 401},
-		"the secret unencoded":          {"GET", env, "token " + string(secret), 401},
-		"the right token":               {"GET", env, tokenOf(secret), 200},
-		"an unregistered path, no auth": {"GET", nope, "", 401},
-		"an unregistered path, auth":    {"GET", nope, tokenOf(secret), 404},
-		"ping needs nothing":            {"GET", ping, "", 200},
-		"ping by HEAD needs nothing":    {"HEAD", ping, "", 200},
-		"ping by POST, no auth":         {"POST", ping, "", 401},
-		"ping by POST, auth":            {"POST", ping, tokenOf(secret), 405},
+		"no header":                      {"GET", env, "", 401},
+		"another scheme":                 {"GET", env, "Bearer " + base64.StdEncoding.EncodeToString(secret), 401},
+		"a wrong token":                  {"GET", env, tokenOf([]byte("guess")), 401},
+		"the secret unencoded":           {"GET", env, "token " + string(secret), 401},
+		"the right token":                {"GET", env, tokenOf(secret), 200},
+		"an unregistered path, no auth":  {"GET", nope, "", 401},
+		"an unregistered path, auth":     {"GET", nope, tokenOf(secret), 404},
+		"the hooks are not the router's": {"POST", hooks, tokenOf(secret), 404},
+		"ping needs nothing":             {"GET", ping, "", 200},
+		"ping by HEAD needs nothing":     {"HEAD", ping, "", 200},
+		"ping by POST, no auth":          {"POST", ping, "", 401},
+		"ping by POST, auth":             {"POST", ping, tokenOf(secret), 405},
 		// No auth here, so nothing is on the mux at login and logout: a 404
 		// is the mux asked, a 401 the guard refusing.
 		"login by GET reaches the mux":   {"GET", login, "", 404},

@@ -23,6 +23,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/identity"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/identity/anthropic"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/identity/github"
@@ -110,10 +111,22 @@ func WithCache(c Cache) Option {
 // cache that puts it there. An embedder wanting more than the directory
 // reaches the same lever with cache.New and its own options.
 //
+// The hooks keep their commands' records there too, as exec/<cmd_id>.jsonl:
+// what a command printed is kept beside the run's other files, not in the
+// user's cache directory. That hands over the default hooks, in place of any
+// WithHooks before it.
+//
 // It beats v1.CacheDirEnv, which sets the same directory from the
 // environment.
 func WithCacheDir(dir string) Option {
-	return WithCache(cache.New(cache.WithDir(dir)))
+	return func(b *BuilderImpl) {
+		WithCache(cache.New(cache.WithDir(dir)))(b)
+		opts := []hooks.Option{hooks.WithDir(dir)}
+		if b.log != nil {
+			opts = append(opts, hooks.WithLog(b.log.Logger()))
+		}
+		WithHooks(hooks.New(opts...))(b)
+	}
 }
 
 // Console is console.Console.
@@ -176,6 +189,15 @@ type Motd = motd.Motd
 
 // Auth is auth.Auth.
 type Auth = auth.Auth
+
+// Hooks is hooks.Hooks.
+type Hooks = hooks.Hooks
+
+// WithHooks replaces what serves a microVM's hooks when v1.HooksAddrEnv
+// names an address. The default is hooks.New().
+func WithHooks(h Hooks) Option {
+	return func(b *BuilderImpl) { b.hooks = h }
+}
 
 // Run is one run's tunnel, from its spec to its end: minted from the spec,
 // brought up and put in front of everybody — the addresses, the map, the
@@ -269,6 +291,7 @@ var (
 	_ Console    = (*console.ConsoleImpl)(nil)
 	_ Motd       = (*motd.MotdImpl)(nil)
 	_ Auth       = (*auth.AuthImpl)(nil)
+	_ Hooks      = (*hooks.HooksImpl)(nil)
 	_ Run        = (*run.RunImpl)(nil)
 	_ Log        = (*logs.LogImpl)(nil)
 )
@@ -313,6 +336,7 @@ func New(opts ...Option) *BuilderImpl {
 		WithCache(cache.New()),
 		WithDisplay(display.New(display.WithMotd(board))),
 		WithRouter(router.New()),
+		WithHooks(hooks.New(hooks.WithLog(log.Logger()))),
 		WithConsole(console.New(
 			console.WithLogs(log),
 			console.WithHint(stopHint),
@@ -375,6 +399,9 @@ type BuilderImpl struct {
 	detach bool
 	list   bool
 	kill   bool
+
+	// hooks serves a microVM's hooks when v1.HooksAddrEnv names an address.
+	hooks Hooks
 
 	// pid is how the run is found and handed back from outside it, for the
 	// npm launcher; nil, the default, is neither. See WithPid.

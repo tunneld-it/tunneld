@@ -1,11 +1,11 @@
-package shell
+package procutil
 
 import "golang.org/x/sys/unix"
 
-// session lists the processes in session sid: every process the system
+// Session lists the processes in session sid: every process the system
 // reports, asked for its session one at a time, since what the listing
 // carries is a pointer to the session rather than its id.
-func session(sid int) ([]int, error) {
+func Session(sid int) ([]int, error) {
 	procs, err := unix.SysctlKinfoProcSlice("kern.proc.all")
 	if err != nil {
 		return nil, err

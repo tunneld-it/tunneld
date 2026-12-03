@@ -83,7 +83,7 @@ func NewOrigin(u *url.URL) Origin           // u as an origin: its scheme, provi
 func WithName(name string) Option                  // command name; default "tunneld"
 func WithOrigin(origins ...string) Option          // origins, in order; appends across options
 func WithProvider(host string) Option              // quick-tunnel host; default tunnel.pizza
-func WithCacheDir(dir string) Option               // cache specs here instead of the user's cache directory; beats TUNNELD_CACHE_DIR
+func WithCacheDir(dir string) Option               // cache specs, and the hooks' command records, here instead of the user's cache directory; beats TUNNELD_CACHE_DIR
 func WithLogLevel(level string) Option             // debug|info|warn|error on stderr
 func WithIdentityProviders(names ...string) Option // where to look for a mint credential; default github
 func WithOpen(open bool) Option                    // force the browser decision; unset means derived
@@ -99,7 +99,7 @@ There are no fluent setters: every knob is an option passed to `New`, and
 shape changes `New().WithURL(u).Build()` to `New(WithOrigin(u)).Command()`.
 
 `BuilderImpl` also takes `WithCache`, `WithDisplay`, `WithAttacher`,
-`WithRouter`, `WithConsole`, `WithIdentity`, `WithMotd`, `WithAuth` and `WithRun`, which swap the collaborators the
+`WithRouter`, `WithConsole`, `WithIdentity`, `WithMotd`, `WithAuth`, `WithHooks` and `WithRun`, which swap the collaborators the
 tunnel run composes, and `WithTunnelFactory`, which replaces `libtunnel.From`
 as how a spec becomes a tunnel — `WithCache(nil)` being how an embedder turns
 caching off, and what `--no-cache` leaves a run in. They are a contributor's

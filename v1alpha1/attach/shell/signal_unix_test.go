@@ -12,6 +12,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/procutil"
 )
 
 // TestSignalGroupWhoseLeaderHasGone pins a key reaching the job in front when
@@ -32,7 +34,7 @@ func TestSignalGroupWhoseLeaderHasGone(t *testing.T) {
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = signalSession(cmd.Process, syscall.SIGKILL); _ = cmd.Wait() })
+	t.Cleanup(func() { _ = procutil.SignalSession(cmd.Process, syscall.SIGKILL); _ = cmd.Wait() })
 
 	var member, pgrp int
 	deadline := time.Now().Add(5 * time.Second)

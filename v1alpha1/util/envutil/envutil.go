@@ -1,0 +1,25 @@
+// Package envutil is tunneld's environment as a process it starts gets it.
+package envutil
+
+import (
+	"os"
+	"slices"
+	"strings"
+
+	ltv1 "github.com/cnuss/libtunnel/v1"
+	v1 "github.com/tunnel-pizza/tunneld/v1"
+)
+
+// Environ is tunneld's environment for a program it starts, without the
+// tunnel's password, which a viewer at the program could try passwords
+// against offline, the mint credential, which mints in its owner's name, or
+// the spec libtunnel exports, which holds the tunnel's secret; nor the hooks'
+// address, which a tunneld it starts would try to bind again. Matched
+// without case, as Windows reads names. A program running as the same user
+// can still read tunneld's own from /proc/<pid>/environ.
+func Environ() []string {
+	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
+		name, _, _ := strings.Cut(kv, "=")
+		return strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) || name == v1.HooksAddrEnv
+	})
+}

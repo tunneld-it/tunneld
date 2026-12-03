@@ -1,4 +1,4 @@
-.PHONY: all check clean fmt fmt-check vet build binary binaries host npm-packages licenses image windows test race e2e run ttyshim ttyshim-check shim-test
+.PHONY: all check clean fmt fmt-check vet build binary binaries host npm-packages licenses image windows test race e2e run ttyshim ttyshim-check shim-test proto proto-check
 
 # tunneld and its dependencies are pure Go. Forcing CGO off keeps every build
 # identical across hosts, produces a dependency-free binary that runs on a
@@ -148,6 +148,15 @@ licenses:
 	  cat v1alpha1/attach/shell/ttyshim/NOTICE.ncurses; \
 	} > dist/THIRD_PARTY_LICENSES.tmp; \
 	mv dist/THIRD_PARTY_LICENSES.tmp dist/THIRD_PARTY_LICENSES
+
+# The hooks service's Go, generated from proto/ into the gen/ committed beside
+# it, by buf and the protoc plugins at the versions buf.gen.yaml pins.
+proto:
+	go run github.com/bufbuild/buf/cmd/buf@v1.57.0 generate
+
+# A regeneration that must match what is committed.
+proto-check: proto
+	git diff --exit-code -- gen/
 
 # The terminal shim (v1alpha1/attach/shell/ttyshim), rebuilt in Docker into
 # the objects committed beside its source; each build is gated by symbols.sh.

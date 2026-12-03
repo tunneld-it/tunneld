@@ -76,7 +76,9 @@ func attachShimRun(t *testing.T, ti *TargetImpl, logged *strings.Builder) *shimR
 func (r *shimRun) send(keys string) { _, _ = io.WriteString(r.typed, keys) }
 
 // await waits for want in what the page has shown since index after, and
-// returns where it ends.
+// returns where it ends. The page shows what is typed as well as what a
+// program prints, so a word awaited as output is typed split, IS-A-""TTY,
+// for the shell to join: its echo never matches.
 func (r *shimRun) await(want string, after int) int {
 	r.t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
@@ -96,7 +98,7 @@ func (r *shimRun) await(want string, after int) int {
 // is the page's and follows a resize, and a pipe inside it is still a pipe.
 func TestShimShell(t *testing.T) {
 	r := onShim(t, "sh")
-	r.send("test -t 0 && echo IS-A-TTY\r")
+	r.send(`test -t 0 && echo IS-A-""TTY` + "\r")
 	at := r.await("IS-A-TTY", 0)
 	r.send("stty size\r")
 	at = r.await("40 120", at)
@@ -104,7 +106,7 @@ func TestShimShell(t *testing.T) {
 	time.Sleep(200 * time.Millisecond)
 	r.send("stty size\r")
 	at = r.await("30 100", at)
-	r.send("echo | sh -c 'test -t 0 && echo T || echo PIPE'\r")
+	r.send(`echo | sh -c 'test -t 0 && echo T || echo PI""PE'` + "\r")
 	r.await("PIPE", at)
 	if r.target.Notice() != shimNotice || !r.target.TTY() {
 		t.Errorf("Notice() %q, TTY() %v; want the shim's notice and a terminal", r.target.Notice(), r.target.TTY())
@@ -157,7 +159,7 @@ func TestShimJobControl(t *testing.T) {
 	r.send("sleep 100\r")
 	time.Sleep(500 * time.Millisecond)
 	r.send("\x03")
-	r.send("echo after-int\r")
+	r.send(`echo after-""int` + "\r")
 	at := r.await("after-int", 0)
 	r.send("sleep 100\r")
 	time.Sleep(500 * time.Millisecond)
@@ -167,7 +169,7 @@ func TestShimJobControl(t *testing.T) {
 	at = r.await("sleep 100", at)
 	time.Sleep(300 * time.Millisecond)
 	r.send("\x03")
-	r.send("echo after-fg\r")
+	r.send(`echo after-""fg` + "\r")
 	r.await("after-fg", at)
 }
 
@@ -343,7 +345,7 @@ func TestShimLateLoad(t *testing.T) {
 		log: slog.New(slog.NewTextHandler(logged, nil))}
 	r := attachShimRun(t, ti, logged)
 	time.Sleep(2 * time.Second)
-	r.send("test -t 0 && echo LATE-TTY\r")
+	r.send(`test -t 0 && echo LATE-""TTY` + "\r")
 	r.await("LATE-TTY", 0)
 	if ti.Notice() != shimNotice {
 		t.Errorf("Notice() = %q after a late load; want the shim's. The log: %q", ti.Notice(), logged.String())
