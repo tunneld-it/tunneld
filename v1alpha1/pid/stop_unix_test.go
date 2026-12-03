@@ -39,7 +39,7 @@ func TestStop(t *testing.T) {
 		return w.String(), err
 	}
 
-	a, b, other := started(t, "sleep 30"), started(t, "sleep 30"), started(t, "sleep 30")
+	a, b, other := started(t, "exec sleep 30"), started(t, "exec sleep 30"), started(t, "exec sleep 30")
 	said, err := stop([]Run{{Pid: a, Key: "ka"}, {Pid: b, Key: "kb"}}, 0)
 	if err != nil || !strings.Contains(said, "stopped pid "+strconv.Itoa(a)+" (ka)") || !strings.Contains(said, "stopped pid "+strconv.Itoa(b)+" (kb)") {
 		t.Errorf("Stop every run = %q, %v; want both named stopped", said, err)
@@ -48,7 +48,7 @@ func TestStop(t *testing.T) {
 		t.Error("a process that is no run was signalled")
 	}
 
-	c, d := started(t, "sleep 30"), started(t, "sleep 30")
+	c, d := started(t, "exec sleep 30"), started(t, "exec sleep 30")
 	said, err = stop([]Run{{Pid: c, Key: "kc"}, {Pid: d, Key: "kd"}}, d)
 	if err != nil || said != "tunneld: stopped pid "+strconv.Itoa(d)+" (kd)\n" || !alive(c) {
 		t.Errorf("Stop pid %d = %q, %v, the other alive %v; want it alone stopped", d, said, err, alive(c))
