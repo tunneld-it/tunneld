@@ -546,3 +546,110 @@ func TestLifecycleLeavesNothing(t *testing.T) {
 	}
 	t.Errorf("a hook's goroutines outlive it:\n%s", stacks)
 }
+
+// TestLifecycleDrivesTheRun pins the run hook starting the run: Lifecycle.Run
+// before the scripts, and again on a second run hook, the other hooks never;
+// a run hook before the run has handed its Lifecycle over waits for it, and
+// one it never comes for is answered out of time with no script run; a Run
+// that fails is the answer, with no script run.
+func TestLifecycleDrivesTheRun(t *testing.T) {
+	needsSh(t)
+	dir, out := t.TempDir(), t.TempDir()
+	log := filepath.Join(out, "log")
+	script(t, dir, "10-script", `echo "script $1" >> `+log)
+
+	s := serveBare(t, WithHooksDir(dir))
+	l := &fakeLifecycle{log: log}
+	s.h.Handle(t.Context(), l)
+	if code, body := post(t, s, "run", ""); code != 200 {
+		t.Fatalf("run = %d %q", code, body)
+	}
+	if code, _ := post(t, s, "suspend", ""); code != 200 || l.count() != 1 {
+		t.Errorf("suspend = %d, Run %d times; want 200 and Run untouched", code, l.count())
+	}
+	if code, _ := post(t, s, "run", ""); code != 200 || l.count() != 2 {
+		t.Errorf("a second run = %d, Run %d times; want 200 and Run again", code, l.count())
+	}
+	if b, _ := os.ReadFile(log); string(b) != "lifecycle run\nscript run\nscript suspend\nlifecycle run\nscript run\n" {
+		t.Errorf("ran:\n%s\nwant the run's part before the scripts', on run alone", b)
+	}
+
+	s = serveBare(t, WithHooksDir(dir))
+	l = &fakeLifecycle{}
+	answered := make(chan int, 1)
+	go func() { code, _ := post(t, s, "run", ""); answered <- code }()
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case code := <-answered:
+		t.Fatalf("run answered %d before the run handed its lifecycle over", code)
+	default:
+	}
+	s.h.Handle(t.Context(), l)
+	if code := <-answered; code != 200 || l.count() != 1 {
+		t.Errorf("run before Handle = %d, Run %d times; want it waited for, then 200", code, l.count())
+	}
+
+	_ = os.Remove(log)
+	s = serveBare(t, WithHooksDir(dir), WithTimeout("run", 300*time.Millisecond))
+	if code, body := post(t, s, "run", ""); code != 500 || body != "tunneld run: out of time waiting for the run to hand its lifecycle over, its limit 300ms\n" {
+		t.Errorf("run with no lifecycle handed over = %d %q", code, body)
+	}
+
+	s = serveBare(t, WithHooksDir(dir))
+	s.h.Handle(t.Context(), &fakeLifecycle{err: errors.New("no tunnel today")})
+	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: no tunnel today") {
+		t.Errorf("run whose Run fails = %d %q, want 500 saying why", code, body)
+	}
+	if b, _ := os.ReadFile(log); len(b) != 0 {
+		t.Errorf("scripts ran though the run did not start: %q", b)
+	}
+}
+
+// TestLifecycleDrivesTheLiveRun pins which run a run hook starts: the one
+// whose Lifecycle was handed over last, while its context lasts; once that
+// run has ended, a run hook answers that, and a run that follows on the same
+// hooks is driven in its place. A run hook waiting for the handover holds
+// no other hook up, and a hooks.d that can't be read holds no tunnel back.
+func TestLifecycleDrivesTheLiveRun(t *testing.T) {
+	needsSh(t)
+	dir := t.TempDir()
+	s := serveBare(t, WithHooksDir(dir))
+
+	answered := make(chan int, 1)
+	go func() { code, _ := post(t, s, "run", ""); answered <- code }()
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	if code, _ := post(t, s, "suspend", ""); code != 200 || time.Since(start) > time.Second {
+		t.Errorf("suspend beside a run waiting for the handover = %d after %v, want 200 at once", code, time.Since(start))
+	}
+
+	first, end := context.WithCancel(t.Context())
+	l1 := &fakeLifecycle{}
+	s.h.Handle(first, l1)
+	if code := <-answered; code != 200 || l1.count() != 1 {
+		t.Fatalf("run = %d, Run %d times; want the waiting run hook to start it", code, l1.count())
+	}
+	end()
+	time.Sleep(50 * time.Millisecond)
+	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: the run has ended") {
+		t.Errorf("run after the run ended = %d %q, want 500 saying so", code, body)
+	}
+	l2 := &fakeLifecycle{}
+	s.h.Handle(t.Context(), l2)
+	if code, _ := post(t, s, "run", ""); code != 200 || l2.count() != 1 || l1.count() != 1 {
+		t.Errorf("run with a second run handed over = %d, Run %d and %d times; want the second driven", code, l1.count(), l2.count())
+	}
+
+	if os.Geteuid() == 0 {
+		return
+	}
+	locked := filepath.Join(t.TempDir(), "hooks.d")
+	_ = os.Mkdir(locked, 0o000)
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	s = serveBare(t, WithHooksDir(locked))
+	l := &fakeLifecycle{}
+	s.h.Handle(t.Context(), l)
+	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "hooks.d:") || l.count() != 1 {
+		t.Errorf("run with hooks.d unreadable = %d %q, Run %d times; want the run started and the 500 the scripts'", code, body, l.count())
+	}
+}

@@ -29,6 +29,7 @@ import (
 
 	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 
 	"github.com/cnuss/libtunnel"
 	ltv1 "github.com/cnuss/libtunnel/v1"
@@ -830,7 +831,9 @@ var routed = &url.URL{Scheme: "http", Host: "127.0.0.1:1"}
 // to put behind the tunnel and answers with routed, so TestRun never stands
 // up a listener. A lone origin is routed like any run, as the real one does.
 type fakeRouter struct {
-	err     error
+	err error
+	// onRoute, when set, is called once Route has routed.
+	onRoute func()
 	origins Origins
 	front   func(http.Handler) http.Handler
 	// ctx is the router's lifetime: the run's context detached from its
@@ -863,6 +866,9 @@ func (f *fakeRouter) Route(ctx context.Context, opts ...router.Option) (*url.URL
 	if f.err != nil {
 		return nil, f.err
 	}
+	if f.onRoute != nil {
+		f.onRoute()
+	}
 	return routed, nil
 }
 
@@ -890,6 +896,18 @@ func (f *fakeIdentity) Known(names []string) error {
 func (f *fakeIdentity) Token(_ context.Context, names []string, _ v1.Logger) string {
 	f.asked = append(f.asked, slices.Clone(names))
 	return f.token
+}
+
+// signalIdentity is a fakeIdentity that says on asked, too, each time a
+// credential is looked for.
+type signalIdentity struct {
+	*fakeIdentity
+	asked chan struct{}
+}
+
+func (f *signalIdentity) Token(ctx context.Context, names []string, log v1.Logger) string {
+	f.asked <- struct{}{}
+	return f.fakeIdentity.Token(ctx, names, log)
 }
 
 // fakeMotd stands in for the motd package: it records what Learn was handed
@@ -2821,15 +2839,107 @@ func TestRunComesUpWithNoOrigins(t *testing.T) {
 }
 
 // fakeHooks stands in for the hooks package: it records the address it was
-// asked to serve on, answering err.
+// asked to serve on, answering err, and starts the run it is handed at once,
+// or, holding, hands its Lifecycle to the case to start.
 type fakeHooks struct {
-	addrs []string
-	err   error
+	addrs  []string
+	err    error
+	handed chan lifecycle.Lifecycle
 }
 
 func (f *fakeHooks) Serve(_ context.Context, addr string) (net.Addr, error) {
 	f.addrs = append(f.addrs, addr)
 	return &net.TCPAddr{}, f.err
+}
+
+func (f *fakeHooks) Handle(ctx context.Context, l lifecycle.Lifecycle) {
+	if f.handed != nil {
+		f.handed <- l
+		return
+	}
+	_ = l.Run(ctx)
+}
+
+// TestRunWaitsForItsHooks pins a run whose hooks drive it: the router and
+// everything before the mint stand up, then nothing is minted, and no
+// credential looked for, until the hooks call Run; and a run stopped before
+// that ends quietly, having minted nothing.
+func TestRunWaitsForItsHooks(t *testing.T) {
+	t.Run("started", func(t *testing.T) {
+		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
+		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
+		ident := &signalIdentity{fakeIdentity: &fakeIdentity{token: "a-credential"}, asked: make(chan struct{}, 4)}
+		minted, routed := make(chan struct{}, 1), make(chan struct{})
+		h.router.onRoute = func() { close(routed) }
+		v1.Apply(h.b, WithHooks(fake), WithIdentity(ident), WithIdentityProviders("github"),
+			WithTunnelFactory(func(string) libtunnel.TunnelV1 { minted <- struct{}{}; return h.tunnels[0] }))
+		ctx, cancel := context.WithCancel(t.Context())
+		h.cache.onSave = cancel
+		done := make(chan error, 1)
+		go func() { done <- h.run(t, ctx) }()
+
+		var l lifecycle.Lifecycle
+		select {
+		case l = <-fake.handed:
+		case err := <-done:
+			t.Fatalf("run() = %v before handing its lifecycle over", err)
+		case <-time.After(5 * time.Second):
+			t.Fatal("the run never handed its lifecycle over")
+		}
+		select {
+		case <-routed:
+		default:
+			t.Error("the router was not up when the run waited")
+		}
+		select {
+		case <-minted:
+			t.Error("minted before Run")
+		case <-ident.asked:
+			t.Error("a credential was looked for before Run")
+		case <-time.After(200 * time.Millisecond):
+		}
+		if err := l.Run(t.Context()); err != nil {
+			t.Fatalf("Run = %v", err)
+		}
+		if err := <-done; err != nil {
+			t.Fatalf("run() = %v", err)
+		}
+		if len(minted) != 1 || len(ident.asked) != 1 || h.tunnels[0].token != "a-credential" {
+			t.Errorf("after Run: minted %d, credential asked %d, token %q; want one mint with it", len(minted), len(ident.asked), h.tunnels[0].token)
+		}
+	})
+	t.Run("handed over before the origins", func(t *testing.T) {
+		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
+		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
+		v1.Apply(h.b, WithHooks(fake), WithRun(sendingOrigins{run.New(), make(chan v1.Origins)}))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- h.run(t, ctx) }()
+		select {
+		case <-fake.handed:
+		case <-time.After(5 * time.Second):
+			t.Error("the run waited on its origins before handing its lifecycle over")
+		}
+		cancel()
+		<-done
+	})
+	t.Run("stopped first", func(t *testing.T) {
+		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
+		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
+		v1.Apply(h.b, WithHooks(fake))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- h.run(t, ctx) }()
+		select {
+		case <-fake.handed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the run never handed its lifecycle over")
+		}
+		cancel()
+		if err := <-done; err != nil || len(h.specs) != 0 {
+			t.Errorf("a run stopped before Run = %v, minted %d; want nil and nothing", err, len(h.specs))
+		}
+	})
 }
 
 // TestRunServesTheHooks pins the hooks' listener: opened once, at the
@@ -4019,6 +4129,35 @@ func TestRunCarriesTheIdentityToken(t *testing.T) {
 	}
 	if strings.Contains(h.stdout.String(), "a-credential") {
 		t.Errorf("the credential reached stdout: %q", h.stdout.String())
+	}
+}
+
+// TestRunLooksForTheCredentialOnce pins the credential looked for once a
+// run, at its first mint, and carried by every tunnel it mints after.
+func TestRunLooksForTheCredentialOnce(t *testing.T) {
+	const public = "https://foo.tunneld.domain/"
+	first, next := live(public), live(public)
+	h := newRunHarness(t, first, ":3000")
+	h.tunnels = append(h.tunnels, next)
+	next.order = &h.order
+	ident := &fakeIdentity{token: "a-credential"}
+	changes := make(chan v1.Origins, 2)
+	changes <- originsOf(t, "http://localhost:3000")
+	v1.Apply(h.b, WithIdentity(ident), WithIdentityProviders("github"), WithRun(sendingOrigins{run.New(), changes}))
+	ctx, cancel := context.WithCancel(t.Context())
+	saves := 0
+	h.cache.onSave = func() {
+		if saves++; saves == 1 {
+			go func() { changes <- originsOf(t, "http://localhost:3000", "http://localhost:4000") }()
+			return
+		}
+		cancel()
+	}
+	if err := h.run(t, ctx); err != nil {
+		t.Fatalf("run() = %v", err)
+	}
+	if len(h.specs) != 2 || len(ident.asked) != 1 || first.token != "a-credential" || next.token != "a-credential" {
+		t.Errorf("minted %d, credential looked for %d times, tokens %q and %q; want two mints, one look, both carrying it", len(h.specs), len(ident.asked), first.token, next.token)
 	}
 }
 

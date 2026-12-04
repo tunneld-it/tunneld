@@ -3,6 +3,7 @@
 package run
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"slices"
@@ -197,5 +198,20 @@ func TestAgentHeader(t *testing.T) {
 		if key != v1.AgentHeader || got != want {
 			t.Errorf("agentHeader = %q, %q; want %s, %q", key, got, v1.AgentHeader, want)
 		}
+	}
+}
+
+// TestWithToken pins the mint's credential: anonymous by default, what the
+// token finds once one is set, and a nil token leaving it as it was.
+func TestWithToken(t *testing.T) {
+	if got := New().token(t.Context()); got != "" {
+		t.Errorf("the default credential = %q, want anonymous", got)
+	}
+	found := WithToken(func(context.Context) string { return "c" })
+	if got := New(found).token(t.Context()); got != "c" {
+		t.Errorf("credential = %q, want the token's", got)
+	}
+	if got := New(found, WithToken(nil)).token(t.Context()); got != "c" {
+		t.Errorf("credential after WithToken(nil) = %q, want it kept", got)
 	}
 }

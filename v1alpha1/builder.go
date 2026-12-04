@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cnuss/libtunnel"
@@ -693,11 +694,30 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 		_ = os.Setenv(ltv1.CloudflareProviderEnv, b.provider)
 	}
 
-	// The credential the mint request carries. Looking costs a subprocess,
-	// which is why it is looked for here, once everything that could have
-	// refused the run has had its chance. Nothing found is the ordinary case:
-	// the mint is anonymous, as every mint was before this existed.
-	token := b.identity.Token(ctx, b.identityProviders, log)
+	// A microVM's hooks, on a listener of their own when one is named, for
+	// as long as the run: never the router's, which the tunnel reaches.
+	// Opened here, early, so the build's ready hook is answered while the
+	// rest comes up, and before the run asks them when it may mint (see
+	// run.WithHooks).
+	if addr := os.Getenv(v1.HooksAddrEnv); addr != "" && b.hooks != nil {
+		if _, err := b.hooks.Serve(ctx, addr); err != nil {
+			return err
+		}
+	}
+
+	// The credential the mint request carries, looked for at the first mint,
+	// not here: a run that waits for its start must not carry one from
+	// before. Once, since looking costs a subprocess. Nothing found is the
+	// ordinary case: the mint is anonymous, as every mint was before this
+	// existed.
+	var credential struct {
+		once  sync.Once
+		token string
+	}
+	token := func(ctx context.Context) string {
+		credential.once.Do(func() { credential.token = b.identity.Token(ctx, b.identityProviders, log) })
+		return credential.token
+	}
 
 	// Several origins share one hostname, and which one a request reaches is
 	// decided here rather than in the tunnel: the router serves ?n, the +ws
@@ -770,14 +790,6 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 	running, end := context.WithCancel(ctx)
 	defer end()
 
-	// A microVM's hooks, on a listener of their own when one is named, for
-	// as long as the run: never the router's, which the tunnel reaches.
-	if addr := os.Getenv(v1.HooksAddrEnv); addr != "" && b.hooks != nil {
-		if _, err := b.hooks.Serve(ctx, addr); err != nil {
-			return err
-		}
-	}
-
 	// The router lasts the run, not one tunnel: the run cancels it once it is
 	// over and its tunnel has drained. It is stood up here, immediately before
 	// the tunnel it is handed to, so nothing between the two can return and
@@ -845,6 +857,7 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 		run.WithSpec(loaded),
 		run.WithTunnel(b.newTunnel),
 		run.WithToken(token),
+		run.WithHooks(b.hooks),
 		run.WithUserAgent(UserAgent()),
 		run.WithLocalURL(local),
 		run.WithLog(log),
