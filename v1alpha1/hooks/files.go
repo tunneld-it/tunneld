@@ -100,6 +100,11 @@ func (h *HooksImpl) MkDir(_ context.Context, req *connect.Request[hooksv1.MkDirR
 	if err != nil {
 		return nil, err
 	}
+	// A file in the way is said here: Windows reports it as a path not
+	// found.
+	if info, err := os.Stat(path); err == nil && !info.IsDir() {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, fmt.Errorf("%s is a file", path))
+	}
 	mode := fs.FileMode(0o755)
 	if in.Mode != nil {
 		if mode, err = permissions(*in.Mode); err != nil {
