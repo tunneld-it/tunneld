@@ -206,8 +206,7 @@ TUNNELD_HOOKS_READY_TIMEOUT=300    # its readyTimeoutInSeconds is 600
 - **Above the ceiling:** brought down to it, with a warning at startup.
 - **Checked at startup:** tunneld reads every `TUNNELD_HOOKS_*_TIMEOUT` in its
   environment and refuses to start on a value that is under 5 seconds or not a
-  number, rather than failing at the first hook. Under 5 seconds there'd be no
-  time for the script before SIGTERM. AWS's minimum of 1 second only matters
+  number, rather than failing at the first hook. AWS's minimum of 1 second only matters
   without one of these, where the 60 s ceiling applies. Because it matches the
   pattern, a hook name AWS adds later takes one too.
 - **No flag:** these are environment only, like `TUNNELD_HOOKS_ADDR`. Hook names
@@ -224,10 +223,11 @@ per hook.
 
 When the request closes or the limit comes:
 - the running script's process group gets SIGTERM, then SIGKILL five seconds
-  on, and no further script runs. The five seconds count within the limit:
-  SIGTERM goes out five seconds before it, so the answer is never late;
-- stderr says which script and why: `hooks.d/20-postgres suspend: killed after
-  25s` or `…: request closed`.
+  on, and no further script runs. At the limit the grace counts within it,
+  so the answer is never late: SIGTERM goes out five seconds before it, or
+  halfway for a limit under 10 s;
+- stderr says which script and why: `hooks.d/20-postgres suspend: out of
+  time, its limit 25s` or `…: request closed`.
 
 The answer at the limit:
 - **`503` on `ready` and `validate`:** AWS asks again until its timeout, so a
@@ -417,7 +417,8 @@ exec supervisorctl signal USR2 app   # or an XML-RPC sendRemoteCommEvent
     - one above the ceiling brought down to it, with a warning;
     - under 5 s, zero, negative or garbage refusing the start;
     - a dashed hook name's variable;
-    - the limit ending a hung script with SIGTERM five seconds early, then
+    - the limit ending a hung script with SIGTERM five seconds early, or
+      halfway for a limit under 10 s, then
       SIGKILL at it, answered on time.
 - **Serialized:** a second hook waits for the first.
 - **Gate:** none needed on the router. There, the lifecycle path is the
@@ -447,8 +448,10 @@ exec supervisorctl signal USR2 app   # or an XML-RPC sendRemoteCommEvent
     `TUNNELD_HOOKS_DIR`, and `TUNNELD_HOOKS_<HOOK>_TIMEOUT`.
   - The singular `TUNNELD_HOOK*` is the hook being answered: `TUNNELD_HOOK` and
     `TUNNELD_HOOK_<FIELD>`.
-- **A limit under 5 seconds:** refused at startup, so the five seconds of
-  SIGTERM always fit.
+- **A limit under 5 seconds:** refused at startup.
+- **SIGTERM's grace:** `min(5 s, limit/2)` before the limit. A 5 s limit gets
+  SIGTERM at 2.5 s, not the moment it starts. 10 s or more keeps the full five
+  seconds.
 
 [aws-hooks]: https://docs.aws.amazon.com/lambda/latest/dg/microvms-launching.html#microvms-launching-lifecycle-hooks
 [aws-payload]: https://docs.aws.amazon.com/lambda/latest/dg/microvms-launching.html#microvms-launching-payload

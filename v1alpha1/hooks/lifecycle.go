@@ -64,8 +64,7 @@ var (
 
 // buildCeiling and runCeiling are the longest a provider waits for a hook:
 // ready and validate's, and every other hook's. A hook is never held past its ceiling.
-// minTimeout is the shortest timeout a variable may set, so the grace before
-// SIGKILL always fits inside it.
+// minTimeout is the shortest timeout a variable may set.
 var (
 	buildCeiling = 3600 * time.Second
 	runCeiling   = 60 * time.Second
@@ -269,7 +268,7 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 			code = http.StatusServiceUnavailable
 		}
 		h.log.Info("hook", "hook", hook, "status", code, "script", label, "limit", limit)
-		http.Error(w, fmt.Sprintf("%s: killed after %s", label, limit), code)
+		http.Error(w, fmt.Sprintf("%s: out of time, its limit %s", label, limit), code)
 	}
 
 	wait := time.NewTimer(time.Until(deadline))
@@ -403,10 +402,11 @@ func upperSnake(name string) (string, bool) {
 
 // run runs one script for hook: <script> <hook> from /, in env, the body on
 // stdin, its output a line at a time on the records' stream behind its
-// label, leading a session of its own. The request closing, or the hook's
-// limit coming within the grace, ends it: SIGTERM to its session, then
-// SIGKILL once the grace is out. A child it leaves behind once it has exited
-// runs on.
+// label, leading a session of its own. The request closing ends it:
+// SIGTERM to its session, then SIGKILL once the grace is out. So does the
+// hook's limit, its SIGKILL at the limit and its SIGTERM the grace before,
+// or halfway to the limit when that is sooner, so a short limit still leaves
+// the script time. A child it leaves behind once it has exited runs on.
 func (h *HooksImpl) run(ctx context.Context, deadline time.Time, limit time.Duration, script, hook string, env []string, body []byte) outcome {
 	o := outcome{label: "hooks.d/" + filepath.Base(script) + " " + hook}
 	inR, inW, err := os.Pipe()
@@ -465,7 +465,7 @@ func (h *HooksImpl) run(ctx context.Context, deadline time.Time, limit time.Dura
 		_ = cmd.Wait()
 		close(exited)
 	}()
-	term := time.NewTimer(time.Until(deadline.Add(-h.grace)))
+	term := time.NewTimer(time.Until(deadline.Add(-min(h.grace, limit/2))))
 	defer term.Stop()
 	select {
 	case <-exited:
@@ -475,7 +475,7 @@ func (h *HooksImpl) run(ctx context.Context, deadline time.Time, limit time.Dura
 		h.stop(cmd, exited, time.Now().Add(h.grace))
 	case <-term.C:
 		o.late = true
-		h.line(o.label, fmt.Sprintf("killed after %s", limit))
+		h.line(o.label, fmt.Sprintf("out of time, its limit %s: SIGTERM, then SIGKILL at it", limit))
 		h.stop(cmd, exited, deadline)
 	}
 

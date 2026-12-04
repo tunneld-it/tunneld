@@ -267,7 +267,8 @@ func TestLifecycleAnswers(t *testing.T) {
 }
 
 // TestLifecycleTime pins a hook's time: its limit ends the running script,
-// SIGTERM within the grace of it and SIGKILL at it, and the scripts after
+// SIGTERM within the grace of it, or halfway for a limit under two graces,
+// and SIGKILL at it, and the scripts after
 // it never run, answered at the limit, 503 on ready and 500 elsewhere; a
 // request that closes ends its script's session; a hook waits for the one
 // before it.
@@ -277,7 +278,7 @@ func TestLifecycleTime(t *testing.T) {
 	log := filepath.Join(out, "log")
 	runCeiling, buildCeiling = 2*time.Second, 2*time.Second
 	t.Cleanup(func() { runCeiling, buildCeiling = 60*time.Second, 3600*time.Second })
-	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 1200*time.Millisecond))
+	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 1200*time.Millisecond), WithTimeout("brief", time.Second))
 	s.h.grace = 800 * time.Millisecond
 	script(t, dir, "10-slow", `trap 'echo "term $1" >> `+log+`; exit 9' TERM
 [ "$1" = stubborn ] && trap '' TERM
@@ -291,18 +292,19 @@ wait; while :; do sleep 0.1; done`)
 		code  int
 		limit time.Duration
 	}{
-		{"suspend", 500, 1200 * time.Millisecond}, {"ready", 503, 2 * time.Second}, {"stubborn", 500, 2 * time.Second},
+		{"suspend", 500, 1200 * time.Millisecond}, {"brief", 500, time.Second}, {"ready", 503, 2 * time.Second}, {"stubborn", 500, 2 * time.Second},
 	} {
 		hook := want.hook
 		start := time.Now()
 		code, body := post(t, s, hook, "")
 		took := time.Since(start)
-		if code != want.code || !strings.Contains(body, "10-slow "+hook+": killed after "+want.limit.String()) {
-			t.Errorf("%s = %d %q, want %d killed after %v", hook, code, body, want.code, want.limit)
+		if code != want.code || !strings.Contains(body, "10-slow "+hook+": out of time, its limit "+want.limit.String()) {
+			t.Errorf("%s = %d %q, want %d out of time at %v", hook, code, body, want.code, want.limit)
 		}
 		// A script that heeds SIGTERM ends a grace before the limit; one that
 		// ignores it, at the limit.
-		lo, hi := want.limit-s.h.grace, want.limit-s.h.grace/2
+		grace := min(s.h.grace, want.limit/2)
+		lo, hi := want.limit-grace, want.limit-grace/2
 		if hook == "stubborn" {
 			lo, hi = want.limit-50*time.Millisecond, want.limit+s.h.grace/2
 		}
@@ -319,7 +321,7 @@ wait; while :; do sleep 0.1; done`)
 		}
 	}
 	b, _ := os.ReadFile(log)
-	if string(b) != "term suspend\nterm ready\n" {
+	if string(b) != "term suspend\nterm brief\nterm ready\n" {
 		t.Errorf("logged:\n%s\nwant SIGTERM heard but by the one ignoring it, and nothing after the slow script", b)
 	}
 

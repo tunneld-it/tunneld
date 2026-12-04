@@ -222,12 +222,13 @@ gives up. The answer and the log say which script ran out of time, and on
 `ready` the `503` arrives while it will still ask again.
 
 **At the limit:**
-- the running script's session gets SIGTERM five seconds before it, and
-  SIGKILL at it;
+- the running script's session gets SIGTERM five seconds before it, or
+  halfway to it for a limit under 10 s, so a short one still leaves the
+  script time, and SIGKILL at it;
 - no further script runs;
 - the hook answers `503` on `ready` and `validate`, so a check that hangs
   becomes "not yet", and `500` on the rest. Either names the script:
-  `hooks.d/20-postgres suspend: killed after 25s`.
+  `hooks.d/20-postgres suspend: out of time, its limit 25s`.
 
 The limit is the whole hook's, every script in it, because the provider's timeout is
 the hook's. A script with long work should leave it in the background, as
