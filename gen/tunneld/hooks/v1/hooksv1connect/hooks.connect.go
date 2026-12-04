@@ -37,6 +37,12 @@ const (
 	HooksServiceExecProcedure = "/tunneld.hooks.v1.HooksService/Exec"
 	// HooksServiceOutputProcedure is the fully-qualified name of the HooksService's Output RPC.
 	HooksServiceOutputProcedure = "/tunneld.hooks.v1.HooksService/Output"
+	// HooksServiceReadFileProcedure is the fully-qualified name of the HooksService's ReadFile RPC.
+	HooksServiceReadFileProcedure = "/tunneld.hooks.v1.HooksService/ReadFile"
+	// HooksServiceWriteFileProcedure is the fully-qualified name of the HooksService's WriteFile RPC.
+	HooksServiceWriteFileProcedure = "/tunneld.hooks.v1.HooksService/WriteFile"
+	// HooksServiceMkDirProcedure is the fully-qualified name of the HooksService's MkDir RPC.
+	HooksServiceMkDirProcedure = "/tunneld.hooks.v1.HooksService/MkDir"
 )
 
 // HooksServiceClient is a client for the tunneld.hooks.v1.HooksService service.
@@ -51,6 +57,14 @@ type HooksServiceClient interface {
 	// What a command printed from cursor on, for a reader that wasn't
 	// attached.
 	Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error)
+	// A file's bytes, or the range asked for: NOT_FOUND for a path that isn't
+	// there, OUT_OF_RANGE for an offset past its end.
+	ReadFile(context.Context, *connect.Request[v1.ReadFileRequest]) (*connect.Response[v1.ReadFileResponse], error)
+	// A file written whole, in place at once: missing parents are made, and
+	// mode applied when given.
+	WriteFile(context.Context, *connect.Request[v1.WriteFileRequest]) (*connect.Response[v1.WriteFileResponse], error)
+	// A directory, its missing parents made, and mode applied when given.
+	MkDir(context.Context, *connect.Request[v1.MkDirRequest]) (*connect.Response[v1.MkDirResponse], error)
 }
 
 // NewHooksServiceClient constructs a client for the tunneld.hooks.v1.HooksService service. By
@@ -76,13 +90,34 @@ func NewHooksServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(hooksServiceMethods.ByName("Output")),
 			connect.WithClientOptions(opts...),
 		),
+		readFile: connect.NewClient[v1.ReadFileRequest, v1.ReadFileResponse](
+			httpClient,
+			baseURL+HooksServiceReadFileProcedure,
+			connect.WithSchema(hooksServiceMethods.ByName("ReadFile")),
+			connect.WithClientOptions(opts...),
+		),
+		writeFile: connect.NewClient[v1.WriteFileRequest, v1.WriteFileResponse](
+			httpClient,
+			baseURL+HooksServiceWriteFileProcedure,
+			connect.WithSchema(hooksServiceMethods.ByName("WriteFile")),
+			connect.WithClientOptions(opts...),
+		),
+		mkDir: connect.NewClient[v1.MkDirRequest, v1.MkDirResponse](
+			httpClient,
+			baseURL+HooksServiceMkDirProcedure,
+			connect.WithSchema(hooksServiceMethods.ByName("MkDir")),
+			connect.WithClientOptions(opts...),
+		),
 	}
 }
 
 // hooksServiceClient implements HooksServiceClient.
 type hooksServiceClient struct {
-	exec   *connect.Client[v1.ExecRequest, v1.ExecResponse]
-	output *connect.Client[v1.OutputRequest, v1.OutputResponse]
+	exec      *connect.Client[v1.ExecRequest, v1.ExecResponse]
+	output    *connect.Client[v1.OutputRequest, v1.OutputResponse]
+	readFile  *connect.Client[v1.ReadFileRequest, v1.ReadFileResponse]
+	writeFile *connect.Client[v1.WriteFileRequest, v1.WriteFileResponse]
+	mkDir     *connect.Client[v1.MkDirRequest, v1.MkDirResponse]
 }
 
 // Exec calls tunneld.hooks.v1.HooksService.Exec.
@@ -93,6 +128,21 @@ func (c *hooksServiceClient) Exec(ctx context.Context) *connect.BidiStreamForCli
 // Output calls tunneld.hooks.v1.HooksService.Output.
 func (c *hooksServiceClient) Output(ctx context.Context, req *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error) {
 	return c.output.CallUnary(ctx, req)
+}
+
+// ReadFile calls tunneld.hooks.v1.HooksService.ReadFile.
+func (c *hooksServiceClient) ReadFile(ctx context.Context, req *connect.Request[v1.ReadFileRequest]) (*connect.Response[v1.ReadFileResponse], error) {
+	return c.readFile.CallUnary(ctx, req)
+}
+
+// WriteFile calls tunneld.hooks.v1.HooksService.WriteFile.
+func (c *hooksServiceClient) WriteFile(ctx context.Context, req *connect.Request[v1.WriteFileRequest]) (*connect.Response[v1.WriteFileResponse], error) {
+	return c.writeFile.CallUnary(ctx, req)
+}
+
+// MkDir calls tunneld.hooks.v1.HooksService.MkDir.
+func (c *hooksServiceClient) MkDir(ctx context.Context, req *connect.Request[v1.MkDirRequest]) (*connect.Response[v1.MkDirResponse], error) {
+	return c.mkDir.CallUnary(ctx, req)
 }
 
 // HooksServiceHandler is an implementation of the tunneld.hooks.v1.HooksService service.
@@ -107,6 +157,14 @@ type HooksServiceHandler interface {
 	// What a command printed from cursor on, for a reader that wasn't
 	// attached.
 	Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error)
+	// A file's bytes, or the range asked for: NOT_FOUND for a path that isn't
+	// there, OUT_OF_RANGE for an offset past its end.
+	ReadFile(context.Context, *connect.Request[v1.ReadFileRequest]) (*connect.Response[v1.ReadFileResponse], error)
+	// A file written whole, in place at once: missing parents are made, and
+	// mode applied when given.
+	WriteFile(context.Context, *connect.Request[v1.WriteFileRequest]) (*connect.Response[v1.WriteFileResponse], error)
+	// A directory, its missing parents made, and mode applied when given.
+	MkDir(context.Context, *connect.Request[v1.MkDirRequest]) (*connect.Response[v1.MkDirResponse], error)
 }
 
 // NewHooksServiceHandler builds an HTTP handler from the service implementation. It returns the
@@ -128,12 +186,36 @@ func NewHooksServiceHandler(svc HooksServiceHandler, opts ...connect.HandlerOpti
 		connect.WithSchema(hooksServiceMethods.ByName("Output")),
 		connect.WithHandlerOptions(opts...),
 	)
+	hooksServiceReadFileHandler := connect.NewUnaryHandler(
+		HooksServiceReadFileProcedure,
+		svc.ReadFile,
+		connect.WithSchema(hooksServiceMethods.ByName("ReadFile")),
+		connect.WithHandlerOptions(opts...),
+	)
+	hooksServiceWriteFileHandler := connect.NewUnaryHandler(
+		HooksServiceWriteFileProcedure,
+		svc.WriteFile,
+		connect.WithSchema(hooksServiceMethods.ByName("WriteFile")),
+		connect.WithHandlerOptions(opts...),
+	)
+	hooksServiceMkDirHandler := connect.NewUnaryHandler(
+		HooksServiceMkDirProcedure,
+		svc.MkDir,
+		connect.WithSchema(hooksServiceMethods.ByName("MkDir")),
+		connect.WithHandlerOptions(opts...),
+	)
 	return "/tunneld.hooks.v1.HooksService/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case HooksServiceExecProcedure:
 			hooksServiceExecHandler.ServeHTTP(w, r)
 		case HooksServiceOutputProcedure:
 			hooksServiceOutputHandler.ServeHTTP(w, r)
+		case HooksServiceReadFileProcedure:
+			hooksServiceReadFileHandler.ServeHTTP(w, r)
+		case HooksServiceWriteFileProcedure:
+			hooksServiceWriteFileHandler.ServeHTTP(w, r)
+		case HooksServiceMkDirProcedure:
+			hooksServiceMkDirHandler.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)
 		}
@@ -149,4 +231,16 @@ func (UnimplementedHooksServiceHandler) Exec(context.Context, *connect.BidiStrea
 
 func (UnimplementedHooksServiceHandler) Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error) {
 	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tunneld.hooks.v1.HooksService.Output is not implemented"))
+}
+
+func (UnimplementedHooksServiceHandler) ReadFile(context.Context, *connect.Request[v1.ReadFileRequest]) (*connect.Response[v1.ReadFileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tunneld.hooks.v1.HooksService.ReadFile is not implemented"))
+}
+
+func (UnimplementedHooksServiceHandler) WriteFile(context.Context, *connect.Request[v1.WriteFileRequest]) (*connect.Response[v1.WriteFileResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tunneld.hooks.v1.HooksService.WriteFile is not implemented"))
+}
+
+func (UnimplementedHooksServiceHandler) MkDir(context.Context, *connect.Request[v1.MkDirRequest]) (*connect.Response[v1.MkDirResponse], error) {
+	return nil, connect.NewError(connect.CodeUnimplemented, errors.New("tunneld.hooks.v1.HooksService.MkDir is not implemented"))
 }

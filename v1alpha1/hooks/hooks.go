@@ -1,6 +1,6 @@
-// Package hooks is tunneld's side of a microVM's hooks: HooksService, exec
-// and output as gRPC (Connect), on a listener of its own, for the VM's
-// caller. The router's listener, which the tunnel reaches, never serves
+// Package hooks is tunneld's side of a microVM's hooks: HooksService,
+// running commands, reading their output, and reading and writing files, as
+// gRPC (Connect), on a listener of its own, for the VM's caller. The router's listener, which the tunnel reaches, never serves
 // them.
 package hooks
 

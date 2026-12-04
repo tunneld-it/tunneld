@@ -256,7 +256,7 @@ const (
 	CacheDirEnv = "TUNNELD_CACHE_DIR"
 
 	// HooksAddrEnv names the address a microVM's hooks are served on, as
-	// :32768: HooksService, exec and output for the VM's caller, on a
+	// :32768: HooksService, commands and files for the VM's caller, on a
 	// listener of their own, never the router's, which the tunnel reaches.
 	// Unset, none is opened. What reaches the address is its only guard.
 	HooksAddrEnv = "TUNNELD_HOOKS_ADDR"

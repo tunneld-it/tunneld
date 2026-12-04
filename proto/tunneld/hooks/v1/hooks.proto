@@ -5,7 +5,7 @@ package tunneld.hooks.v1;
 option go_package = "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1;hooksv1";
 
 // What a microVM's caller asks of tunneld on its hooks listener: running a
-// command, and reading what it printed, served at
+// command, reading what it printed, and reading and writing files, served at
 // /_tunneld/tunneld.hooks.v1.HooksService/<Method>.
 service HooksService {
   // The spec first, then, if the caller has any, stdin and
@@ -18,6 +18,14 @@ service HooksService {
   // What a command printed from cursor on, for a reader that wasn't
   // attached.
   rpc Output(OutputRequest) returns (OutputResponse);
+  // A file's bytes, or the range asked for: NOT_FOUND for a path that isn't
+  // there, OUT_OF_RANGE for an offset past its end.
+  rpc ReadFile(ReadFileRequest) returns (ReadFileResponse);
+  // A file written whole, in place at once: missing parents are made, and
+  // mode applied when given.
+  rpc WriteFile(WriteFileRequest) returns (WriteFileResponse);
+  // A directory, its missing parents made, and mode applied when given.
+  rpc MkDir(MkDirRequest) returns (MkDirResponse);
 }
 
 // The spec, first and once, then stdin and resizes.
@@ -115,4 +123,44 @@ message ExecRecord {
   // The command's output past here was cut from what is kept; the stream
   // itself isn't limited.
   bool dropped = 4;
+}
+
+// Which file, and which of its bytes: from offset, length of them; all of it
+// when neither is given. A relative path is from where a command starts.
+message ReadFileRequest {
+  string path = 1;
+  optional uint64 offset = 2;
+  optional uint64 length = 3;
+}
+
+message ReadFileResponse {
+  bytes content = 1;
+}
+
+// Which file, its bytes, and its permissions: 0644 for a new file when mode
+// is left out, and a file already there keeps its own.
+message WriteFileRequest {
+  string path = 1;
+  bytes content = 2;
+  optional uint32 mode = 3;
+}
+
+// What was written: the path made absolute, from where a command starts,
+// and the permissions the file ended with.
+message WriteFileResponse {
+  string path = 1;
+  uint32 mode = 2;
+}
+
+// Which directory, and its permissions: 0755 when mode is left out.
+message MkDirRequest {
+  string path = 1;
+  optional uint32 mode = 2;
+}
+
+// What was made: the path made absolute, and the permissions the directory
+// ended with.
+message MkDirResponse {
+  string path = 1;
+  uint32 mode = 2;
 }
