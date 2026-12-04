@@ -1051,8 +1051,11 @@ panel's when there is one, otherwise the default origin's), written once the
 tunnel is up, the moment the stop hint would otherwise be printed, and nothing
 after it for the life of the run, even when a new spec brings up a new tunnel.
 stderr loses the banner, the origin lines, the spinner and the stop hint, and
-no frame is drawn and no tab opened. Errors, the logs at `--log-level`, a
-program's own output and `--qr`'s code still go to stderr, and a run that cannot
+no frame is drawn and no tab opened. `-s` only takes away; it adds nothing to
+stderr. Errors, the logs at `--log-level` and `--qr`'s code still go there. A
+program's own output goes where it would without `-s`: behind its name on
+stderr when there is no terminal to draw a frame on (a log, a pipe, `docker
+logs`), and nowhere when there is one, since no frame is drawn. A run that cannot
 start still exits non-zero with nothing on stdout, so the line appearing is the
 tunnel being ready. Read it without waiting for the run to end, which it does
 not: `$(tunneld -s :3000 | head -1)` would wait for tunneld to exit, since
@@ -1147,7 +1150,7 @@ default.**
 | `--multiview` | `TUNNELD_MULTIVIEW` | Answer the tunnel's own address with a panel framing every origin. **Default on**, and inert with a single origin, which keeps the bare address for itself. |
 | `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the panel when there is one, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for the addresses tunnel.pizza mints the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
 | `--mcp` | `TUNNELD_MCP` | Serve MCP on stdin and stdout, for the MCP client that started the run: a plugin's stdio server. stdout then carries JSON-RPC and nothing else, so the addresses a run would print there go to stderr, as does whatever else writes to stdout while it runs: a library, or a program the run starts, and a pipe on stdin is the client's rather than a `kubectl debug -i` session's, so no line on it stops the run: the client closing it does, as a signal would, once that client has sent something on it. A stdin that closes with nothing ever sent (`/dev/null`, or one closed from the start) has no client on it, and the run keeps serving MCP over HTTP. The tunnel's MCP server at `/_tunneld/mcp` is there either way. **Default off.** |
-| `-s`, `--silent` | `TUNNELD_SILENT` | Print only the address on stdout, once the tunnel is up, and none of tunneld's own lines on stderr: no banner, origin lines, spinner or stop hint, and no frame or tab. Errors, logs, a program's output and `--qr` still reach stderr. See [Output contract](#output-contract). **Default off.** |
+| `-s`, `--silent` | `TUNNELD_SILENT` | Print only the address on stdout, once the tunnel is up, and none of tunneld's own lines on stderr: no banner, origin lines, spinner or stop hint, and no frame or tab. Errors, logs and `--qr` still reach stderr; a program's output goes where it would without `-s`, and nowhere on a terminal. See [Output contract](#output-contract). **Default off.** |
 | `-d`, `--detach` | `TUNNELD_DETACH` | Run in the background: the run is started again in a session of its own, and the prompt comes back once its address is out, with a summary on stderr (none with `-s`). The same run already going is handed back instead. Not on Windows. See [In the background](#in-the-background). **Default off.** |
 | `-l`, `--list` | `TUNNELD_LIST` | List the runs registered on this machine, a line each, and exit; with `-s`, as one JSON array. Takes no origins. See [In the background](#in-the-background). **Default off.** |
 | `-k`, `--kill` | `TUNNELD_KILL` | Stop every run registered on this machine, or the one a pid after it names, the way Ctrl+C would, and exit. See [In the background](#in-the-background). Not on Windows. **Default off.** |
@@ -1188,7 +1191,7 @@ CMD ["/sbin/init"]
 ```
 
 The run is started again with the words before the `--`, in a session of its
-own, `/dev/null` for stdin and its output on stderr. Then tunneld becomes the
+own, `/dev/null` for stdin. Then tunneld becomes the
 command: the command is found on `$PATH` and run in tunneld's own process,
 keeping its pid, which in a container is PID 1. So an init that must be
 PID 1, such as systemd, can be the command. The command gets the environment
@@ -1200,6 +1203,21 @@ command exits, the run ends too: in a container the kernel ends everything
 with PID 1, and anywhere else the run sees its parent go within a second and
 stops. An origin exiting does not end the command. The run prints no Ctrl+C
 hint, since Ctrl+C is the command's.
+
+**The command's terminal is the command's.** The run left behind writes
+nothing to it, not even its address. Once its log file is open, its stdout and
+stderr are that file (`<key>.log` in its cache directory, as a `-d` run's are
+once it is up): the banner, the address, an origin's mirrored lines, warnings,
+even a panic's trace. `tunneld -l`, from the command's shell or
+`docker exec`, lists the run's address, and the log has the rest.
+
+The one exception is a run that ends in an error. It leaves one line on the
+command's terminal, and so in `docker logs`, so a tunnel that never came up
+doesn't go unnoticed:
+
+```
+tunneld: unable to fetch tunnel spec: … (log: /root/.cache/tunneld/<key>.log)
+```
 
 - A command not found is refused before the run is started.
 - `--` with nothing after it hands nothing off: the run is the words before

@@ -16,7 +16,8 @@ import (
 
 // Handoff is a run with a command after --: exe run with args, the run's own
 // arguments, in a session of its own, stdin on /dev/null and its output on
-// this process's stderr, then this process replaced by command, its path
+// this process's stderr until the run releases it to its log (Release), then
+// this process replaced by command, its path
 // found on $PATH, with env less v1.HooksAddrEnv, the run's alone: a tunneld
 // the command starts would bind the hooks' address again. The command keeps this process's pid, PID 1 in a
 // container, so an init that must be PID 1, systemd, can be the command; the

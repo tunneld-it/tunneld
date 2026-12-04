@@ -451,7 +451,7 @@ to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
 //
 // The engine is github.com/cnuss/libtunnel driving Cloudflare's edge in
 // process — no cloudflared binary, no account, no DNS to configure.
-func (b *BuilderImpl) Run(ctx context.Context) error {
+func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	cmd := b.Command()
 	if err := b.applyEnv(cmd); err != nil {
 		return err
@@ -600,6 +600,29 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 	// a record of why. Closed last, after the teardown has logged.
 	b.log.Open(origins)
 	defer b.log.Close()
+
+	// A run a hand-off left behind shares the command's terminal: from here
+	// on its streams are its log's, the address and an origin's mirrored
+	// lines included, and nothing it prints lands on the command's screen
+	// but one line should it end in an error, naming the log.
+	if handedOff {
+		path := "none"
+		if f := b.log.File(); f != nil {
+			path = f.Name()
+		}
+		terminal, rerr := release(b.log.File())
+		if rerr != nil {
+			log.Warn("cannot let go of the command's terminal", "error", rerr)
+		} else {
+			defer func() {
+				if exit := (v1.ExitError{}); err != nil && !(errors.As(err, &exit) && exit.Quiet) {
+					fmt.Fprintf(terminal, "tunneld: %v (log: %s)\n", err, path)
+				}
+				_ = terminal.Close()
+			}()
+		}
+		b.log.Detach()
+	}
 
 	// A misspelled provider is an error, and it is worth finding out now:
 	// everything below this opens something — a daemon connection, a
@@ -764,9 +787,7 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 	// so nothing is missed.
 	panel := b.multiview && origins.Len() > 1 && display.IsInteractive(cmd)
 	var requested []string
-	// A silent run draws no frame and no panel for anyone to watch, so its
-	// origins' lines come here whatever the streams are.
-	if !b.mcp && (b.silent || (!panel && b.console.For(attached, cmd) == nil)) {
+	if !b.mcp && !panel && b.console.For(attached, cmd) == nil {
 		served, dialed := composePrefixes(origins, console.IsTerminal(stderr))
 		attached.Mirror(stderr, served)
 		requested = dialed
@@ -1368,6 +1389,10 @@ var background = pid.Background
 // handoff is how a command after -- is handed the process; a test stands in
 // for it.
 var handoff = pid.Handoff
+
+// release is how a run a hand-off left behind lets go of the command's
+// terminal; a test stands in for it.
+var release = pid.Release
 
 // argv is the run's words: the origins, and the command after the first --,
 // none without one. A -- ahead of every origin is flag parsing's, which keeps

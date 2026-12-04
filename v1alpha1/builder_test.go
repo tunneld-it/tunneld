@@ -2860,6 +2860,59 @@ func (f *fakeHooks) Handle(ctx context.Context, l lifecycle.Lifecycle) {
 	_ = l.Run(ctx)
 }
 
+// TestAHandedOffRunLetsGoOfTheTerminal pins a run a hand-off left behind:
+// its streams are released to its log before anything is printed, so the
+// command's terminal shows nothing of the run's, but one line naming the
+// error and the log should the run end in one; and a run started any other
+// way keeps its own.
+func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		handedOff bool
+		tun       *fakeTunnel
+		want      string
+	}{
+		"handed off":         {true, live("https://foo.tunneld.domain/"), ""},
+		"handed off, failed": {true, dead(errors.New("no edge")), "tunneld: "},
+		"started directly":   {false, live("https://foo.tunneld.domain/"), ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newRunHarness(t, tc.tun, ":3000")
+			if tc.handedOff {
+				t.Setenv("TUNNELD_HANDOFF_PID", strconv.Itoa(os.Getppid()))
+			}
+			terminal, err := os.Create(filepath.Join(t.TempDir(), "terminal"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			released, printed := 0, -1
+			was := release
+			release = func(*os.File) (*os.File, error) {
+				released++
+				printed = h.stderr.Len() + h.stdout.Len()
+				return terminal, nil
+			}
+			t.Cleanup(func() { release = was })
+			ctx, cancel := context.WithCancel(t.Context())
+			h.cache.onSave = cancel
+			_ = h.run(t, ctx)
+
+			if want := map[bool]int{true: 1, false: 0}[tc.handedOff]; released != want {
+				t.Errorf("released %d times, want %d", released, want)
+			}
+			if tc.handedOff && printed != 0 {
+				t.Errorf("released after %d bytes were printed, want before anything", printed)
+			}
+			said, _ := os.ReadFile(terminal.Name())
+			switch {
+			case tc.want == "" && len(said) != 0:
+				t.Errorf("the command's terminal got %q, want nothing", said)
+			case tc.want != "" && (!strings.HasPrefix(string(said), tc.want) || !strings.Contains(string(said), "no edge") || !strings.Contains(string(said), "(log: ")):
+				t.Errorf("the command's terminal got %q, want one line with the error and the log", said)
+			}
+		})
+	}
+}
+
 // TestRunWaitsForItsHooks pins a run whose hooks drive it: the router and
 // everything before the mint stand up, then nothing is minted, and no
 // credential looked for, until the hooks call Run; and a run stopped before
@@ -3738,7 +3791,7 @@ func TestSilent(t *testing.T) {
 		}
 	})
 
-	t.Run("a program's output still reaches stderr where a frame would be drawn", func(t *testing.T) {
+	t.Run("a program's output is dropped where a frame would be drawn", func(t *testing.T) {
 		ptmx, tty, err := pty.Open()
 		if err != nil {
 			t.Skipf("no pty to draw on: %v", err)
@@ -3755,8 +3808,21 @@ func TestSilent(t *testing.T) {
 		if h.attacher.showed.Load() {
 			t.Error("the console drew a frame, want none")
 		}
+		if h.attacher.mirrored != nil {
+			t.Errorf("the program's output was mirrored behind %q, want it dropped: -s adds nothing to stderr", h.attacher.mirrored)
+		}
+	})
+
+	t.Run("a program's output is mirrored where no frame would be drawn, as without -s", func(t *testing.T) {
+		h := newRunHarness(t, live(public), "attach://dockerd/my-container")
+		h.attacher.mirrors = true
+		ctx, cancel := context.WithCancel(t.Context())
+		h.cache.onSave = cancel
+		if err := h.run(t, ctx, "-s"); err != nil {
+			t.Fatalf("run() = %v", err)
+		}
 		if h.attacher.mirrored == nil {
-			t.Error("the program's output was not mirrored to stderr")
+			t.Error("the program's output was not mirrored to stderr, as a run without -s does with no terminal")
 		}
 	})
 
