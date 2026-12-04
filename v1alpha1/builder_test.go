@@ -2884,6 +2884,9 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			// Before the directory goes: Windows keeps an open file from
+			// being removed, and a run never released never closes it.
+			t.Cleanup(func() { _ = terminal.Close() })
 			released, printed := 0, -1
 			was := release
 			release = func(*os.File) (*os.File, error) {
