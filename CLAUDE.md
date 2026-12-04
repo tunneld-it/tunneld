@@ -7,7 +7,8 @@ agent-specific framing.
 ## Read first, in order
 
 1. [README.md](./README.md) — what the command does, for the person running it;
-   [docs/reference.md](./docs/reference.md) has every behaviour in full and
+   [docs/reference.md](./docs/reference.md) has every behaviour in full,
+   [docs/hooks.md](./docs/hooks.md) a microVM's hooks, and
    [docs/embedding.md](./docs/embedding.md) the public Go surface
 2. [CONTRIBUTING.md](./CONTRIBUTING.md) — layout, dev loop, conventions, PR flow
 3. [`v1/v1.go`](./v1/v1.go) — public `Builder` interface (`Command() *cobra.Command`)

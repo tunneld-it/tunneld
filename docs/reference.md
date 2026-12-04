@@ -1675,7 +1675,10 @@ after construction still lands.
 | `TUNNELD_ORIGINS` | the arguments | Local origins, comma-separated in the order argv would take them. An origin URL containing a literal comma has to arrive as an argument, which is parsed for no separator. |
 | `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip the spec cache, so every run mints a fresh hostname. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached spec, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A spec is credentials, so one inside a checkout is one `git add` can commit. `-k` and `-l` look there too. `make clean` does not remove it. |
-| `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768`: see [A microVM's hooks](#a-microvms-hooks). Unset, none is opened. Nothing but what reaches the address guards it. |
+| `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768`: see [A microVM's hooks](./hooks.md). Unset, none is opened. Nothing but what reaches the address guards it. |
+| `TUNNELD_HOOKS_DIR` | *(no flag)* | The directory whose executables answer a microVM's lifecycle hooks: see [A microVM's hooks](./hooks.md#lifecycle-hooks). Unset, `/etc/tunneld/hooks.d`. |
+| `TUNNELD_HOOKS_PATHS` | *(no flag)* | Lifecycle paths served beside the providers' own, comma-separated. |
+| `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | *(no flag)* | How long a lifecycle hook may take, from 5 s up to its ceiling: see [Time](./hooks.md#time). |
 | `TUNNELD_PROVIDER` | `--provider` | Quick-tunnel provider host. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |
@@ -1825,79 +1828,11 @@ check.
 
 ## A microVM's hooks
 
-`TUNNELD_HOOKS_ADDR=:32768` opens a listener of its own for a microVM's
-caller: `HooksService`, running commands, reading their output, and reading and writing files, as gRPC, at
-`/_tunneld/tunneld.hooks.v1.HooksService/<Method>`, defined in
-[`proto/tunneld/hooks/v1/hooks.proto`](../proto/tunneld/hooks/v1/hooks.proto).
-The listener speaks Connect, gRPC and gRPC-Web, over HTTP/1.1 and over HTTP/2
-without TLS, which `Exec`'s two-way stream needs; anything else on it is a
-404. The router's own listener, which the tunnel reaches, never serves the
-hooks. Nothing but the listener guards them: what reaches the address is
-the gate, AWS's token on a microVM's endpoint or a host-only network, and
-anyone who reaches it can run commands as tunneld's user. Unset, nothing is
-opened.
-
-**`Exec`** is one two-way stream:
-
-1. The caller sends the spec: `cmd`, `args`, and optionally `cwd`, `env`,
-   `detached`, and a terminal size `tty` with `term`.
-2. The command starts from `cwd`, in tunneld's environment for a program it
-   starts, without the tunnel's secrets, with `env` over it. It leads a
-   process group of its own, on pipes, or on a terminal of that size with
-   `TERM`.
-3. The stream answers the command's id, then `started` with its pid and
-   when, then its output as it comes, stdout and stderr apart (a
-   terminal's is all stdout), then `exited`: the code, or 128 plus the
-   signal for one a signal ended, with the signal's name.
-4. A missing `cwd` exits 1 and says so, and a command not found exits
-   127, before anything starts.
-5. After the spec, the caller sends stdin and resizes. Closing its side
-   closes the command's stdin, so a caller that sends nothing gives it an
-   empty one; on a terminal, it types the terminal's end of input, Ctrl-D.
-6. A caller that hangs up ends the command, and everything it started in
-   its session, every group a shell made included: SIGTERM, then SIGKILL
-   five seconds on. A `detached` command's stream ends once it has started
-   instead, and the command runs on.
-
-The command's output never comes before `started`, so the caller has the
-pid first. The command's environment never carries `TUNNELD_HOOKS_ADDR`,
-so a tunneld it starts opens no hooks of its own.
-
-**Every event is kept** as an `ExecRecord`, one protojson line under a
-`tunneld.exec` key: to stderr, the VM's log beside tunneld's own lines
-(stdout stays a run's addresses), and to `exec/<cmd_id>.jsonl` in tunneld's
-run directory (`v1alpha1.WithCacheDir`, `TUNNELD_CACHE_DIR`, or `tunneld`
-under the user's cache directory). Output is kept in pieces of at most
-48 KiB, and no more than 16 MiB of a command's stdout and stderr; output
-past that is cut, and one record says it was `dropped`. The stream itself
-is not limited, and the exit is always kept.
-
-**`Output`** reads a command's kept output from a `cursor` on, both streams
-or one, with the cursor to read on from, the exit code once it has one,
-and whether any output was cut, wherever the cursor is. The cursor is a
-place in the command's file, so a read from one reads only what follows
-it. With `timeout_ms` and nothing new, it waits up to that long, at most 25
-seconds, for more or for the exit. A machine with no run directory keeps no
-output, and `Output` says so.
-
-**Files.** A relative path is from where a command starts, tunneld's own
-working directory.
-
-- **`ReadFile`** answers a file's bytes, or the range asked for (`offset`,
-  `length`), cut at its end. A path that isn't there is `NOT_FOUND`, an
-  offset past the end `OUT_OF_RANGE`, and a directory
-  `FAILED_PRECONDITION`. More than 64 MiB at once is `RESOURCE_EXHAUSTED`:
-  read a big file in ranges.
-- **`WriteFile`** writes a file whole, through a temporary file beside it
-  and a rename, so nothing ever reads it half written. Missing parents are
-  made 0755. Its permissions are `mode` when given; a file already there
-  keeps its own, and a new one is 0644. A directory in the way, or a mode
-  past 0777, is refused.
-- **`MkDir`** makes a directory and its missing parents, 0755 or `mode`,
-  which a directory already there is set to as well. A file in the way is
-  refused.
-- **The answers:** `WriteFile` and `MkDir` both answer the path, made
-  absolute, and the permissions it ended with.
+`TUNNELD_HOOKS_ADDR=:32768` opens a listener of its own for whatever runs a
+microVM: `HooksService`, which runs commands, reads their output, and reads
+and writes files, and the provider's lifecycle hooks, which the scripts in
+`/etc/tunneld/hooks.d/` answer. The router's own listener, which the tunnel
+reaches, never serves them. All of it is in [A microVM's hooks](./hooks.md).
 
 ## Running in a container
 

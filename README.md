@@ -51,7 +51,8 @@ its own to share your shell.
   recipe to verify it.
 - **A container:** `ghcr.io/tunneld-it/tunneld`, or `tunneld/tunneld` on
   Docker Hub (`tunneld/debug` for `kubectl debug`). See
-  [Running in a container](./docs/reference.md#running-in-a-container).
+  [Running in a container](./docs/reference.md#running-in-a-container), and
+  [A microVM's hooks](./docs/hooks.md) for tunneld as a microVM's entrypoint.
 
 </details>
 

@@ -25,7 +25,7 @@ const helper = "TUNNELD_PID_TEST_HELPER"
 func TestHelper(t *testing.T) {
 	switch os.Getenv(helper) {
 	case "handoff":
-		err := Handoff(os.Getenv("RUN"), []string{"bash", ":3000"}, os.Environ(), []string{"sh", "-c", `echo "command $$"; exit 7`})
+		err := Handoff(os.Getenv("RUN"), []string{"bash", ":3000"}, os.Environ(), []string{"sh", "-c", `echo "command $$${TUNNELD_HOOKS_ADDR:+ $TUNNELD_HOOKS_ADDR}"; exit 7`})
 		t.Fatalf("Handoff returned: %v", err)
 	case "handed":
 		orphanedEvery = 10 * time.Millisecond
@@ -44,17 +44,18 @@ func TestHelper(t *testing.T) {
 // TestHandoff pins a hand-off: the command takes the process, its pid and
 // its exit status, and finds its stdout as it was; the run it leaves behind
 // is started first with the run's own arguments, in a session of its own,
-// its output on stderr, told which process it was handed off from. A
-// command not found is answered before anything is started.
+// its output on stderr, told which process it was handed off from. The run
+// keeps the hooks' address and the command never sees it. A command not
+// found is answered before anything is started.
 func TestHandoff(t *testing.T) {
 	dir := t.TempDir()
 	run := filepath.Join(dir, "run")
-	script := "#!/bin/sh\n" + `printf '%s|%s|%s\n' "$*" "$TUNNELD_HANDOFF_PID" "$$" > ` + filepath.Join(dir, "ran") + "\necho on-stdout\nsleep 2\n"
+	script := "#!/bin/sh\n" + `printf '%s|%s|%s|%s\n' "$*" "$TUNNELD_HANDOFF_PID" "$$" "$TUNNELD_HOOKS_ADDR" > ` + filepath.Join(dir, "ran") + "\necho on-stdout\nsleep 2\n"
 	if err := os.WriteFile(run, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	cmd := exec.Command(os.Args[0], "-test.run=^TestHelper$")
-	cmd.Env = append(os.Environ(), helper+"=handoff", "RUN="+run)
+	cmd.Env = append(os.Environ(), helper+"=handoff", "RUN="+run, "TUNNELD_HOOKS_ADDR=:32768")
 	// Files, not pipes: Run would wait for the run, which holds stderr, too.
 	stdout, _ := os.Create(filepath.Join(dir, "stdout"))
 	stderr, _ := os.Create(filepath.Join(dir, "stderr"))
@@ -77,8 +78,8 @@ func TestHandoff(t *testing.T) {
 		}
 	}
 	fields := strings.Split(ran, "|")
-	if len(fields) != 3 || fields[0] != "bash :3000" || fields[1] != pid {
-		t.Fatalf("the run saw %q, want its arguments and the helper's pid %s", ran, pid)
+	if len(fields) != 4 || fields[0] != "bash :3000" || fields[1] != pid || fields[3] != ":32768" {
+		t.Fatalf("the run saw %q, want its arguments, the helper's pid %s and the hooks' address", ran, pid)
 	}
 	runPid, _ := strconv.Atoi(fields[2])
 	if sid, err := unix.Getsid(runPid); err != nil || sid != runPid {

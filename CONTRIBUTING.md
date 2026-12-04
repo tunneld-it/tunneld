@@ -27,7 +27,7 @@ Deep-link by filename; line numbers will drift.
 | Docker provider of `Target` and `Targets`      | [`v1alpha1/attach/docker/`](./v1alpha1/attach/docker)            |
 | Local-program provider, pty settings, the terminal shim (`ttyshim/`, rebuilt by `make ttyshim`), and pipes on a machine with no pseudo-terminals | [`v1alpha1/attach/shell/`](./v1alpha1/attach/shell)             |
 | The MCP server served to agents on the control path | [`v1alpha1/mcp/`](./v1alpha1/mcp) |
-| A microVM's hooks (`HooksService`: exec, output, files) on a listener of their own; the proto, and the Go generated from it by `make proto` | [`v1alpha1/hooks/`](./v1alpha1/hooks), [`proto/`](./proto), [`gen/`](./gen) |
+| A microVM's hooks (`HooksService`: exec, output, files; the lifecycle hooks and `hooks.d`) on a listener of their own, documented in [`docs/hooks.md`](./docs/hooks.md); the proto, and the Go generated from it by `make proto` | [`v1alpha1/hooks/`](./v1alpha1/hooks), [`proto/`](./proto), [`gen/`](./gen) |
 | What every MCP tool shares, what each answers and how it refuses, and one package per tool | [`v1alpha1/mcp/tool/`](./v1alpha1/mcp/tool), [`v1alpha1/mcp/types/`](./v1alpha1/mcp/types), [`v1alpha1/mcp/errors/`](./v1alpha1/mcp/errors) and its [`refusals/`](./v1alpha1/mcp/errors/refusals), [`v1alpha1/mcp/tools/`](./v1alpha1/mcp/tools) |
 | An MCP run's stdout held for its client alone: fd 1 copied for the transport, pointed at stderr | [`v1alpha1/util/stdioutil/`](./v1alpha1/util/stdioutil) |
 | Where a run's spec, `.pid` and `.log` go: `$TUNNELD_CACHE_DIR`, else `<user cache dir>/tunneld` | [`v1alpha1/util/cacheutil/`](./v1alpha1/util/cacheutil) |

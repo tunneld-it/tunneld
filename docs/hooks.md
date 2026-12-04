@@ -1,0 +1,350 @@
+# A microVM's hooks
+
+`TUNNELD_HOOKS_ADDR=:32768` opens a listener of its own for whatever runs a
+microVM, with two things on it:
+
+- **[`HooksService`](#hooksservice)**: the VM's caller runs commands, reads
+  their output, and reads and writes files, as gRPC.
+- **[Lifecycle hooks](#lifecycle-hooks)**: the provider's calls as a microVM is
+  built, run, suspended, resumed and terminated, each answered by the
+  scripts in `/etc/tunneld/hooks.d/`.
+
+The listener speaks HTTP/1.1, and HTTP/2 without TLS. Anything else on it is a
+404. The router's own listener, which the tunnel reaches, never serves either.
+Nothing but the listener guards them: what reaches the address is the gate,
+the provider's token on a microVM's endpoint or a host-only network, and anyone who
+reaches it can run commands as tunneld's user. Serve it on a port of its own,
+and leave that port out of the tokens callers get. Unset,
+nothing is opened.
+
+For what tunneld does otherwise, see the [README](../README.md) and the
+[reference](./reference.md).
+
+## `HooksService`
+
+`HooksService` is at `/_tunneld/tunneld.hooks.v1.HooksService/<Method>`,
+defined in
+[`proto/tunneld/hooks/v1/hooks.proto`](../proto/tunneld/hooks/v1/hooks.proto),
+over Connect, gRPC and gRPC-Web. `Exec`'s two-way stream needs HTTP/2.
+
+**`Exec`** is one two-way stream:
+
+1. The caller sends the spec: `cmd`, `args`, and optionally `cwd`, `env`,
+   `detached`, and a terminal size `tty` with `term`.
+2. The command starts from `cwd`, in tunneld's environment for a program it
+   starts, without the tunnel's secrets, with `env` over it. It leads a
+   process group of its own, on pipes, or on a terminal of that size with
+   `TERM`.
+3. The stream answers the command's id, then `started` with its pid and
+   when, then its output as it comes, stdout and stderr apart (a
+   terminal's is all stdout), then `exited`: the code, or 128 plus the
+   signal for one a signal ended, with the signal's name.
+4. A missing `cwd` exits 1 and says so, and a command not found exits
+   127, before anything starts.
+5. After the spec, the caller sends stdin and resizes. Closing its side
+   closes the command's stdin, so a caller that sends nothing gives it an
+   empty one; on a terminal, it types the terminal's end of input, Ctrl-D.
+6. A caller that hangs up ends the command, and everything it started in
+   its session, every group a shell made included: SIGTERM, then SIGKILL
+   five seconds on. A `detached` command's stream ends once it has started
+   instead, and the command runs on.
+
+The command's output never comes before `started`, so the caller has the
+pid first. The command's environment never carries `TUNNELD_HOOKS_ADDR`,
+so a tunneld it starts opens no hooks of its own.
+
+**Every event is kept** as an `ExecRecord`, one protojson line under a
+`tunneld.exec` key: to stderr, the VM's log beside tunneld's own lines
+(stdout stays a run's addresses), and to `exec/<cmd_id>.jsonl` in tunneld's
+run directory (`v1alpha1.WithCacheDir`, `TUNNELD_CACHE_DIR`, or `tunneld`
+under the user's cache directory). Output is kept in pieces of at most
+48 KiB, and no more than 16 MiB of a command's stdout and stderr; output
+past that is cut, and one record says it was `dropped`. The stream itself
+is not limited, and the exit is always kept.
+
+**`Output`** reads a command's kept output from a `cursor` on, both streams
+or one, with the cursor to read on from, the exit code once it has one,
+and whether any output was cut, wherever the cursor is. The cursor is a
+place in the command's file, so a read from one reads only what follows
+it. With `timeout_ms` and nothing new, it waits up to that long, at most 25
+seconds, for more or for the exit. A machine with no run directory keeps no
+output, and `Output` says so.
+
+**Files.** A relative path is from where a command starts, tunneld's own
+working directory.
+
+- **`ReadFile`** answers a file's bytes, or the range asked for (`offset`,
+  `length`), cut at its end. A path that isn't there is `NOT_FOUND`, an
+  offset past the end `OUT_OF_RANGE`, and a directory
+  `FAILED_PRECONDITION`. More than 64 MiB at once is `RESOURCE_EXHAUSTED`:
+  read a big file in ranges.
+- **`WriteFile`** writes a file whole, through a temporary file beside it
+  and a rename, so nothing ever reads it half written. Missing parents are
+  made 0755. Its permissions are `mode` when given; a file already there
+  keeps its own, and a new one is 0644. A directory in the way, or a mode
+  past 0777, is refused.
+- **`MkDir`** makes a directory and its missing parents, 0755 or `mode`,
+  which a directory already there is set to as well. A file in the way is
+  refused.
+- **The answers:** `WriteFile` and `MkDir` both answer the path, made
+  absolute, and the permissions it ended with.
+
+## Lifecycle hooks
+
+A microVM's provider posts its lifecycle hooks to the hooks port:
+`POST /aws/lambda-microvms/runtime/v1/<hook>`. tunneld answers each by running
+the executables in `/etc/tunneld/hooks.d/`, in name order, each as
+`<file> <hook>`. What a hook does is the image's to say: flush an app before
+a snapshot, drain it before termination, check that it's up while the image
+builds. tunneld does nothing of its own on a hook; it runs the scripts and
+answers for them.
+
+| Hook        | When the provider calls it                        | Body | Its timeout   |
+| ----------- | ------------------------------------------------- | ---- | ------------- |
+| `ready`     | While the image builds, once `ENTRYPOINT` starts  | none | 1–3600 s      |
+| `validate`  | On a microVM from the new image, before it's used | none | 1–3600 s      |
+| `run`       | After a microVM starts from the snapshot          | JSON | 1–60 s        |
+| `suspend`   | Before a microVM is snapshotted                   | none | 1–60 s        |
+| `resume`    | After a microVM is restored                       | none | 1–60 s        |
+| `terminate` | Before a microVM is destroyed, never on a suspend | none | 1–60 s        |
+
+Any hook name of lowercase letters, digits and dashes runs, so a hook a
+provider adds later reaches the scripts with no tunneld release. Other names
+are a 404, and other methods a 405.
+
+**Where the hooks are posted:**
+- **Every path in `hooks.LifecyclePaths`** is always served. It is keyed by
+  provider, and `"aws.microvm"`, at `/aws/lambda-microvms/runtime/v1/`, is
+  its one entry today.
+- **A provider that posts elsewhere:**
+  `TUNNELD_HOOKS_PATHS=/other/runtime/v1,/third/hooks`, or
+  `hooks.WithLifecyclePaths` in code, serves those prefixes as well.
+
+Each path is answered alike, with the same limits. A path must be a clean
+absolute one, and not under `/_tunneld/`; anything else refuses the start.
+
+### Which files run
+
+`/etc/tunneld/hooks.d/`, or the directory `TUNNELD_HOOKS_DIR` names (or
+`hooks.WithHooksDir`), read again for every hook. A file dropped in takes part
+from the next one. A missing or empty directory is no error: every hook
+answers 200.
+
+- **Names:** as `run-parts --lsbsysinit` takes them, letters, digits, `_`
+  and `-` only. A `README.md`, a `.dpkg-old`, an editor's backup or a
+  hidden file is skipped.
+- **Executable regular files,** or links to them. Anything else is skipped.
+- **Order:** by name, byte-wise, so `10-…` runs before `50-…` and `90-…`.
+
+```
+/etc/tunneld/hooks.d/
+├── 10-wait-network   # the base image's
+├── 20-postgres       # the database layer's: suspend → CHECKPOINT
+├── 50-app            # the app's: ready → its health check
+└── 90-metrics        # a monitoring layer's: every hook → an event
+```
+
+Every script runs for every hook and decides from `$1` whether it has anything
+to do.
+
+### How each runs
+
+`/etc/tunneld/hooks.d/50-app suspend`, executed directly, no shell between;
+its `#!` line says what runs it. Each script gets:
+
+- **its environment:** tunneld's for a program it starts, without the
+  tunnel's secrets or `TUNNELD_HOOKS_ADDR`, plus:
+  - `TUNNELD_HOOK`, the hook's name;
+  - `TUNNELD_HOOK_<FIELD>` for each string field of a JSON object body, its
+    name from `camelCase` to `UPPER_SNAKE`. On `run`, that's
+    `TUNNELD_HOOK_MICROVM_ID` and `TUNNELD_HOOK_RUN_HOOK_PAYLOAD`: the
+    microVM's id, and the string passed to
+    `run-microvm --run-hook-payload`. A field that isn't a string sets
+    nothing.
+- **`/` as its working directory.**
+- **the body on stdin,** whole, a copy for each script: `run`'s JSON, empty
+  for the hooks that have none. A body over 1 MiB is a 413 and nothing runs.
+- **a session of its own,** so ending it ends what it started.
+
+Its stdout and stderr go to tunneld's stderr, the VM's log, a line at a time
+behind its name and the hook: `hooks.d/50-app suspend: flushed 12 rows`.
+
+### The answer
+
+Scripts run one at a time, in order. Each one's exit status decides:
+
+| A script exits | It means                                     | The hook answers |
+| -------------- | -------------------------------------------- | ---------------- |
+| `0`            | Done                                         | The next script runs; once all are done, `200` |
+| `75`           | Not yet, `EX_TEMPFAIL`: ask again            | `503`            |
+| anything else  | Failed                                       | `500`            |
+
+The first script that doesn't exit 0 stops the hook, and those after it don't
+run. A `500`'s body names the script, its exit status and the last 4 KiB of
+its stderr. A script a signal ended has failed with 128 plus the signal.
+
+`terminate` is the exception: every script runs whatever the ones before it
+did, since the VM goes either way and one package's failed flush mustn't
+skip another's cleanup. Its answer still names the first failure.
+
+The provider asks again on a `503` only for `ready` and `validate`, and each time the
+scripts run again from the first. A script there should check and exit at
+once, 0 or 75, never wait in a loop. On the other hooks a `503` is a failure
+like any other answer that isn't `200`.
+
+### Time
+
+The provider never tells the VM a hook's timeout, so a hook ends at whichever comes
+first:
+
+- **The provider hanging up,** when it closes the request. The running script is
+  ended, and nothing is answered.
+- **The hook's limit:**
+  - `TUNNELD_HOOKS_<HOOK>_TIMEOUT` when it's set;
+  - otherwise its ceiling, 3600 s for `ready` and `validate` and 60 s for
+    every other hook, one a provider adds later included.
+
+  A hook is never held longer than the provider could wait for it.
+
+```sh
+TUNNELD_HOOKS_SUSPEND_TIMEOUT=25   # the image's suspendTimeoutInSeconds is 30
+TUNNELD_HOOKS_READY_TIMEOUT=300    # its readyTimeoutInSeconds is 600
+```
+
+**The timeout variables:**
+- **Names:** the hook's name in `UPPER_SNAKE`, dashes as underscores.
+- **Values:** whole seconds, the provider's unit, or a Go duration such as `1m30s`.
+- **Bounds:** one above the ceiling is held to it, with a warning. One
+  under 5 s, or one that isn't a number, refuses the start.
+
+Set a few seconds under the image's own timeout, tunneld answers before the provider
+gives up. The answer and the log say which script ran out of time, and on
+`ready` the `503` arrives while it will still ask again.
+
+**At the limit:**
+- the running script's session gets SIGTERM five seconds before it, and
+  SIGKILL at it;
+- no further script runs;
+- the hook answers `503` on `ready` and `validate`, so a check that hangs
+  becomes "not yet", and `500` on the rest. Either names the script:
+  `hooks.d/20-postgres suspend: killed after 25s`.
+
+The limit is the whole hook's, every script in it, because the provider's timeout is
+the hook's. A script with long work should leave it in the background, as
+any init hook should. A child a script leaves behind once it has exited runs
+on.
+
+Hooks are answered one at a time: one arriving while another runs waits for
+it, its time counting from when it came.
+
+## Settings
+
+| Variable | Effect |
+| -------- | ------ |
+| `TUNNELD_HOOKS_ADDR` | The address the hooks are served on, such as `:32768`. Unset, none is opened, and nothing below is read. |
+| `TUNNELD_HOOKS_DIR` | The directory whose executables answer the lifecycle hooks. Unset, `/etc/tunneld/hooks.d`. |
+| `TUNNELD_HOOKS_PATHS` | Lifecycle paths served beside `hooks.LifecyclePaths`, comma-separated. |
+| `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | How long `<hook>` may take, in seconds or as a duration, from 5 s up to its ceiling. |
+
+All are environment only. In code, `v1alpha1.WithHooks` takes a
+`hooks.New(...)` with `hooks.WithHooksDir`, `hooks.WithLifecyclePaths` and
+`hooks.WithTimeout`. The command tunneld hands its process to after `--` never
+sees `TUNNELD_HOOKS_ADDR`, so a tunneld it starts opens no hooks of its own.
+
+## Recipes
+
+### A plain app as the command
+
+```dockerfile
+ENV TUNNELD_HOOKS_ADDR=:32768
+COPY 50-app /etc/tunneld/hooks.d/50-app
+ENTRYPOINT ["/usr/local/bin/tunneld", "/bin/bash", "--"]
+CMD ["node", "/app/server.js"]
+```
+
+```sh
+#!/bin/sh
+# /etc/tunneld/hooks.d/50-app
+case "$1" in
+  ready|validate)
+    curl -fsS --max-time 2 http://127.0.0.1:3000/healthz || exit 75 ;;
+  run)
+    curl -fsS -X POST http://127.0.0.1:3000/admin/tenant \
+      --data-urlencode "id=$TUNNELD_HOOK_MICROVM_ID" \
+      --data-urlencode "payload=$TUNNELD_HOOK_RUN_HOOK_PAYLOAD" ;;
+  suspend)   exec curl -fsS -X POST http://127.0.0.1:3000/admin/flush ;;
+  terminate) exec curl -fsS -X POST http://127.0.0.1:3000/admin/drain ;;
+esac
+```
+
+- **On `run`,** set up whatever is the microVM's own. Everything made before
+  the snapshot, every microVM from the image shares.
+- **On `terminate`,** drain the app without making it exit. It's PID 1, and its
+  exit takes the VM down, tunneld in it, before the `200`.
+
+### systemd as the command
+
+```dockerfile
+ENV TUNNELD_HOOKS_ADDR=:32768
+COPY 50-systemd /etc/tunneld/hooks.d/50-systemd
+STOPSIGNAL SIGRTMIN+3
+ENTRYPOINT ["/usr/local/bin/tunneld", "/bin/bash", "--"]
+CMD ["/sbin/init"]
+```
+
+One script hands each hook to systemd as a target, `microvm-<hook>.target`:
+
+```sh
+#!/bin/sh
+# /etc/tunneld/hooks.d/50-systemd
+# Hooks can come while systemd is still booting.
+case "$(systemctl is-system-running 2>/dev/null)" in
+  running|degraded) ;;
+  *) [ "$1" = ready ] && exit 75   # still booting: 503, asked again
+     systemctl is-system-running --wait >/dev/null 2>&1 ;;
+esac
+# A hook with no target is nothing to do.
+systemctl cat "microvm-$1.target" >/dev/null 2>&1 || exit 0
+[ "$1" = run ] && systemctl set-environment \
+  TUNNELD_HOOK_MICROVM_ID="$TUNNELD_HOOK_MICROVM_ID" \
+  TUNNELD_HOOK_RUN_HOOK_PAYLOAD="$TUNNELD_HOOK_RUN_HOOK_PAYLOAD"
+exec systemctl start "microvm-$1.target"
+```
+
+`systemctl start` waits for the target's jobs and fails if one does, which the
+hook answers as a `500`. The units say what each hook means:
+
+```ini
+# /etc/systemd/system/microvm-ready.target: the build passes once the app is up
+[Unit]
+Requires=app.service
+After=app.service
+
+# /etc/systemd/system/app-flush.service: runs before a snapshot
+[Service]
+Type=oneshot
+ExecStart=/usr/local/bin/app flush
+[Install]
+WantedBy=microvm-suspend.target
+
+# /etc/systemd/system/microvm-terminate.target: stops the app, never powers off
+[Unit]
+Conflicts=app.service
+After=app.service
+```
+
+Two traps:
+- **Never `systemctl suspend` or `poweroff` from a script.** They suspend the
+  VM's kernel or power it off, for real, before tunneld can answer the hook.
+- **Don't hang the hooks on `suspend.target`, `sleep.target` or
+  `poweroff.target`.** Those mean the kernel sleeping or the VM going down.
+
+### Upstart and supervisord
+
+```sh
+# Upstart: jobs declare `start on microvm-suspend`; emit waits for them.
+exec initctl emit "microvm-$1"
+
+# supervisord: an event listener hears it, but can't report back.
+exec supervisorctl signal USR2 app
+```
