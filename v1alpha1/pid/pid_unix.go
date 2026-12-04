@@ -9,6 +9,16 @@ import (
 	"golang.org/x/sys/unix"
 )
 
+// dupStderr is a second handle on this process's stderr, kept through a
+// redirect.
+func dupStderr() (*os.File, error) {
+	fd, err := unix.Dup(int(os.Stderr.Fd()))
+	if err != nil {
+		return nil, err
+	}
+	return os.NewFile(uintptr(fd), os.Stderr.Name()), nil
+}
+
 // redirect points this process's stdout and stderr at f. os.Stdout and
 // os.Stderr keep their descriptors, so everything that writes through them —
 // the logger, cobra — carries on into f.

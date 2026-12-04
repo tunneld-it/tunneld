@@ -291,24 +291,38 @@ func (p *PidImpl) Detach(out *os.File, log v1.Logger) bool {
 	if p.parent == 0 {
 		return false
 	}
-	target := out
-	if target == nil {
-		f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
-		if err != nil {
-			log.Warn("cannot let go of the caller's streams", "error", err)
-		} else {
-			defer f.Close()
-			target = f
-		}
-	}
-	if target != nil {
-		if err := redirect(target); err != nil {
-			log.Warn("cannot let go of the caller's streams", "error", err)
-		}
+	if was, err := Release(out); err != nil {
+		log.Warn("cannot let go of the caller's streams", "error", err)
+	} else {
+		_ = was.Close()
 	}
 	if err := notify(p.parent); err != nil {
 		log.Warn("cannot tell the launcher this run is up", "pid", p.parent, "error", err)
 	}
 	p.parent = 0
 	return true
+}
+
+// Release points this process's stdout and stderr at out, the run's log, or
+// at /dev/null without one: a run whose streams are no longer its own, a
+// detached one's or one a hand-off left behind on the command's terminal. It
+// answers the stderr it let go of, still open, for a last word on it.
+func Release(out *os.File) (*os.File, error) {
+	if out == nil {
+		f, err := os.OpenFile(os.DevNull, os.O_WRONLY, 0)
+		if err != nil {
+			return nil, err
+		}
+		defer f.Close()
+		out = f
+	}
+	was, err := dupStderr()
+	if err != nil {
+		return nil, err
+	}
+	if err := redirect(out); err != nil {
+		_ = was.Close()
+		return nil, err
+	}
+	return was, nil
 }

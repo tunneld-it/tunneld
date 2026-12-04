@@ -7,6 +7,8 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func dupStderr() (*os.File, error) { return nil, errors.ErrUnsupported }
+
 // The npm launcher does not detach on Windows, so nothing there sets
 // v1.NotifyPidEnv and these three are never reached; they keep the build whole.
 
