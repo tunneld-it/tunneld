@@ -47,6 +47,5 @@ func (l *LifecycleImpl) Run(context.Context) error {
 func (l *LifecycleImpl) Started() <-chan struct{} { return l.started }
 
 // TunnelUp says the run's tunnel is up, its address answering; the first
-// time counts. up is what a run hook would wait on to answer only once it
-// is.
+// time counts.
 func (l *LifecycleImpl) TunnelUp() { l.upOnce.Do(func() { close(l.up) }) }

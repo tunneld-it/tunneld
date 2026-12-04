@@ -604,3 +604,52 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 		t.Errorf("scripts ran though the run did not start: %q", b)
 	}
 }
+
+// TestLifecycleDrivesTheLiveRun pins which run a run hook starts: the one
+// whose Lifecycle was handed over last, while its context lasts; once that
+// run has ended, a run hook answers that, and a run that follows on the same
+// hooks is driven in its place. A run hook waiting for the handover holds
+// no other hook up, and a hooks.d that can't be read holds no tunnel back.
+func TestLifecycleDrivesTheLiveRun(t *testing.T) {
+	needsSh(t)
+	dir := t.TempDir()
+	s := serveBare(t, WithHooksDir(dir))
+
+	answered := make(chan int, 1)
+	go func() { code, _ := post(t, s, "run", ""); answered <- code }()
+	time.Sleep(100 * time.Millisecond)
+	start := time.Now()
+	if code, _ := post(t, s, "suspend", ""); code != 200 || time.Since(start) > time.Second {
+		t.Errorf("suspend beside a run waiting for the handover = %d after %v, want 200 at once", code, time.Since(start))
+	}
+
+	first, end := context.WithCancel(t.Context())
+	l1 := &fakeLifecycle{}
+	s.h.Handle(first, l1)
+	if code := <-answered; code != 200 || l1.count() != 1 {
+		t.Fatalf("run = %d, Run %d times; want the waiting run hook to start it", code, l1.count())
+	}
+	end()
+	time.Sleep(50 * time.Millisecond)
+	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: the run has ended") {
+		t.Errorf("run after the run ended = %d %q, want 500 saying so", code, body)
+	}
+	l2 := &fakeLifecycle{}
+	s.h.Handle(t.Context(), l2)
+	if code, _ := post(t, s, "run", ""); code != 200 || l2.count() != 1 || l1.count() != 1 {
+		t.Errorf("run with a second run handed over = %d, Run %d and %d times; want the second driven", code, l1.count(), l2.count())
+	}
+
+	if os.Geteuid() == 0 {
+		return
+	}
+	locked := filepath.Join(t.TempDir(), "hooks.d")
+	_ = os.Mkdir(locked, 0o000)
+	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
+	s = serveBare(t, WithHooksDir(locked))
+	l := &fakeLifecycle{}
+	s.h.Handle(t.Context(), l)
+	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "hooks.d:") || l.count() != 1 {
+		t.Errorf("run with hooks.d unreadable = %d %q, Run %d times; want the run started and the 500 the scripts'", code, body, l.count())
+	}
+}

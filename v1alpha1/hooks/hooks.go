@@ -61,9 +61,11 @@ type HooksImpl struct {
 	timeouts, limits map[string]time.Duration
 	// life holds the lifecycle hook being answered: one at a time.
 	life chan struct{}
-	// serving is set by Serve; driven is the run's Lifecycle, from Handle, and
-	// handled closed once it is there, for a run hook that comes before it.
+	// serving is set by Serve. driven is the live run's Lifecycle, from
+	// Handle, nil once that run has ended; handled is closed by the first
+	// Handle, for a run hook that comes before it.
 	serving    bool
+	drivenMu   sync.Mutex
 	driven     lifecycle.Lifecycle
 	handled    chan struct{}
 	handleOnce sync.Once
@@ -132,7 +134,8 @@ func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
 
 // Handle implements Hooks: for hooks never served, or served where scripts
 // aren't run, l.Run at once; for hooks that are, l kept for the provider's
-// lifecycle hooks to call. Only the first Lifecycle handed over is driven.
+// lifecycle hooks to call while ctx, the run's, lasts. Each run's replaces
+// the one before.
 func (h *HooksImpl) Handle(ctx context.Context, l lifecycle.Lifecycle) {
 	if !h.serving || !runsScripts {
 		if err := l.Run(ctx); err != nil {
@@ -140,8 +143,15 @@ func (h *HooksImpl) Handle(ctx context.Context, l lifecycle.Lifecycle) {
 		}
 		return
 	}
-	h.handleOnce.Do(func() {
-		h.driven = l
-		close(h.handled)
+	h.drivenMu.Lock()
+	h.driven = l
+	h.drivenMu.Unlock()
+	h.handleOnce.Do(func() { close(h.handled) })
+	context.AfterFunc(ctx, func() {
+		h.drivenMu.Lock()
+		defer h.drivenMu.Unlock()
+		if h.driven == l {
+			h.driven = nil
+		}
 	})
 }

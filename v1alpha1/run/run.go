@@ -61,8 +61,8 @@ type RunImpl struct {
 	spec string
 	// tunnel is how a spec becomes a tunnel: libtunnel.From, or a fake.
 	tunnel func(spec string) libtunnel.TunnelV1
-	// token finds the mint's credential, "" for an anonymous mint, nil for
-	// none; userAgent says which tunneld is asking.
+	// token finds the mint's credential, "" for an anonymous mint;
+	// userAgent says which tunneld is asking.
 	token     func(context.Context) string
 	userAgent string
 	// local is the one address the tunnel forwards to: the router's.
@@ -119,11 +119,12 @@ type RunImpl struct {
 	lifecycle *lifecycle.LifecycleImpl
 }
 
-// New returns a RunImpl configured by opts: a logger that discards, a spinner
+// New returns a RunImpl configured by opts: an anonymous mint, a logger that
+// discards, a spinner
 // allowed, an auth with nothing set (public), and nothing else — the builder
 // hands over the rest with each call.
 func New(opts ...Option) *RunImpl {
-	return v1.Apply(&RunImpl{log: discard, spinner: true, auth: auth.New()}, opts...)
+	return v1.Apply(&RunImpl{token: anonymous, log: discard, spinner: true, auth: auth.New()}, opts...)
 }
 
 // WithSpec sets the spec the tunnel is minted from; "" mints fresh.
@@ -139,10 +140,17 @@ func WithTunnel(from func(spec string) libtunnel.TunnelV1) Option {
 func WithReadyOnConnect(on bool) Option { return func(r *RunImpl) { r.readyOnConnect = on } }
 
 // WithToken sets how the mint finds its credential, asked at each mint; ""
-// mints anonymously.
+// mints anonymously. Nil leaves it as it was.
 func WithToken(token func(context.Context) string) Option {
-	return func(r *RunImpl) { r.token = token }
+	return func(r *RunImpl) {
+		if token != nil {
+			r.token = token
+		}
+	}
 }
+
+// anonymous is the credential of a mint that carries none.
+func anonymous(context.Context) string { return "" }
 
 // WithHooks hands the run a microVM's hooks, which drive its Lifecycle: the
 // first mint waits for their Run, at once for hooks never served, the
@@ -278,6 +286,13 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		run.router.Cancel()
 	}()
 
+	// The hooks have the run's Lifecycle before anything waits, so a run hook
+	// is never kept waiting on the origins.
+	if run.hooks != nil {
+		run.lifecycle = lifecycle.New()
+		run.hooks.Handle(ctx, run.lifecycle)
+	}
+
 	// The first set with an origin in it, before the first mint; an empty one
 	// is thrown away. One already sent is taken even when ctx is done, so a
 	// run stopped early still mints with its origins.
@@ -303,9 +318,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 
 	// A microVM's run mints nothing before its hooks call Run. A start
 	// already given is taken even when ctx is done, as the origins are.
-	if run.hooks != nil {
-		run.lifecycle = lifecycle.New()
-		run.hooks.Handle(ctx, run.lifecycle)
+	if run.lifecycle != nil {
 		select {
 		case <-run.lifecycle.Started():
 		default:
@@ -381,7 +394,7 @@ func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, <-
 	// this tunnel and nothing else.
 	tctx, stop := context.WithCancel(ctx)
 	tun := r.tunnel(spec).
-		WithToken(credential(ctx, token)).
+		WithToken(token(ctx)).
 		// Which tunneld is asking, ahead of the libtunnel comment the mint
 		// adds after it. Always tunneld's, under whatever name an embedding
 		// program mounts the command as: it is this code minting.
@@ -474,8 +487,7 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	}
 
 	// The lifecycle hears the tunnel is up the moment its address answers,
-	// before anything below is shown or saved: what a run hook would wait
-	// on to answer only once it is.
+	// before anything below is shown or saved.
 	if r.lifecycle != nil {
 		r.lifecycle.TunnelUp()
 	}
@@ -944,12 +956,4 @@ func hostHeader() (key, value string) {
 // started by an agent host that says so.
 func agentHeader() (key, value string) {
 	return v1.AgentHeader, os.Getenv("AI_AGENT")
-}
-
-// credential is what token finds, "" with no token to ask.
-func credential(ctx context.Context, token func(context.Context) string) string {
-	if token == nil {
-		return ""
-	}
-	return token(ctx)
 }

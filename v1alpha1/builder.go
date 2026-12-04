@@ -16,6 +16,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cnuss/libtunnel"
@@ -704,11 +705,19 @@ func (b *BuilderImpl) Run(ctx context.Context) error {
 		}
 	}
 
-	// The credential the mint request carries, looked for at the mint, not
-	// here: a run that waits for its start must not carry one from before.
-	// Looking costs a subprocess. Nothing found is the ordinary case: the
-	// mint is anonymous, as every mint was before this existed.
-	token := func(ctx context.Context) string { return b.identity.Token(ctx, b.identityProviders, log) }
+	// The credential the mint request carries, looked for at the first mint,
+	// not here: a run that waits for its start must not carry one from
+	// before. Once, since looking costs a subprocess. Nothing found is the
+	// ordinary case: the mint is anonymous, as every mint was before this
+	// existed.
+	var credential struct {
+		once  sync.Once
+		token string
+	}
+	token := func(ctx context.Context) string {
+		credential.once.Do(func() { credential.token = b.identity.Token(ctx, b.identityProviders, log) })
+		return credential.token
+	}
 
 	// Several origins share one hostname, and which one a request reaches is
 	// decided here rather than in the tunnel: the router serves ?n, the +ws

@@ -201,13 +201,17 @@ func TestAgentHeader(t *testing.T) {
 	}
 }
 
-// TestCredential pins the mint's credential: what the token finds, and with
-// no token to ask, an anonymous mint.
-func TestCredential(t *testing.T) {
-	if got := credential(t.Context(), nil); got != "" {
-		t.Errorf("credential with no token = %q, want anonymous", got)
+// TestWithToken pins the mint's credential: anonymous by default, what the
+// token finds once one is set, and a nil token leaving it as it was.
+func TestWithToken(t *testing.T) {
+	if got := New().token(t.Context()); got != "" {
+		t.Errorf("the default credential = %q, want anonymous", got)
 	}
-	if got := credential(t.Context(), func(context.Context) string { return "c" }); got != "c" {
+	found := WithToken(func(context.Context) string { return "c" })
+	if got := New(found).token(t.Context()); got != "c" {
 		t.Errorf("credential = %q, want the token's", got)
+	}
+	if got := New(found, WithToken(nil)).token(t.Context()); got != "c" {
+		t.Errorf("credential after WithToken(nil) = %q, want it kept", got)
 	}
 }

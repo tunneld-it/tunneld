@@ -29,6 +29,11 @@ nothing is opened.
 >   once per microVM.
 >
 > A run stopped before `run` comes ends quietly, having minted nothing.
+>
+> **Don't build an image with a populated `TUNNELD_CACHE_DIR`.** The cached
+> spec is read while the image builds, so every microVM from it would resume
+> the same hostname and secret. A fresh image has no cache, and each microVM
+> saves its own once its tunnel is up.
 
 For what tunneld does otherwise, see the [README](../README.md) and the
 [reference](./reference.md).
@@ -114,10 +119,13 @@ above) before that hook's scripts run, so the mint and the scripts go on
 together. On every other hook it runs the scripts and answers for them.
 
 **`run` answers when its scripts are done,** not when the tunnel is up.
-- A `run` that comes before tunneld is ready to start its tunnel waits for it.
+- A `run` that comes before tunneld is ready to start its tunnel waits for it,
+  holding no other hook up.
 - If tunneld is still not ready at the hook's limit, or the tunnel can't be
   started, the answer is a `500` (`tunneld run: …`) and no script runs.
 - A second `run` runs its scripts again and leaves the tunnel as it is.
+- A `run` that comes after the run has stopped answers `500`
+  (`tunneld run: the run has ended`).
 
 | Hook        | When the provider calls it                        | Body | Its timeout   |
 | ----------- | ------------------------------------------------- | ---- | ------------- |

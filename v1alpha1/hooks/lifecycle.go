@@ -301,6 +301,18 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 
 	wait := time.NewTimer(time.Until(deadline))
 	defer wait.Stop()
+	// A run hook that comes before the run has handed its Lifecycle over
+	// waits for it, holding no other hook up.
+	if hook == "run" {
+		select {
+		case <-h.handled:
+		case <-r.Context().Done():
+			return
+		case <-wait.C:
+			late("tunneld "+hook, "out of time waiting for the run to hand its lifecycle over")
+			return
+		}
+	}
 	select {
 	case h.life <- struct{}{}:
 		defer func() { <-h.life }()
@@ -311,18 +323,19 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	scripts, err := h.scripts()
-	if err != nil {
-		h.log.Warn("hook", "hook", hook, "err", err)
-		http.Error(w, "hooks.d: "+err.Error(), http.StatusInternalServerError)
-		return
-	}
-	// The run's part comes first, so the mint and the scripts go on together:
-	// for run, the tunnel's start.
+	// The run's part comes first, so the mint and the scripts go on together,
+	// and a hooks.d that can't be read holds no tunnel back: for run, the
+	// tunnel's start.
 	if err := h.drive(r.Context(), deadline, hook); err != nil {
 		if r.Context().Err() == nil {
 			late("tunneld "+hook, err.Error())
 		}
+		return
+	}
+	scripts, err := h.scripts()
+	if err != nil {
+		h.log.Warn("hook", "hook", hook, "err", err)
+		http.Error(w, "hooks.d: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
 	env, dropped := hookEnviron(hook, body)
@@ -536,18 +549,20 @@ func (t *tailBuffer) bytes() []byte {
 	return slices.Clone(t.b)
 }
 
-// drive is the run's part in hook: Lifecycle.Run for run, once the run has
-// handed its Lifecycle over, by the deadline; nothing for the other hooks.
+// drive is the run's part in hook: the live run's Lifecycle.Run for run, by
+// the deadline; nothing for the other hooks. A run that has ended has
+// nothing to start.
 func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string) error {
 	if hook != "run" {
 		return nil
 	}
+	h.drivenMu.Lock()
+	l := h.driven
+	h.drivenMu.Unlock()
+	if l == nil {
+		return errors.New("the run has ended")
+	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	select {
-	case <-h.handled:
-	case <-ctx.Done():
-		return errors.New("out of time waiting for the run to hand its lifecycle over")
-	}
-	return h.driven.Run(ctx)
+	return l.Run(ctx)
 }

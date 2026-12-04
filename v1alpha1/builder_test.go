@@ -2908,6 +2908,21 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 			t.Errorf("after Run: minted %d, credential asked %d, token %q; want one mint with it", len(minted), len(ident.asked), h.tunnels[0].token)
 		}
 	})
+	t.Run("handed over before the origins", func(t *testing.T) {
+		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
+		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
+		v1.Apply(h.b, WithHooks(fake), WithRun(sendingOrigins{run.New(), make(chan v1.Origins)}))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- h.run(t, ctx) }()
+		select {
+		case <-fake.handed:
+		case <-time.After(5 * time.Second):
+			t.Error("the run waited on its origins before handing its lifecycle over")
+		}
+		cancel()
+		<-done
+	})
 	t.Run("stopped first", func(t *testing.T) {
 		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
 		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
@@ -4114,6 +4129,35 @@ func TestRunCarriesTheIdentityToken(t *testing.T) {
 	}
 	if strings.Contains(h.stdout.String(), "a-credential") {
 		t.Errorf("the credential reached stdout: %q", h.stdout.String())
+	}
+}
+
+// TestRunLooksForTheCredentialOnce pins the credential looked for once a
+// run, at its first mint, and carried by every tunnel it mints after.
+func TestRunLooksForTheCredentialOnce(t *testing.T) {
+	const public = "https://foo.tunneld.domain/"
+	first, next := live(public), live(public)
+	h := newRunHarness(t, first, ":3000")
+	h.tunnels = append(h.tunnels, next)
+	next.order = &h.order
+	ident := &fakeIdentity{token: "a-credential"}
+	changes := make(chan v1.Origins, 2)
+	changes <- originsOf(t, "http://localhost:3000")
+	v1.Apply(h.b, WithIdentity(ident), WithIdentityProviders("github"), WithRun(sendingOrigins{run.New(), changes}))
+	ctx, cancel := context.WithCancel(t.Context())
+	saves := 0
+	h.cache.onSave = func() {
+		if saves++; saves == 1 {
+			go func() { changes <- originsOf(t, "http://localhost:3000", "http://localhost:4000") }()
+			return
+		}
+		cancel()
+	}
+	if err := h.run(t, ctx); err != nil {
+		t.Fatalf("run() = %v", err)
+	}
+	if len(h.specs) != 2 || len(ident.asked) != 1 || first.token != "a-credential" || next.token != "a-credential" {
+		t.Errorf("minted %d, credential looked for %d times, tokens %q and %q; want two mints, one look, both carrying it", len(h.specs), len(ident.asked), first.token, next.token)
 	}
 }
 
