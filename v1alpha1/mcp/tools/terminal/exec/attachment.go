@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/fileutil"
 )
 
 // Attachment is a file terminal_exec writes on this machine before it sends
@@ -98,24 +100,11 @@ func decode(uri string) ([]byte, error) {
 }
 
 // write puts each file in place through a temporary file beside it and a
-// rename, so a command never runs a file half written.
+// rename, so a command never runs a file half written; missing directories
+// are made 0700.
 func write(files []file) error {
 	for _, f := range files {
-		dir := filepath.Dir(f.path)
-		if err := os.MkdirAll(dir, 0o700); err != nil {
-			return err
-		}
-		tmp, err := os.CreateTemp(dir, ".tunneld-*")
-		if err != nil {
-			return err
-		}
-		_, err = tmp.Write(f.data)
-		err = errors.Join(err, tmp.Chmod(f.mode), tmp.Close())
-		if err == nil {
-			err = os.Rename(tmp.Name(), f.path)
-		}
-		if err != nil {
-			_ = os.Remove(tmp.Name())
+		if err := fileutil.WriteAtomic(f.path, f.data, f.mode, 0o700); err != nil {
 			return err
 		}
 	}

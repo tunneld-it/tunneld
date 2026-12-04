@@ -1826,7 +1826,7 @@ check.
 ## A microVM's hooks
 
 `TUNNELD_HOOKS_ADDR=:32768` opens a listener of its own for a microVM's
-caller: `HooksService`, running commands and reading their output, as gRPC, at
+caller: `HooksService`, running commands, reading their output, and reading and writing files, as gRPC, at
 `/_tunneld/tunneld.hooks.v1.HooksService/<Method>`, defined in
 [`proto/tunneld/hooks/v1/hooks.proto`](../proto/tunneld/hooks/v1/hooks.proto).
 The listener speaks Connect, gRPC and gRPC-Web, over HTTP/1.1 and over HTTP/2
@@ -1879,6 +1879,25 @@ place in the command's file, so a read from one reads only what follows
 it. With `timeout_ms` and nothing new, it waits up to that long, at most 25
 seconds, for more or for the exit. A machine with no run directory keeps no
 output, and `Output` says so.
+
+**Files.** A relative path is from where a command starts, tunneld's own
+working directory.
+
+- **`ReadFile`** answers a file's bytes, or the range asked for (`offset`,
+  `length`), cut at its end. A path that isn't there is `NOT_FOUND`, an
+  offset past the end `OUT_OF_RANGE`, and a directory
+  `FAILED_PRECONDITION`. More than 64 MiB at once is `RESOURCE_EXHAUSTED`:
+  read a big file in ranges.
+- **`WriteFile`** writes a file whole, through a temporary file beside it
+  and a rename, so nothing ever reads it half written. Missing parents are
+  made 0755. Its permissions are `mode` when given; a file already there
+  keeps its own, and a new one is 0644. A directory in the way, or a mode
+  past 0777, is refused.
+- **`MkDir`** makes a directory and its missing parents, 0755 or `mode`,
+  which a directory already there is set to as well. A file in the way is
+  refused.
+- **The answers:** `WriteFile` and `MkDir` both answer the path, made
+  absolute, and the permissions it ended with.
 
 ## Running in a container
 
