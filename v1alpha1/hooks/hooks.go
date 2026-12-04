@@ -19,13 +19,17 @@ import (
 
 	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/cacheutil"
 )
 
-// Hooks serves HooksService at addr until ctx ends, answering where it
-// listens once it does.
+// Hooks serves HooksService and the lifecycle hooks at addr until ctx ends,
+// answering where it listens once it does; and drives the run's
+// lifecycle.Lifecycle handed to Handle: at once for hooks never served, from the provider's
+// lifecycle hooks for hooks that are.
 type Hooks interface {
 	Serve(ctx context.Context, addr string) (net.Addr, error)
+	Handle(ctx context.Context, l lifecycle.Lifecycle)
 }
 
 // Option configures a HooksImpl at construction.
@@ -57,6 +61,12 @@ type HooksImpl struct {
 	timeouts, limits map[string]time.Duration
 	// life holds the lifecycle hook being answered: one at a time.
 	life chan struct{}
+	// serving is set by Serve; driven is the run's Lifecycle, from Handle, and
+	// handled closed once it is there, for a run hook that comes before it.
+	serving    bool
+	driven     lifecycle.Lifecycle
+	handled    chan struct{}
+	handleOnce sync.Once
 }
 
 var _ Hooks = (*HooksImpl)(nil)
@@ -65,11 +75,12 @@ var _ Hooks = (*HooksImpl)(nil)
 // directory and on stderr, and a log that discards.
 func New(opts ...Option) *HooksImpl {
 	return v1.Apply(&HooksImpl{
-		dir:   cacheutil.Dir(),
-		out:   os.Stderr,
-		log:   slog.New(slog.DiscardHandler),
-		grace: 5 * time.Second,
-		life:  make(chan struct{}, 1),
+		dir:     cacheutil.Dir(),
+		out:     os.Stderr,
+		log:     slog.New(slog.DiscardHandler),
+		grace:   5 * time.Second,
+		life:    make(chan struct{}, 1),
+		handled: make(chan struct{}),
 	}, opts...)
 }
 
@@ -112,8 +123,25 @@ func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(h.log.Handler(), slog.LevelDebug),
 	}
+	h.serving = true
 	context.AfterFunc(ctx, func() { _ = srv.Close() })
 	go func() { _ = srv.Serve(l) }()
 	h.log.Info("serving hooks", "addr", l.Addr().String(), "hooks.d", h.hooksDir, "lifecycle", h.served)
 	return l.Addr(), nil
+}
+
+// Handle implements Hooks: for hooks never served, or served where scripts
+// aren't run, l.Run at once; for hooks that are, l kept for the provider's
+// lifecycle hooks to call. Only the first Lifecycle handed over is driven.
+func (h *HooksImpl) Handle(ctx context.Context, l lifecycle.Lifecycle) {
+	if !h.serving || !runsScripts {
+		if err := l.Run(ctx); err != nil {
+			h.log.Warn("the run did not start", "err", err)
+		}
+		return
+	}
+	h.handleOnce.Do(func() {
+		h.driven = l
+		close(h.handled)
+	})
 }

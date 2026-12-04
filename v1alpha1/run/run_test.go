@@ -3,6 +3,7 @@
 package run
 
 import (
+	"context"
 	"net/url"
 	"os"
 	"slices"
@@ -197,5 +198,16 @@ func TestAgentHeader(t *testing.T) {
 		if key != v1.AgentHeader || got != want {
 			t.Errorf("agentHeader = %q, %q; want %s, %q", key, got, v1.AgentHeader, want)
 		}
+	}
+}
+
+// TestCredential pins the mint's credential: what the token finds, and with
+// no token to ask, an anonymous mint.
+func TestCredential(t *testing.T) {
+	if got := credential(t.Context(), nil); got != "" {
+		t.Errorf("credential with no token = %q, want anonymous", got)
+	}
+	if got := credential(t.Context(), func(context.Context) string { return "c" }); got != "c" {
+		t.Errorf("credential = %q, want the token's", got)
 	}
 }

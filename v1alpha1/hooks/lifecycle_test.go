@@ -546,3 +546,61 @@ func TestLifecycleLeavesNothing(t *testing.T) {
 	}
 	t.Errorf("a hook's goroutines outlive it:\n%s", stacks)
 }
+
+// TestLifecycleDrivesTheRun pins the run hook starting the run: Lifecycle.Run
+// before the scripts, and again on a second run hook, the other hooks never;
+// a run hook before the run has handed its Lifecycle over waits for it, and
+// one it never comes for is answered out of time with no script run; a Run
+// that fails is the answer, with no script run.
+func TestLifecycleDrivesTheRun(t *testing.T) {
+	needsSh(t)
+	dir, out := t.TempDir(), t.TempDir()
+	log := filepath.Join(out, "log")
+	script(t, dir, "10-script", `echo "script $1" >> `+log)
+
+	s := serveBare(t, WithHooksDir(dir))
+	l := &fakeLifecycle{log: log}
+	s.h.Handle(t.Context(), l)
+	if code, body := post(t, s, "run", ""); code != 200 {
+		t.Fatalf("run = %d %q", code, body)
+	}
+	if code, _ := post(t, s, "suspend", ""); code != 200 || l.count() != 1 {
+		t.Errorf("suspend = %d, Run %d times; want 200 and Run untouched", code, l.count())
+	}
+	if code, _ := post(t, s, "run", ""); code != 200 || l.count() != 2 {
+		t.Errorf("a second run = %d, Run %d times; want 200 and Run again", code, l.count())
+	}
+	if b, _ := os.ReadFile(log); string(b) != "lifecycle run\nscript run\nscript suspend\nlifecycle run\nscript run\n" {
+		t.Errorf("ran:\n%s\nwant the run's part before the scripts', on run alone", b)
+	}
+
+	s = serveBare(t, WithHooksDir(dir))
+	l = &fakeLifecycle{}
+	answered := make(chan int, 1)
+	go func() { code, _ := post(t, s, "run", ""); answered <- code }()
+	time.Sleep(200 * time.Millisecond)
+	select {
+	case code := <-answered:
+		t.Fatalf("run answered %d before the run handed its lifecycle over", code)
+	default:
+	}
+	s.h.Handle(t.Context(), l)
+	if code := <-answered; code != 200 || l.count() != 1 {
+		t.Errorf("run before Handle = %d, Run %d times; want it waited for, then 200", code, l.count())
+	}
+
+	_ = os.Remove(log)
+	s = serveBare(t, WithHooksDir(dir), WithTimeout("run", 300*time.Millisecond))
+	if code, body := post(t, s, "run", ""); code != 500 || body != "tunneld run: out of time waiting for the run to hand its lifecycle over, its limit 300ms\n" {
+		t.Errorf("run with no lifecycle handed over = %d %q", code, body)
+	}
+
+	s = serveBare(t, WithHooksDir(dir))
+	s.h.Handle(t.Context(), &fakeLifecycle{err: errors.New("no tunnel today")})
+	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: no tunnel today") {
+		t.Errorf("run whose Run fails = %d %q, want 500 saying why", code, body)
+	}
+	if b, _ := os.ReadFile(log); len(b) != 0 {
+		t.Errorf("scripts ran though the run did not start: %q", b)
+	}
+}

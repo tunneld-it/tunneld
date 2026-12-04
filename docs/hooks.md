@@ -17,6 +17,19 @@ reaches it can run commands as tunneld's user. Serve it on a port of its own,
 and leave that port out of the tokens callers get. Unset,
 nothing is opened.
 
+> [!WARNING]
+> **Set, the tunnel waits for the provider's `run` hook.** No `run` hook, no
+> tunnel. A microVM image is built from a snapshot of the running process, so
+> whatever tunneld had minted by then, every microVM run from the image would
+> share. With `TUNNELD_HOOKS_ADDR` set:
+> - **At once:** the hooks listener opens, the origins are attached, and the
+>   router and MCP are served, so `ready` and `validate` are answered while
+>   the image builds.
+> - **On `run`:** the mint credential is looked for and the tunnel minted,
+>   once per microVM.
+>
+> A run stopped before `run` comes ends quietly, having minted nothing.
+
 For what tunneld does otherwise, see the [README](../README.md) and the
 [reference](./reference.md).
 
@@ -96,8 +109,15 @@ A microVM's provider posts its lifecycle hooks to the hooks port:
 the executables in `/etc/tunneld/hooks.d/`, in name order, each as
 `<file> <hook>`. What a hook does is the image's to say: flush an app before
 a snapshot, drain it before termination, check that it's up while the image
-builds. tunneld does nothing of its own on a hook; it runs the scripts and
-answers for them.
+builds. tunneld's own part is the `run` hook, which starts its tunnel (see
+above) before that hook's scripts run, so the mint and the scripts go on
+together. On every other hook it runs the scripts and answers for them.
+
+**`run` answers when its scripts are done,** not when the tunnel is up.
+- A `run` that comes before tunneld is ready to start its tunnel waits for it.
+- If tunneld is still not ready at the hook's limit, or the tunnel can't be
+  started, the answer is a `500` (`tunneld run: …`) and no script runs.
+- A second `run` runs its scripts again and leaves the tunnel as it is.
 
 | Hook        | When the provider calls it                        | Body | Its timeout   |
 | ----------- | ------------------------------------------------- | ---- | ------------- |
@@ -266,7 +286,7 @@ it, its time counting from when it came.
 
 | Variable | Effect |
 | -------- | ------ |
-| `TUNNELD_HOOKS_ADDR` | The address the hooks are served on, such as `:32768`. Unset, none is opened, and nothing below is read. |
+| `TUNNELD_HOOKS_ADDR` | The address the hooks are served on, such as `:32768`. Set, the tunnel waits for the `run` hook. Unset, none is opened, the tunnel starts at once, and nothing below is read. |
 | `TUNNELD_HOOKS_DIR` | The directory whose executables answer the lifecycle hooks. Unset, `/etc/tunneld/hooks.d`. |
 | `TUNNELD_HOOKS_PATHS` | Lifecycle paths served beside `hooks.LifecyclePaths`, comma-separated. |
 | `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | How long `<hook>` may take, in seconds or as a duration, from 1 s up to its ceiling. |
