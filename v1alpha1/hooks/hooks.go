@@ -138,7 +138,7 @@ func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
 // the one before.
 func (h *HooksImpl) Handle(ctx context.Context, l lifecycle.Lifecycle) {
 	if !h.serving || !runsScripts {
-		if err := l.Run(ctx); err != nil {
+		if err := l.Run(ctx, nil); err != nil {
 			h.log.Warn("the run did not start", "err", err)
 		}
 		return

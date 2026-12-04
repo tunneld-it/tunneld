@@ -2857,7 +2857,7 @@ func (f *fakeHooks) Handle(ctx context.Context, l lifecycle.Lifecycle) {
 		f.handed <- l
 		return
 	}
-	_ = l.Run(ctx)
+	_ = l.Run(ctx, nil)
 }
 
 // TestAHandedOffRunLetsGoOfTheTerminal pins a run a hand-off left behind:
@@ -2918,7 +2918,8 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 
 // TestRunWaitsForItsHooks pins a run whose hooks drive it: the router and
 // everything before the mint stand up, then nothing is minted, and no
-// credential looked for, until the hooks call Run; and a run stopped before
+// credential looked for, until the hooks call Run, whose env the mint then
+// sees; and a run stopped before
 // that ends quietly, having minted nothing.
 func TestRunWaitsForItsHooks(t *testing.T) {
 	t.Run("started", func(t *testing.T) {
@@ -2926,9 +2927,14 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
 		ident := &signalIdentity{fakeIdentity: &fakeIdentity{token: "a-credential"}, asked: make(chan struct{}, 4)}
 		minted, routed := make(chan struct{}, 1), make(chan struct{})
+		var atMint string
 		h.router.onRoute = func() { close(routed) }
 		v1.Apply(h.b, WithHooks(fake), WithIdentity(ident), WithIdentityProviders("github"),
-			WithTunnelFactory(func(string) libtunnel.TunnelV1 { minted <- struct{}{}; return h.tunnels[0] }))
+			WithTunnelFactory(func(string) libtunnel.TunnelV1 {
+				atMint = os.Getenv("LIBTUNNEL__TEST_RECORD_ID")
+				minted <- struct{}{}
+				return h.tunnels[0]
+			}))
 		ctx, cancel := context.WithCancel(t.Context())
 		h.cache.onSave = cancel
 		done := make(chan error, 1)
@@ -2954,11 +2960,19 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 			t.Error("a credential was looked for before Run")
 		case <-time.After(200 * time.Millisecond):
 		}
-		if err := l.Run(t.Context()); err != nil {
+		t.Setenv("LIBTUNNEL__TEST_RECORD_ID", "")
+		const password = `Basic pw="$pbkdf2-sha256$i=600000$dHVubmVsLnBpenphL3YwMQ$UFtjhDQ2L2Fb/DQXWXQx19Nx2YTuaTLDIhGHp3Vdn24"`
+		if err := l.Run(t.Context(), map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", v1.WWWAuthenticateEnv: password}); err != nil {
 			t.Fatalf("Run = %v", err)
 		}
 		if err := <-done; err != nil {
 			t.Fatalf("run() = %v", err)
+		}
+		if atMint != "abc" {
+			t.Errorf("the mint saw LIBTUNNEL__TEST_RECORD_ID = %q, want the env Run was handed", atMint)
+		}
+		if h.auth.Value() != password || h.cache.recorded[v1.WWWAuthenticateEnv] != password {
+			t.Errorf("the gate = %q, the cache kept %q; want the payload's password in both", h.auth.Value(), h.cache.recorded[v1.WWWAuthenticateEnv])
 		}
 		if len(minted) != 1 || len(ident.asked) != 1 || h.tunnels[0].token != "a-credential" {
 			t.Errorf("after Run: minted %d, credential asked %d, token %q; want one mint with it", len(minted), len(ident.asked), h.tunnels[0].token)
@@ -2975,6 +2989,26 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		case <-fake.handed:
 		case <-time.After(5 * time.Second):
 			t.Error("the run waited on its origins before handing its lifecycle over")
+		}
+		cancel()
+		<-done
+	})
+	t.Run("a payload it refuses", func(t *testing.T) {
+		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
+		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
+		minted := make(chan struct{}, 1)
+		v1.Apply(h.b, WithHooks(fake), WithTunnelFactory(func(string) libtunnel.TunnelV1 { minted <- struct{}{}; return h.tunnels[0] }))
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() { done <- h.run(t, ctx) }()
+		l := <-fake.handed
+		if err := l.Run(t.Context(), map[string]string{v1.WWWAuthenticateEnv: "Nonsense scheme"}); err == nil || !strings.Contains(err.Error(), v1.WWWAuthenticateEnv) {
+			t.Errorf("Run with a password that won't parse = %v, want it refused, naming the variable", err)
+		}
+		select {
+		case <-minted:
+			t.Error("minted on a refused payload")
+		case <-time.After(200 * time.Millisecond):
 		}
 		cancel()
 		<-done

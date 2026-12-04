@@ -1,6 +1,7 @@
 package envutil
 
 import (
+	"os"
 	"runtime"
 	"slices"
 	"strings"
@@ -40,5 +41,20 @@ func TestEnviron(t *testing.T) {
 				t.Errorf("Environ() kept %q", kv)
 			}
 		}
+	}
+}
+
+// TestHide pins a hidden name kept out of Environ from then on, while it
+// stays set in tunneld's own environment, and a name never hidden passed on.
+func TestHide(t *testing.T) {
+	t.Setenv("TUNNELD_TEST_HIDDEN", "secret")
+	t.Setenv("TUNNELD_TEST_SHOWN", "plain")
+	Hide("TUNNELD_TEST_HIDDEN")
+	env := strings.Join(Environ(), "\n")
+	if strings.Contains(env, "TUNNELD_TEST_HIDDEN=") || !strings.Contains(env, "TUNNELD_TEST_SHOWN=plain") {
+		t.Errorf("Environ = %q, want the hidden name out and the other in", env)
+	}
+	if os.Getenv("TUNNELD_TEST_HIDDEN") != "secret" {
+		t.Error("Hide unset the variable, want it kept for tunneld itself")
 	}
 }

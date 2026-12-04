@@ -5,6 +5,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 
 	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
@@ -20,6 +21,19 @@ import (
 func Environ() []string {
 	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) || name == v1.HooksAddrEnv
+		_, hid := hidden.Load(name)
+		return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) || name == v1.HooksAddrEnv
 	})
+}
+
+// hidden is every name Hide was given.
+var hidden sync.Map
+
+// Hide keeps names out of Environ from now on: variables set for tunneld
+// itself, a run payload's LIBTUNNEL_ and TUNNELD_ among them, that no
+// program it starts should see.
+func Hide(names ...string) {
+	for _, name := range names {
+		hidden.Store(name, true)
+	}
 }

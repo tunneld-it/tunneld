@@ -46,6 +46,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // Option configures a RunImpl, at construction or for one call to Run.
@@ -289,7 +290,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 	// The hooks have the run's Lifecycle before anything waits, so a run hook
 	// is never kept waiting on the origins.
 	if run.hooks != nil {
-		run.lifecycle = lifecycle.New()
+		run.lifecycle = lifecycle.New(lifecycle.WithCheck(checkEnv))
 		run.hooks.Handle(ctx, run.lifecycle)
 	}
 
@@ -328,6 +329,8 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 				return nil
 			}
 		}
+		// What the provider handed this microVM, applied before the mint.
+		run.setEnv(run.lifecycle.Env())
 	}
 
 	spec := run.spec
@@ -956,4 +959,57 @@ func hostHeader() (key, value string) {
 // started by an agent host that says so.
 func agentHeader() (key, value string) {
 	return v1.AgentHeader, os.Getenv("AI_AGENT")
+}
+
+// setEnv applies what a run payload hands the run, before its first mint:
+//
+//   - TUNNELD_WWW_AUTHENTICATE to the live gate, as a PATCH changes it, and
+//     to the cache file, never to the environment the programs inherit;
+//   - TUNNELD_PROVIDER as the provider libtunnel mints against, as at start;
+//   - everything else to this process's environment, where the mint reads
+//     libtunnel's own. Those named LIBTUNNEL_ or TUNNELD_ are hidden from
+//     the programs it starts (envutil.Hide), and any other TUNNELD_ one is
+//     said to come too late: tunneld reads it only at start.
+//
+// A name the environment won't take is skipped, and said.
+func (r *RunImpl) setEnv(env map[string]string) {
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		value := env[name]
+		switch name {
+		case v1.WWWAuthenticateEnv:
+			if err := r.auth.Set(value); err != nil {
+				r.log.Warn("a run payload's password was not applied", "error", err)
+				continue
+			}
+			if r.cache != nil {
+				r.cache.SetMutable(name, value)
+			}
+			continue
+		case v1.ProviderEnv:
+			_ = os.Setenv(ltv1.CloudflareProviderEnv, value)
+		default:
+			if strings.HasPrefix(name, "TUNNELD_") {
+				r.log.Warn("a run payload set a variable tunneld reads only at start, too late to change this run", "name", name)
+			}
+		}
+		if err := os.Setenv(name, value); err != nil {
+			r.log.Warn("a run payload's variable was not set", "name", name, "error", err)
+			continue
+		}
+		if strings.HasPrefix(name, "LIBTUNNEL_") || strings.HasPrefix(name, "TUNNELD_") {
+			envutil.Hide(name)
+		}
+	}
+}
+
+// checkEnv refuses a run payload's env that would leave the run other than
+// it was asked to be: a password that won't parse, which would leave the
+// tunnel public.
+func checkEnv(env map[string]string) error {
+	if value, ok := env[v1.WWWAuthenticateEnv]; ok {
+		if _, err := auth.Parse(value); err != nil {
+			return fmt.Errorf("%s: %w", v1.WWWAuthenticateEnv, err)
+		}
+	}
+	return nil
 }

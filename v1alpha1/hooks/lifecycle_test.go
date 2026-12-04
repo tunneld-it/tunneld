@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -347,10 +350,10 @@ func TestLifecycleTime(t *testing.T) {
 	needsSh(t)
 	dir, out := t.TempDir(), t.TempDir()
 	log := filepath.Join(out, "log")
-	runCeiling, buildCeiling = 2*time.Second, 2*time.Second
+	runCeiling, buildCeiling = 3*time.Second, 3*time.Second
 	t.Cleanup(func() { runCeiling, buildCeiling = 60*time.Second, 3600*time.Second })
-	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 1200*time.Millisecond), WithTimeout("brief", time.Second), WithTimeout("waiter", 500*time.Millisecond))
-	s.h.grace = 800 * time.Millisecond
+	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 2400*time.Millisecond), WithTimeout("brief", 1600*time.Millisecond), WithTimeout("waiter", 500*time.Millisecond))
+	s.h.grace = time.Second
 	script(t, dir, "10-slow", `trap 'echo "term $1" >> `+log+`; [ "$1" = graceful ] && exit 0; exit 9' TERM
 [ "$1" = stubborn ] && trap '' TERM
 [ "$1" = orphan ] && sh -c 'trap "" TERM; echo $$ > `+filepath.Join(out, "orphan")+`; while :; do sleep 0.1; done' &
@@ -364,7 +367,7 @@ wait; while :; do sleep 0.1; done`)
 		code  int
 		limit time.Duration
 	}{
-		{"suspend", 500, 1200 * time.Millisecond}, {"brief", 500, time.Second}, {"ready", 503, 2 * time.Second}, {"stubborn", 500, 2 * time.Second},
+		{"suspend", 500, 2400 * time.Millisecond}, {"brief", 500, 1600 * time.Millisecond}, {"ready", 503, 3 * time.Second}, {"stubborn", 500, 3 * time.Second},
 	} {
 		hook := want.hook
 		start := time.Now()
@@ -597,8 +600,8 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 
 	s = serveBare(t, WithHooksDir(dir))
 	s.h.Handle(t.Context(), &fakeLifecycle{err: errors.New("no tunnel today")})
-	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: no tunnel today") {
-		t.Errorf("run whose Run fails = %d %q, want 500 saying why", code, body)
+	if code, body := post(t, s, "run", ""); code != 500 || body != "tunneld run: no tunnel today\n" {
+		t.Errorf("run whose Run fails = %d %q, want 500 saying why, and nothing of a limit", code, body)
 	}
 	if b, _ := os.ReadFile(log); len(b) != 0 {
 		t.Errorf("scripts ran though the run did not start: %q", b)
@@ -631,7 +634,7 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	}
 	end()
 	time.Sleep(50 * time.Millisecond)
-	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: the run has ended") {
+	if code, body := post(t, s, "run", ""); code != 500 || body != "tunneld run: the run has ended\n" {
 		t.Errorf("run after the run ended = %d %q, want 500 saying so", code, body)
 	}
 	l2 := &fakeLifecycle{}
@@ -651,5 +654,81 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	s.h.Handle(t.Context(), l)
 	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "hooks.d:") || l.count() != 1 {
 		t.Errorf("run with hooks.d unreadable = %d %q, Run %d times; want the run started and the 500 the scripts'", code, body, l.count())
+	}
+}
+
+// b64 is s in base64, as a run payload is sent.
+func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// TestRunEnv pins the env a run hook's body hands tunneld: its payload, the
+// base64 of JSON {"env": {...}, "secrets": {...}}, every name in either, a
+// secret winning on a clash; taken from the body's runHookPayload, or the
+// whole body when it has none; nothing for plain JSON, a payload that won't
+// decode or parse, or one with neither.
+func TestRunEnv(t *testing.T) {
+	envelope := func(payload string) string {
+		b, _ := json.Marshal(map[string]string{"microvmId": "mvm-1", "runHookPayload": payload})
+		return string(b)
+	}
+	const both = `{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc","A":"env"},"secrets":{"A":"secret","TOKEN":"t"}}`
+	want := map[string]string{"LIBTUNNEL__CLOUDFLARE_RECORD_ID": "abc", "A": "secret", "TOKEN": "t"}
+	for name, tc := range map[string]struct {
+		body string
+		want map[string]string
+	}{
+		"the envelope":                {envelope(b64(both)), want},
+		"a bare body":                 {b64(both), want},
+		"a bare body, a newline":      {b64(both) + "\n", want},
+		"env alone":                   {envelope(b64(`{"env":{"A":"a"}}`)), map[string]string{"A": "a"}},
+		"secrets alone":               {envelope(b64(`{"env":{},"secrets":{"T":"t"}}`)), map[string]string{"T": "t"}},
+		"plain JSON in the envelope":  {envelope(both), nil},
+		"plain JSON as the body":      {both, nil},
+		"not base64":                  {envelope("tenant-42!"), nil},
+		"base64 of something else":    {envelope(b64("tenant-42")), nil},
+		"neither":                     {envelope(b64(`{"other":1}`)), nil},
+		"not strings":                 {envelope(b64(`{"env":{"N":1}}`)), nil},
+		"an envelope with no payload": {`{"microvmId":"mvm-1"}`, nil},
+		"no body":                     {"", nil},
+	} {
+		if got := runEnv([]byte(tc.body)); !maps.Equal(got, tc.want) {
+			t.Errorf("%s: runEnv = %v, want %v", name, got, tc.want)
+		}
+	}
+
+	// The run hook hands it to the run.
+	s := serve(t, WithHooksDir(t.TempDir()))
+	if code, _ := post(t, s, "run", envelope(b64(`{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc"}}`))); code != 200 {
+		t.Fatalf("run = %d", code)
+	}
+	s.run.mu.Lock()
+	got := s.run.env
+	s.run.mu.Unlock()
+	if got["LIBTUNNEL__CLOUDFLARE_RECORD_ID"] != "abc" {
+		t.Errorf("the run was handed %v, want the payload's env", got)
+	}
+}
+
+// TestRunPayloadReachesTheScripts pins a run hook's payload reaching the
+// scripts whole, secrets included, as TUNNELD_HOOK_RUN_HOOK_PAYLOAD and in
+// the body on stdin, while the run is handed env and secrets both.
+func TestRunPayloadReachesTheScripts(t *testing.T) {
+	needsSh(t)
+	payload := b64(`{"env":{"A":"visible-env"},"secrets":{"TOKEN":"s3cr3t"}}`)
+	b, _ := json.Marshal(map[string]string{"microvmId": "mvm-1", "runHookPayload": payload})
+	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	script(t, dir, "10-see", `printf '%s\n' "$TUNNELD_HOOK_RUN_HOOK_PAYLOAD" > `+out+`; cat >> `+out)
+	s := serve(t, WithHooksDir(dir))
+	if code, _ := post(t, s, "run", string(b)); code != 200 {
+		t.Fatalf("run = %d", code)
+	}
+	seen, _ := os.ReadFile(out)
+	if want := payload + "\n" + string(b); string(seen) != want {
+		t.Errorf("the script saw %q, want the whole payload in its variable and the body on stdin, %q", seen, want)
+	}
+	s.run.mu.Lock()
+	handed := s.run.env
+	s.run.mu.Unlock()
+	if handed["TOKEN"] != "s3cr3t" || handed["A"] != "visible-env" {
+		t.Errorf("the run was handed %v, want the secrets as well as env", handed)
 	}
 }

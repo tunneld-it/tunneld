@@ -127,6 +127,46 @@ together. On every other hook it runs the scripts and answers for them.
 - A `run` that comes after the run has stopped answers `500`
   (`tunneld run: the run has ended`).
 
+**The `run` payload can hand tunneld environment.** The string a microVM is
+run with (`run-microvm --run-hook-payload`) arrives in `run`'s body. tunneld
+reads it as the base64 of JSON with an `env` and a `secrets` object, each of
+names to string values. It takes each name before the first mint, and a
+secret wins over `env` on a clash. The mint uses them, so a value known only
+once a microVM runs (`LIBTUNNEL__CLOUDFLARE_RECORD_ID`, say) is in the first
+mint rather than in a second that replaces it, and the image never changes:
+
+```sh
+payload=$(printf '%s' '{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc123"},"secrets":{"TOKEN":"…"}}' | base64)
+aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payload"
+```
+
+- **Where it is in the body:** the `runHookPayload` beside the `microvmId`,
+  as the provider documents it, or else the whole body.
+- **Base64,** so nothing needs escaping in the body's JSON, an environment
+  variable or a shell. The provider's limit of 16,384 bytes is on the base64,
+  which leaves about 12 KB of JSON.
+
+- **`LIBTUNNEL_*`** go into tunneld's environment, where the mint reads them.
+- **`TUNNELD_WWW_AUTHENTICATE`** is applied to the tunnel's gate, as a
+  `PATCH` to `/_tunneld/.env` changes it, and saved with the run's cache
+  file, so each microVM can have its own password. A value that doesn't
+  parse fails `run` (`500`), rather than leave the tunnel public.
+- **`TUNNELD_PROVIDER`** names the provider the mint goes to, as at start.
+- **Any other `TUNNELD_*`** is a setting tunneld reads only when it starts,
+  which here is the image build. It's set, but a warning in the log says it
+  came too late to change this run.
+- **Names starting `LIBTUNNEL_` or `TUNNELD_`** are tunneld's own: they're
+  kept from the programs it starts (origins, `Exec`, hooks.d scripts). Any
+  other name in `env` reaches them.
+- **Only the first `run` counts.** A second one's `env` is ignored, since the
+  tunnel already exists.
+- **A payload that won't decode, isn't such JSON, or has neither,** sets
+  nothing, and `run` answers as it would without one. Plain JSON, not
+  base64, sets nothing either.
+- **hooks.d scripts get the whole payload,** secrets included, as
+  `TUNNELD_HOOK_RUN_HOOK_PAYLOAD` (still base64, as sent) and in the body on
+  stdin.
+
 | Hook        | When the provider calls it                        | Body | Its timeout   |
 | ----------- | ------------------------------------------------- | ---- | ------------- |
 | `ready`     | While the image builds, once `ENTRYPOINT` starts  | none | 1–3600 s      |

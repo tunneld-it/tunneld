@@ -3,6 +3,7 @@ package hooks
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -326,9 +327,14 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 	// The run's part comes first, so the mint and the scripts go on together,
 	// and a hooks.d that can't be read holds no tunnel back: for run, the
 	// tunnel's start.
-	if err := h.drive(r.Context(), deadline, hook); err != nil {
-		if r.Context().Err() == nil {
+	if err := h.drive(r.Context(), deadline, hook, body); err != nil {
+		switch {
+		case r.Context().Err() != nil:
+		case errors.Is(err, context.DeadlineExceeded):
 			late("tunneld "+hook, err.Error())
+		default:
+			h.log.Info("hook", "hook", hook, "status", http.StatusInternalServerError, "err", err)
+			http.Error(w, "tunneld "+hook+": "+err.Error(), http.StatusInternalServerError)
 		}
 		return
 	}
@@ -550,9 +556,9 @@ func (t *tailBuffer) bytes() []byte {
 }
 
 // drive is the run's part in hook: the live run's Lifecycle.Run for run, by
-// the deadline; nothing for the other hooks. A run that has ended has
-// nothing to start.
-func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string) error {
+// the deadline, with the env its body's runHookPayload carries; nothing for
+// the other hooks. A run that has ended has nothing to start.
+func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string, body []byte) error {
 	if hook != "run" {
 		return nil
 	}
@@ -562,7 +568,42 @@ func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string) 
 	if l == nil {
 		return errors.New("the run has ended")
 	}
+	env := runEnv(body)
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	return l.Run(ctx)
+	return l.Run(ctx, env)
+}
+
+// runEnv is the env a run hook's body hands tunneld: its payload, the
+// string the microVM was run with (run-microvm --run-hook-payload), the
+// base64 of JSON {"env": {...}, "secrets": {...}}, every name in either, a
+// secret winning over env on a clash. The payload is the body's
+// runHookPayload, the provider's documented envelope, or else the whole body.
+// A payload that won't decode, or isn't such JSON, is nil; so is plain JSON,
+// which isn't base64. The decoder passes over line breaks.
+func runEnv(body []byte) map[string]string {
+	encoded := string(body)
+	var hook struct {
+		RunHookPayload *string `json:"runHookPayload"`
+	}
+	if json.Unmarshal(body, &hook) == nil && hook.RunHookPayload != nil {
+		encoded = *hook.RunHookPayload
+	}
+	decoded, err := base64.StdEncoding.DecodeString(encoded)
+	if err != nil || len(decoded) == 0 {
+		return nil
+	}
+	var payload struct {
+		Env     map[string]string `json:"env"`
+		Secrets map[string]string `json:"secrets"`
+	}
+	if json.Unmarshal(decoded, &payload) != nil || len(payload.Env)+len(payload.Secrets) == 0 {
+		return nil
+	}
+	env := maps.Clone(payload.Env)
+	if env == nil {
+		env = map[string]string{}
+	}
+	maps.Copy(env, payload.Secrets)
+	return env
 }
