@@ -130,9 +130,15 @@ absolute one, and not under `/_tunneld/`; anything else refuses the start.
 from the next one. A missing or empty directory is no error: every hook
 answers 200.
 
-- **Names:** as `run-parts --lsbsysinit` takes them, letters, digits, `_`
-  and `-` only. A `README.md`, a `.dpkg-old`, an editor's backup or a
-  hidden file is skipped.
+- **Names:** as `run-parts --lsbsysinit` takes them:
+  - LANANA's (`^[a-z0-9]+$`);
+  - the LSB's hierarchical names (`^_?([a-z0-9_.]+-)+[a-z0-9]+$`, such as
+    `my.pkg-hook`);
+  - Debian's cron names (`^[a-zA-Z0-9_-]+$`).
+
+  A `README.md`, a `50-app.sh`, a `.dpkg-old`, an editor's backup or a
+  hidden file is skipped, and an executable skipped for its name is said in
+  tunneld's log at info.
 - **Executable regular files,** or links to them. Anything else is skipped.
 - **Order:** by name, byte-wise, so `10-…` runs before `50-…` and `90-…`.
 
@@ -160,7 +166,8 @@ its `#!` line says what runs it. Each script gets:
     `TUNNELD_HOOK_MICROVM_ID` and `TUNNELD_HOOK_RUN_HOOK_PAYLOAD`: the
     microVM's id, and the string passed to
     `run-microvm --run-hook-payload`. A field that isn't a string sets
-    nothing.
+    nothing, and one over 64 KiB arrives on stdin only, since Linux takes no
+    longer string in an environment; tunneld's log warns which.
 - **`/` as its working directory.**
 - **the body on stdin,** whole, a copy for each script: `run`'s JSON, empty
   for the hooks that have none. A body over 1 MiB is a 413 and nothing runs.
@@ -181,7 +188,9 @@ Scripts run one at a time, in order. Each one's exit status decides:
 
 The first script that doesn't exit 0 stops the hook, and those after it don't
 run. A `500`'s body names the script, its exit status and the last 4 KiB of
-its stderr. A script a signal ended has failed with 128 plus the signal.
+its stderr. A script a signal ended has failed with 128 plus the signal, and one that
+won't start with 127 (not found, its `#!` interpreter included) or 126 (not
+allowed), as a shell says it.
 
 `terminate` is the exception: every script runs whatever the ones before it
 did, since the VM goes either way and one package's failed flush mustn't
@@ -215,7 +224,8 @@ TUNNELD_HOOKS_READY_TIMEOUT=300    # its readyTimeoutInSeconds is 600
 - **Names:** the hook's name in `UPPER_SNAKE`, dashes as underscores.
 - **Values:** whole seconds, the provider's unit, or a Go duration such as `1m30s`.
 - **Bounds:** one above the ceiling is held to it, with a warning. One
-  under 5 s, or one that isn't a number, refuses the start.
+  under 1 s, the provider's least, or one that isn't a number, refuses the
+  start.
 
 Set a few seconds under the image's own timeout, tunneld answers before the provider
 gives up. The answer and the log say which script ran out of time, and on
@@ -225,10 +235,14 @@ gives up. The answer and the log say which script ran out of time, and on
 - the running script's session gets SIGTERM five seconds before it, or
   halfway to it for a limit under 10 s, so a short one still leaves the
   script time, and SIGKILL at it;
-- no further script runs;
+- a script that heeds SIGTERM by exiting 0 before the limit has finished,
+  and the hook goes on; one that exits otherwise, or is still running at the
+  limit, is out of time;
+- no script starts once its SIGTERM would already be due;
 - the hook answers `503` on `ready` and `validate`, so a check that hangs
   becomes "not yet", and `500` on the rest. Either names the script:
-  `hooks.d/20-postgres suspend: out of time, its limit 25s`.
+  `hooks.d/20-postgres suspend: out of time, its limit 25s`, or
+  `hooks.d/90-metrics suspend: not started, out of time, its limit 25s`.
 
 The limit is the whole hook's, every script in it, because the provider's timeout is
 the hook's. A script with long work should leave it in the background, as
@@ -245,11 +259,14 @@ it, its time counting from when it came.
 | `TUNNELD_HOOKS_ADDR` | The address the hooks are served on, such as `:32768`. Unset, none is opened, and nothing below is read. |
 | `TUNNELD_HOOKS_DIR` | The directory whose executables answer the lifecycle hooks. Unset, `/etc/tunneld/hooks.d`. |
 | `TUNNELD_HOOKS_PATHS` | Lifecycle paths served beside `hooks.LifecyclePaths`, comma-separated. |
-| `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | How long `<hook>` may take, in seconds or as a duration, from 5 s up to its ceiling. |
+| `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | How long `<hook>` may take, in seconds or as a duration, from 1 s up to its ceiling. |
 
 All are environment only. In code, `v1alpha1.WithHooks` takes a
 `hooks.New(...)` with `hooks.WithHooksDir`, `hooks.WithLifecyclePaths` and
-`hooks.WithTimeout`. The command tunneld hands its process to after `--` never
+`hooks.WithTimeout`, and a variable that is set wins over its option, so a
+deployed binary can be reconfigured without a rebuild; paths add up. On
+Windows, where a script's children can't be ended with it, every lifecycle
+hook answers 501. The command tunneld hands its process to after `--` never
 sees `TUNNELD_HOOKS_ADDR`, so a tunneld it starts opens no hooks of its own.
 
 ## Recipes

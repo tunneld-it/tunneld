@@ -73,7 +73,8 @@ func TestUpperSnake(t *testing.T) {
 // TestHookEnviron pins a script's environment: tunneld's without its secrets,
 // the hooks' address or any TUNNELD_HOOK* of its own; TUNNELD_HOOK; and each
 // string field of a JSON object body as TUNNELD_HOOK_<FIELD>, never one that
-// isn't a string, won't convert, or holds a NUL.
+// isn't a string, won't convert, holds a NUL, or is longer than the
+// environment takes, which it names.
 func TestHookEnviron(t *testing.T) {
 	t.Setenv(v1.WWWAuthenticateEnv, "secret")
 	t.Setenv(v1.HooksAddrEnv, ":32768")
@@ -88,7 +89,11 @@ func TestHookEnviron(t *testing.T) {
 		}
 		return got
 	}
-	got := mine(hookEnviron("run", []byte(`{"microvmId":"mvm-1","runHookPayload":"t=1","n":3,"ok":true,"o":{},"a.b":"x","nul":"a\u0000b"}`)))
+	env, dropped := hookEnviron("run", []byte(`{"microvmId":"mvm-1","runHookPayload":"t=1","n":3,"ok":true,"o":{},"a.b":"x","nul":"a\u0000b","big":"`+strings.Repeat("x", maxField+1)+`"}`))
+	got := mine(env)
+	if len(dropped) != 1 || dropped[0] != "big" {
+		t.Errorf("dropped = %v, want big, too long for the environment", dropped)
+	}
 	want := map[string]string{"TUNNELD_HOOK": "run", "TUNNELD_HOOK_MICROVM_ID": "mvm-1", "TUNNELD_HOOK_RUN_HOOK_PAYLOAD": "t=1", v1.HooksDirEnv: "/etc/tunneld/hooks.d"}
 	if len(got) != len(want) {
 		t.Errorf("run's environment = %v, want %v", got, want)
@@ -99,16 +104,17 @@ func TestHookEnviron(t *testing.T) {
 		}
 	}
 	for _, body := range []string{"", "not json", `["a"]`, `"s"`, "null"} {
-		if got := mine(hookEnviron("suspend", []byte(body))); len(got) != 2 || got["TUNNELD_HOOK"] != "suspend" {
-			t.Errorf("suspend with body %q = %v, want TUNNELD_HOOK alone beside the directory", body, got)
+		if env, _ := hookEnviron("suspend", []byte(body)); len(mine(env)) != 2 || mine(env)["TUNNELD_HOOK"] != "suspend" {
+			t.Errorf("suspend with body %q = %v, want TUNNELD_HOOK alone beside the directory", body, mine(env))
 		}
 	}
 }
 
 // TestTimeouts pins the timeout variables: whole seconds or a duration, held
 // to the hook's ceiling with a warning, refused before anything listens when
-// under 5 s or no duration at all, a dashed hook's taken, and an option over
-// its variable.
+// under a second or no duration at all, a dashed hook's taken, and a
+// variable over its option, an option alone taken; and the hooks.d variable
+// over its option too.
 func TestTimeouts(t *testing.T) {
 	var logged bytes.Buffer
 	t.Setenv("TUNNELD_HOOKS_SUSPEND_TIMEOUT", "25")
@@ -116,10 +122,13 @@ func TestTimeouts(t *testing.T) {
 	t.Setenv("TUNNELD_HOOKS_RESUME_TIMEOUT", "100")
 	t.Setenv("TUNNELD_HOOKS_SNAP_SHOT_TIMEOUT", "7")
 	t.Setenv("TUNNELD_HOOKS_RUN_TIMEOUT", "9")
-	s := serve(t, WithLog(slog.New(slog.NewTextHandler(&logged, nil))), WithTimeout("run", time.Second))
+	t.Setenv("TUNNELD_HOOKS_BRIEF_TIMEOUT", "1")
+	envDir := t.TempDir()
+	t.Setenv(v1.HooksDirEnv, envDir)
+	s := serve(t, WithLog(slog.New(slog.NewTextHandler(&logged, nil))), WithTimeout("run", time.Second), WithTimeout("terminate", 3*time.Second), WithHooksDir("/nowhere"))
 	for hook, want := range map[string]time.Duration{
-		"suspend": 25 * time.Second, "ready": 90 * time.Second, "resume": 60 * time.Second,
-		"snap-shot": 7 * time.Second, "run": time.Second, "terminate": 60 * time.Second, "validate": time.Hour,
+		"suspend": 25 * time.Second, "ready": 90 * time.Second, "resume": 60 * time.Second, "brief": time.Second,
+		"snap-shot": 7 * time.Second, "run": 9 * time.Second, "terminate": 3 * time.Second, "validate": time.Hour,
 	} {
 		if got := s.h.limit(hook); got != want {
 			t.Errorf("limit(%s) = %v, want %v", hook, got, want)
@@ -128,8 +137,12 @@ func TestTimeouts(t *testing.T) {
 	if !strings.Contains(logged.String(), "TUNNELD_HOOKS_RESUME_TIMEOUT") {
 		t.Errorf("no warning for a timeout past the ceiling: %q", logged.String())
 	}
+	if s.h.hooksDir != envDir {
+		t.Errorf("hooks.d = %q, want %s's %q over the option's", s.h.hooksDir, v1.HooksDirEnv, envDir)
+	}
+	t.Setenv(v1.HooksDirEnv, "")
 
-	for _, bad := range []string{"4", "0", "-1", "4s", "abc", ""} {
+	for _, bad := range []string{"0", "-1", "999ms", "0.5s", "abc", ""} {
 		t.Run(bad, func(t *testing.T) {
 			t.Setenv("TUNNELD_HOOKS_SUSPEND_TIMEOUT", bad)
 			_, err := New(WithDir(t.TempDir())).Serve(t.Context(), "127.0.0.1:0")
@@ -141,11 +154,17 @@ func TestTimeouts(t *testing.T) {
 }
 
 // TestLifecycleRequests pins what reaches the scripts: a POST of a hook
-// named as hooks are named, any such name, one added later included; a
-// GET a 405, a name that isn't one a 404, a body over the limit a 413 with
+// named as hooks are named, any such name, one added later included (on
+// Windows, where scripts aren't run, a 501); a GET a 405, a name that isn't one a 404, a body over the limit a 413 with
 // nothing run; no directory, or an empty one, a 200.
 func TestLifecycleRequests(t *testing.T) {
-	needsSh(t)
+	if runtime.GOOS == "windows" {
+		s := serve(t, WithHooksDir(t.TempDir()))
+		if code, body := post(t, s, "suspend", ""); code != 501 {
+			t.Errorf("a hook on Windows = %d %q, want 501", code, body)
+		}
+		return
+	}
 	dir := t.TempDir()
 	ran := filepath.Join(t.TempDir(), "ran")
 	s := serve(t, WithHooksDir(filepath.Join(dir, "missing")))
@@ -184,7 +203,8 @@ func TestLifecycleRequests(t *testing.T) {
 }
 
 // TestLifecycleScripts pins which scripts run and how: executable regular
-// files, links to them followed, named as run-parts takes them, in byte-wise
+// files, links to them followed, named as run-parts --lsbsysinit takes them,
+// an executable skipped for its name said at info, in byte-wise
 // order, the directory read again for every hook; each as <script> <hook>
 // from /, its own copy of the body on stdin, its output on the records'
 // stream behind its name and the hook.
@@ -192,13 +212,15 @@ func TestLifecycleScripts(t *testing.T) {
 	needsSh(t)
 	dir, out := t.TempDir(), t.TempDir()
 	log := filepath.Join(out, "log")
-	s := serve(t, WithHooksDir(dir))
+	var logged lockedBuffer
+	s := serve(t, WithHooksDir(dir), WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
 	each := `printf '%s %s %s %s ' "$(basename "$0")" "$1" "$TUNNELD_HOOK" "$PWD" >> ` + log + `; cat >> ` + log + `; echo >> ` + log
 	script(t, dir, "20-b", each+"; echo said-b; printf partial")
 	script(t, dir, "10-a", each+"; echo said-a >&2")
 	script(t, dir, "Z9", each)
+	script(t, dir, "my.pkg-hook", each)
 	_ = os.Symlink(filepath.Join(dir, "10-a"), filepath.Join(dir, "15-link"))
-	for _, skipped := range []string{"README.md", ".hidden", "30-c.bak", "40-d.dpkg-old"} {
+	for _, skipped := range []string{"README.md", ".hidden", "30-c.bak", "40-d.dpkg-old", "50-app.sh"} {
 		script(t, dir, skipped, `echo ran >> `+log)
 	}
 	_ = os.WriteFile(filepath.Join(dir, "50-not-exec"), []byte("#!/bin/sh\necho ran >> "+log+"\n"), 0o644)
@@ -208,7 +230,7 @@ func TestLifecycleScripts(t *testing.T) {
 		t.Fatalf("suspend = %d %q", code, body)
 	}
 	b, _ := os.ReadFile(log)
-	want := "10-a suspend suspend / BODY\n15-link suspend suspend / BODY\n20-b suspend suspend / BODY\nZ9 suspend suspend / BODY\n"
+	want := "10-a suspend suspend / BODY\n15-link suspend suspend / BODY\n20-b suspend suspend / BODY\nZ9 suspend suspend / BODY\nmy.pkg-hook suspend suspend / BODY\n"
 	if string(b) != want {
 		t.Errorf("ran:\n%s\nwant:\n%s", b, want)
 	}
@@ -216,6 +238,13 @@ func TestLifecycleScripts(t *testing.T) {
 		if !strings.Contains(s.logged.String(), line) {
 			t.Errorf("logged %q, want %q", s.logged.String(), line)
 		}
+	}
+
+	if !strings.Contains(logged.String(), "level=INFO") || !strings.Contains(logged.String(), "50-app.sh") {
+		t.Errorf("logged %q, want 50-app.sh's skipping said at info", logged.String())
+	}
+	if strings.Contains(logged.String(), "level=INFO msg=\"hooks.d: skipped for its name, which run-parts --lsbsysinit would not run\" path="+filepath.Join(dir, "50-not-exec")) {
+		t.Error("a file that isn't executable was said at info")
 	}
 
 	_ = os.Remove(filepath.Join(dir, "Z9"))
@@ -229,7 +258,8 @@ func TestLifecycleScripts(t *testing.T) {
 
 // TestLifecycleAnswers pins the answer: the first failure stops the hook, a
 // 500 naming it, its status and its stderr's end; exit 75 a 503; a script a
-// signal ended 128 plus the signal; terminate running every script anyway
+// signal ended 128 plus the signal, one that won't start a shell's 127 or
+// 126; terminate running every script anyway
 // and naming its first failure.
 func TestLifecycleAnswers(t *testing.T) {
 	needsSh(t)
@@ -264,11 +294,16 @@ func TestLifecycleAnswers(t *testing.T) {
 	if b, _ := os.ReadFile(log); string(b) != "05 terminate\n10 terminate\n20 terminate\n" {
 		t.Errorf("terminate ran:\n%s\nwant every script", b)
 	}
+	_ = os.WriteFile(filepath.Join(dir, "01-nointerp"), []byte("#!/no/such/interpreter\n"), 0o755)
+	if code, body := post(t, s, "resume", ""); code != 500 || !strings.Contains(body, "01-nointerp resume: exit status 127") {
+		t.Errorf("a missing interpreter = %d %q, want 500 with 127, as a shell says it", code, body)
+	}
 }
 
 // TestLifecycleTime pins a hook's time: its limit ends the running script,
 // SIGTERM within the grace of it, or halfway for a limit under two graces,
-// and SIGKILL at it, and the scripts after
+// and SIGKILL at it; a script that heeds SIGTERM by exiting 0 has finished,
+// but no script starts once its SIGTERM would be due; and the scripts after
 // it never run, answered at the limit, 503 on ready and 500 elsewhere; a
 // request that closes ends its script's session; a hook waits for the one
 // before it.
@@ -278,9 +313,9 @@ func TestLifecycleTime(t *testing.T) {
 	log := filepath.Join(out, "log")
 	runCeiling, buildCeiling = 2*time.Second, 2*time.Second
 	t.Cleanup(func() { runCeiling, buildCeiling = 60*time.Second, 3600*time.Second })
-	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 1200*time.Millisecond), WithTimeout("brief", time.Second))
+	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 1200*time.Millisecond), WithTimeout("brief", time.Second), WithTimeout("waiter", 500*time.Millisecond))
 	s.h.grace = 800 * time.Millisecond
-	script(t, dir, "10-slow", `trap 'echo "term $1" >> `+log+`; exit 9' TERM
+	script(t, dir, "10-slow", `trap 'echo "term $1" >> `+log+`; [ "$1" = graceful ] && exit 0; exit 9' TERM
 [ "$1" = stubborn ] && trap '' TERM
 echo $$ > `+filepath.Join(out, "pid")+`
 sleep 30 & echo $! > `+filepath.Join(out, "child")+`
@@ -320,8 +355,12 @@ wait; while :; do sleep 0.1; done`)
 			t.Errorf("%s: the child its script started, %q, still runs", hook, child)
 		}
 	}
+	code, body := post(t, s, "graceful", "")
+	if code != 500 || !strings.Contains(body, "20-after graceful: not started, out of time") {
+		t.Errorf("graceful = %d %q, want 10-slow finished and 20-after not started", code, body)
+	}
 	b, _ := os.ReadFile(log)
-	if string(b) != "term suspend\nterm brief\nterm ready\n" {
+	if string(b) != "term suspend\nterm brief\nterm ready\nterm graceful\n" {
 		t.Errorf("logged:\n%s\nwant SIGTERM heard but by the one ignoring it, and nothing after the slow script", b)
 	}
 
@@ -359,6 +398,13 @@ wait; while :; do sleep 0.1; done`)
 	wg.Wait()
 	if b, _ := os.ReadFile(log); string(b) != "start one\nend one\nstart two\nend two\n" {
 		t.Errorf("two hooks at once ran:\n%s\nwant one after the other", b)
+	}
+
+	script(t, dir, "20-after", `sleep 1`)
+	go post(t, s, "hold", "")
+	time.Sleep(100 * time.Millisecond)
+	if code, body := post(t, s, "waiter", ""); code != 500 || body != "hooks.d waiter: out of time waiting on another hook, its limit 500ms\n" {
+		t.Errorf("a hook out of time waiting = %d %q", code, body)
 	}
 }
 
@@ -429,4 +475,25 @@ func TestLifecyclePaths(t *testing.T) {
 			_ = res.Body.Close()
 		}
 	}
+}
+
+// TestLifecycleLeavesNothing pins that a hook leaves nothing of its own
+// running once answered, though its script left a child holding stdin, a
+// body bigger than the pipe holds unread.
+func TestLifecycleLeavesNothing(t *testing.T) {
+	needsSh(t)
+	dir := t.TempDir()
+	script(t, dir, "10-child", `sleep 3 >/dev/null 2>&1 &`)
+	s := serve(t, WithHooksDir(dir))
+	if code, body := post(t, s, "run", strings.Repeat("x", 512<<10)); code != 200 {
+		t.Fatalf("run = %d %q", code, body)
+	}
+	var stacks string
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		buf := make([]byte, 1<<20)
+		if stacks = string(buf[:runtime.Stack(buf, true)]); !strings.Contains(stacks, "(*HooksImpl).run") {
+			return
+		}
+	}
+	t.Errorf("a hook's goroutines outlive it:\n%s", stacks)
 }

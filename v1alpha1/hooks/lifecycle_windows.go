@@ -1,19 +1,20 @@
 package hooks
 
 import (
+	"context"
+	"errors"
 	"io/fs"
-	"os"
-	"os/exec"
+	"time"
 )
 
-// session leaves cmd as it is: Windows has no sessions to lead.
-func session(*exec.Cmd) {}
+// runsScripts is false: Windows has no sessions to end a script's children
+// by, and every lifecycle hook is a 501, as Exec is Unimplemented.
+const runsScripts = false
 
-// signal ends cmd itself, whichever is asked: Windows has no SIGTERM.
-func signal(cmd *exec.Cmd, _ bool) error { return cmd.Process.Kill() }
-
-// exitCode is how a process ended.
-func exitCode(ps *os.ProcessState) int { return ps.ExitCode() }
+// run is never reached on Windows.
+func (h *HooksImpl) run(context.Context, time.Time, time.Duration, time.Duration, string, string, []string, []byte) outcome {
+	return outcome{}.failed(1, errors.ErrUnsupported)
+}
 
 // executable is true: Windows keeps no bit for it.
 func executable(fs.FileInfo) bool { return true }

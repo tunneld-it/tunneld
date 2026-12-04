@@ -1678,7 +1678,7 @@ after construction still lands.
 | `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768`: see [A microVM's hooks](./hooks.md). Unset, none is opened. Nothing but what reaches the address guards it. |
 | `TUNNELD_HOOKS_DIR` | *(no flag)* | The directory whose executables answer a microVM's lifecycle hooks: see [A microVM's hooks](./hooks.md#lifecycle-hooks). Unset, `/etc/tunneld/hooks.d`. |
 | `TUNNELD_HOOKS_PATHS` | *(no flag)* | Lifecycle paths served beside the providers' own, comma-separated. |
-| `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | *(no flag)* | How long a lifecycle hook may take, from 5 s up to its ceiling: see [Time](./hooks.md#time). |
+| `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | *(no flag)* | How long a lifecycle hook may take, from 1 s up to its ceiling: see [Time](./hooks.md#time). |
 | `TUNNELD_PROVIDER` | `--provider` | Quick-tunnel provider host. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |

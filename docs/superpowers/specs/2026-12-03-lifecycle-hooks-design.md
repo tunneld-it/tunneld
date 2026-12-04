@@ -205,7 +205,7 @@ TUNNELD_HOOKS_READY_TIMEOUT=300    # its readyTimeoutInSeconds is 600
   `1m30s`) works as well.
 - **Above the ceiling:** brought down to it, with a warning at startup.
 - **Checked at startup:** tunneld reads every `TUNNELD_HOOKS_*_TIMEOUT` in its
-  environment and refuses to start on a value that is under 5 seconds or not a
+  environment and refuses to start on a value that is under 1 second or not a
   number, rather than failing at the first hook. AWS's minimum of 1 second only matters
   without one of these, where the 60 s ceiling applies. Because it matches the
   pattern, a hook name AWS adds later takes one too.
@@ -415,7 +415,7 @@ exec supervisorctl signal USR2 app   # or an XML-RPC sendRemoteCommEvent
   - `TUNNELD_HOOKS_<HOOK>_TIMEOUT`:
     - whole seconds and a Go duration;
     - one above the ceiling brought down to it, with a warning;
-    - under 5 s, zero, negative or garbage refusing the start;
+    - under 1 s, zero, negative or garbage refusing the start;
     - a dashed hook name's variable;
     - the limit ending a hung script with SIGTERM five seconds early, or
       halfway for a limit under 10 s, then
@@ -448,7 +448,8 @@ exec supervisorctl signal USR2 app   # or an XML-RPC sendRemoteCommEvent
     `TUNNELD_HOOKS_DIR`, and `TUNNELD_HOOKS_<HOOK>_TIMEOUT`.
   - The singular `TUNNELD_HOOK*` is the hook being answered: `TUNNELD_HOOK` and
     `TUNNELD_HOOK_<FIELD>`.
-- **A limit under 5 seconds:** refused at startup.
+- **A limit under 1 second,** the provider's least: refused at startup. It
+  was 5 s until the halved grace made room for short limits.
 - **SIGTERM's grace:** `min(5 s, limit/2)` before the limit. A 5 s limit gets
   SIGTERM at 2.5 s, not the moment it starts. 10 s or more keeps the full five
   seconds.
@@ -456,3 +457,24 @@ exec supervisorctl signal USR2 app   # or an XML-RPC sendRemoteCommEvent
 [aws-hooks]: https://docs.aws.amazon.com/lambda/latest/dg/microvms-launching.html#microvms-launching-lifecycle-hooks
 [aws-payload]: https://docs.aws.amazon.com/lambda/latest/dg/microvms-launching.html#microvms-launching-payload
 [aws-build-hooks]: https://docs.aws.amazon.com/lambda/latest/dg/microvms-images.html#microvms-images-build-hooks
+
+## After review
+
+- **Env beats options.** `TUNNELD_HOOKS_DIR` and `TUNNELD_HOOKS_<HOOK>_TIMEOUT`
+  win over `WithHooksDir` and `WithTimeout`, as `v1`'s convention has it.
+  Paths add up.
+- **A script that heeds SIGTERM by exiting 0** before the limit has finished,
+  and the hook goes on. A non-zero exit after SIGTERM, or still running at the
+  limit, is out of time.
+- **No script starts once its SIGTERM would be due.** The hook answers out of
+  time, naming the script it didn't start.
+- **Names** follow `run-parts --lsbsysinit` in full: LANANA, the LSB's
+  hierarchical names, and Debian's cron names, without dpkg's leftovers. An
+  executable skipped for its name is logged at info.
+- **A body field over 64 KiB** stays on stdin only, with a warning, since
+  Linux caps one environment string at 128 KiB.
+- **Exit codes:** a script that won't start is 127 or 126, as for `Exec`, and
+  both share `status` for signals.
+- **The stdin pipe** is closed when a script exits, so a child left holding
+  it never pins a goroutine.
+- **Windows** answers every lifecycle hook 501, as `Exec` is Unimplemented.

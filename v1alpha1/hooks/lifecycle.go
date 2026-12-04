@@ -2,7 +2,6 @@ package hooks
 
 import (
 	"bytes"
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,10 +10,10 @@ import (
 	"maps"
 	"net/http"
 	"os"
-	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -57,25 +56,34 @@ const (
 const notYet = 75
 
 var (
-	hookName   = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
-	scriptName = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
-	pathChars  = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
+	hookName  = regexp.MustCompile(`^[a-z][a-z0-9-]*$`)
+	pathChars = regexp.MustCompile(`^/[A-Za-z0-9._~/-]*$`)
+	// scriptNames are run-parts --lsbsysinit's: LANANA's, the LSB's
+	// hierarchical names, and Debian's cron names.
+	scriptNames = []*regexp.Regexp{
+		regexp.MustCompile(`^[a-z0-9]+$`),
+		regexp.MustCompile(`^_?([a-z0-9_.]+-)+[a-z0-9]+$`),
+		regexp.MustCompile(`^[a-zA-Z0-9_-]+$`),
+	}
 )
 
 // buildCeiling and runCeiling are the longest a provider waits for a hook:
-// ready and validate's, and every other hook's. A hook is never held past its ceiling.
-// minTimeout is the shortest timeout a variable may set.
+// ready and validate's, and every other hook's. A hook is never held past
+// its ceiling. minTimeout is the shortest timeout a variable may set, the
+// provider's own least.
 var (
 	buildCeiling = 3600 * time.Second
 	runCeiling   = 60 * time.Second
-	minTimeout   = 5 * time.Second
+	minTimeout   = time.Second
 )
 
-// maxBody bounds a hook's body, tailSize what of a failed script's stderr
-// its answer carries, and settle how long a script's output may still arrive
-// once it has exited, from a child it left holding the pipe.
+// maxBody bounds a hook's body, maxField a body field passed in the
+// environment (Linux takes no longer string there), tailSize what of a failed
+// script's stderr its answer carries, and settle how long a script's output
+// may still arrive once it has exited, from a child it left holding the pipe.
 var (
 	maxBody  = int64(1 << 20)
+	maxField = 64 << 10
 	tailSize = 4 << 10
 	settle   = 250 * time.Millisecond
 )
@@ -87,7 +95,8 @@ func TimeoutEnv(hook string) string {
 	return timeoutPrefix + name + timeoutSuffix
 }
 
-// WithHooksDir replaces where the scripts answering a hook are.
+// WithHooksDir replaces where the scripts answering a hook are, unless
+// v1.HooksDirEnv names another.
 func WithHooksDir(dir string) Option { return func(h *HooksImpl) { h.hooksDir = dir } }
 
 // WithLifecyclePaths adds lifecycle paths served beside LifecyclePaths,
@@ -96,8 +105,8 @@ func WithLifecyclePaths(paths ...string) Option {
 	return func(h *HooksImpl) { h.paths = append(h.paths, paths...) }
 }
 
-// WithTimeout sets how long hook may take, over its variable. It is held to
-// the hook's ceiling, but not to the variable's 5 s least.
+// WithTimeout sets how long hook may take, unless its variable sets another.
+// It is held to the hook's ceiling, but not to the variable's least.
 func WithTimeout(hook string, d time.Duration) Option {
 	return func(h *HooksImpl) {
 		name, _ := upperSnake(hook)
@@ -110,8 +119,9 @@ func WithTimeout(hook string, d time.Duration) Option {
 
 // configure settles what the hooks need from the environment before the
 // listener opens: the scripts' directory, the lifecycle paths, and each
-// hook's timeout, refusing a path that isn't one, or a timeout variable that
-// is not whole seconds or a duration of at least 5 s.
+// hook's timeout, the environment's over the options', refusing a path that
+// isn't one, or a timeout variable that is not whole seconds or a duration of
+// at least minTimeout.
 func (h *HooksImpl) configure() error {
 	var served []string
 	add := func(p string) error {
@@ -152,11 +162,10 @@ func (h *HooksImpl) configure() error {
 	}
 	h.served = served
 
-	if h.hooksDir == "" {
+	if dir := os.Getenv(v1.HooksDirEnv); dir != "" {
+		h.hooksDir = dir
+	} else if h.hooksDir == "" {
 		h.hooksDir = DefaultHooksDir
-		if dir := os.Getenv(v1.HooksDirEnv); dir != "" {
-			h.hooksDir = dir
-		}
 	}
 	limits := maps.Clone(h.timeouts)
 	if limits == nil {
@@ -168,9 +177,6 @@ func (h *HooksImpl) configure() error {
 			continue
 		}
 		hook := name[len(timeoutPrefix) : len(name)-len(timeoutSuffix)]
-		if _, set := h.timeouts[hook]; set {
-			continue
-		}
 		d, err := parseTimeout(value)
 		if err != nil {
 			return fmt.Errorf("%s=%q: %w: %w", name, value, v1.ErrInvalidEnv, err)
@@ -227,8 +233,8 @@ func (h *HooksImpl) limit(hook string) time.Duration {
 type outcome struct {
 	label string
 	code  int
-	// late is set when the hook's limit ended it, gone when the request
-	// closing did.
+	// late is set when the hook's limit ended it: SIGTERM'd and not exiting
+	// 0 by the limit. gone is set when the request closing did.
 	late, gone bool
 	tail       []byte
 }
@@ -238,10 +244,10 @@ type outcome struct {
 // has exited 0, or there are none; a script exiting 75 stops the hook with a
 // 503, any other failure with a 500 naming it. terminate runs every script
 // regardless and names its first failure. The hook's limit ends the running
-// script and the hook, a 503 on ready and validate, which the provider asks
-// again,
-// and a 500 on the rest; a request that closes ends them with no answer.
-// Hooks are answered one at a time.
+// script and the hook, and no script starts once its SIGTERM would be due: a
+// 503 on ready and validate, which the provider asks again, and a 500 on the
+// rest. A request that closes ends them with no answer. Hooks are answered
+// one at a time. Where scripts can't be run, every hook is a 501.
 func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 	hook := r.PathValue("hook")
 	if !hookName.MatchString(hook) {
@@ -253,6 +259,10 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "a hook is a POST", http.StatusMethodNotAllowed)
 		return
 	}
+	if !runsScripts {
+		http.Error(w, "lifecycle hooks are not run on "+runtime.GOOS, http.StatusNotImplemented)
+		return
+	}
 	limit := h.limit(hook)
 	deadline := time.Now().Add(limit)
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
@@ -262,13 +272,13 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 	} else if err != nil {
 		return
 	}
-	late := func(label string) {
+	late := func(label, why string) {
 		code := http.StatusInternalServerError
 		if hook == "ready" || hook == "validate" {
 			code = http.StatusServiceUnavailable
 		}
 		h.log.Info("hook", "hook", hook, "status", code, "script", label, "limit", limit)
-		http.Error(w, fmt.Sprintf("%s: out of time, its limit %s", label, limit), code)
+		http.Error(w, fmt.Sprintf("%s: %s, its limit %s", label, why, limit), code)
 	}
 
 	wait := time.NewTimer(time.Until(deadline))
@@ -279,7 +289,7 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 	case <-r.Context().Done():
 		return
 	case <-wait.C:
-		late("hooks.d " + hook + ", waiting on another hook,")
+		late("hooks.d "+hook, "out of time waiting on another hook")
 		return
 	}
 
@@ -289,16 +299,26 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "hooks.d: "+err.Error(), http.StatusInternalServerError)
 		return
 	}
-	env := hookEnviron(hook, body)
+	env, dropped := hookEnviron(hook, body)
+	for _, field := range dropped {
+		h.log.Warn("a hook's body field is too long for the environment, on stdin only", "hook", hook, "field", field, "max", maxField)
+	}
+	grace := min(h.grace, limit/2)
 	var failed *outcome
 	for _, script := range scripts {
-		o := h.run(r.Context(), deadline, limit, script, hook, env, body)
+		if time.Until(deadline) <= grace {
+			label := "hooks.d/" + filepath.Base(script) + " " + hook
+			h.line(label, fmt.Sprintf("not started, out of time, its limit %s", limit))
+			late(label, "not started, out of time")
+			return
+		}
+		o := h.run(r.Context(), deadline, grace, limit, script, hook, env, body)
 		switch {
 		case o.gone:
 			h.log.Info("hook", "hook", hook, "script", o.label, "err", "request closed")
 			return
 		case o.late:
-			late(o.label)
+			late(o.label, "out of time")
 			return
 		case o.code != 0 && failed == nil:
 			failed = &o
@@ -325,7 +345,9 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 
 // scripts is what in the hooks' directory answers a hook, by name, byte-wise:
 // executable regular files, or links to them, named as run-parts
-// --lsbsysinit takes them. A directory that isn't there holds none.
+// --lsbsysinit takes them. A directory that isn't there holds none. An
+// executable skipped for its name is said at info, as it was likely meant to
+// run.
 func (h *HooksImpl) scripts() ([]string, error) {
 	entries, err := os.ReadDir(h.hooksDir)
 	if errors.Is(err, fs.ErrNotExist) {
@@ -338,8 +360,12 @@ func (h *HooksImpl) scripts() ([]string, error) {
 	for _, e := range entries {
 		path := filepath.Join(h.hooksDir, e.Name())
 		info, err := os.Stat(path)
-		if !scriptName.MatchString(e.Name()) || err != nil || !info.Mode().IsRegular() || !executable(info) {
+		switch {
+		case err != nil || !info.Mode().IsRegular() || !executable(info):
 			h.log.Debug("hooks.d: skipped", "path", path)
+			continue
+		case !lsbsysinit(e.Name()):
+			h.log.Info("hooks.d: skipped for its name, which run-parts --lsbsysinit would not run", "path", path)
 			continue
 		}
 		scripts = append(scripts, path)
@@ -347,18 +373,31 @@ func (h *HooksImpl) scripts() ([]string, error) {
 	return scripts, nil
 }
 
+// lsbsysinit is whether run-parts --lsbsysinit runs a file of this name: one
+// of LANANA's, the LSB's hierarchical names, or Debian's cron names, never a
+// package manager's leftover.
+func lsbsysinit(name string) bool {
+	for _, leftover := range []string{".dpkg-old", ".dpkg-dist", ".dpkg-new", ".dpkg-tmp"} {
+		if strings.HasSuffix(name, leftover) {
+			return false
+		}
+	}
+	return slices.ContainsFunc(scriptNames, func(re *regexp.Regexp) bool { return re.MatchString(name) })
+}
+
 // hookEnviron is a script's environment: tunneld's for a program it starts,
 // without any TUNNELD_HOOK* of its own, then TUNNELD_HOOK, and
-// TUNNELD_HOOK_<FIELD> for each string field of a JSON object body.
-func hookEnviron(hook string, body []byte) []string {
-	env := slices.DeleteFunc(envutil.Environ(), func(kv string) bool {
+// TUNNELD_HOOK_<FIELD> for each string field of a JSON object body up to
+// maxField long; the fields dropped for their length it answers by name.
+func hookEnviron(hook string, body []byte) (env, dropped []string) {
+	env = slices.DeleteFunc(envutil.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
 		return name == hookEnv || strings.HasPrefix(name, hookEnv+"_")
 	})
 	env = append(env, hookEnv+"="+hook)
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil {
-		return env
+		return env, nil
 	}
 	for _, field := range slices.Sorted(maps.Keys(fields)) {
 		var value string
@@ -366,9 +405,13 @@ func hookEnviron(hook string, body []byte) []string {
 		if !ok || json.Unmarshal(fields[field], &value) != nil || strings.ContainsRune(value, 0) {
 			continue
 		}
+		if len(value) > maxField {
+			dropped = append(dropped, field)
+			continue
+		}
 		env = append(env, hookEnv+"_"+name+"="+value)
 	}
-	return env
+	return env, dropped
 }
 
 // upperSnake is a camelCase or dashed name in UPPER_SNAKE: microvmId is
@@ -398,112 +441,6 @@ func upperSnake(name string) (string, bool) {
 		}
 	}
 	return b.String(), b.Len() > 0
-}
-
-// run runs one script for hook: <script> <hook> from /, in env, the body on
-// stdin, its output a line at a time on the records' stream behind its
-// label, leading a session of its own. The request closing ends it:
-// SIGTERM to its session, then SIGKILL once the grace is out. So does the
-// hook's limit, its SIGKILL at the limit and its SIGTERM the grace before,
-// or halfway to the limit when that is sooner, so a short limit still leaves
-// the script time. A child it leaves behind once it has exited runs on.
-func (h *HooksImpl) run(ctx context.Context, deadline time.Time, limit time.Duration, script, hook string, env []string, body []byte) outcome {
-	o := outcome{label: "hooks.d/" + filepath.Base(script) + " " + hook}
-	inR, inW, err := os.Pipe()
-	if err != nil {
-		return o.failed(126, err)
-	}
-	outR, outW, err := os.Pipe()
-	if err != nil {
-		closeAll(inR, inW)
-		return o.failed(126, err)
-	}
-	errR, errW, err := os.Pipe()
-	if err != nil {
-		closeAll(inR, inW, outR, outW)
-		return o.failed(126, err)
-	}
-	cmd := exec.Command(script, hook)
-	cmd.Dir = string(filepath.Separator)
-	cmd.Env = env
-	cmd.Stdin, cmd.Stdout, cmd.Stderr = inR, outW, errW
-	session(cmd)
-	err = cmd.Start()
-	closeAll(inR, outW, errW)
-	if err != nil {
-		closeAll(inW, outR, errR)
-		h.line(o.label, err.Error())
-		return o.failed(126, err)
-	}
-
-	// The body goes in on its own, so a script that never reads it, or a
-	// child that keeps stdin, never holds the hook.
-	go func() {
-		_, _ = inW.Write(body)
-		_ = inW.Close()
-	}()
-	tail := &tailBuffer{max: tailSize}
-	var streams sync.WaitGroup
-	for _, s := range []struct {
-		r *os.File
-		w io.Writer
-	}{{outR, nil}, {errR, tail}} {
-		streams.Go(func() {
-			defer s.r.Close()
-			lines := &lineWriter{h: h, label: o.label}
-			var w io.Writer = lines
-			if s.w != nil {
-				w = io.MultiWriter(lines, s.w)
-			}
-			_, _ = io.Copy(w, s.r)
-			lines.flush()
-		})
-	}
-
-	exited := make(chan struct{})
-	go func() {
-		_ = cmd.Wait()
-		close(exited)
-	}()
-	term := time.NewTimer(time.Until(deadline.Add(-min(h.grace, limit/2))))
-	defer term.Stop()
-	select {
-	case <-exited:
-	case <-ctx.Done():
-		o.gone = true
-		h.line(o.label, "request closed")
-		h.stop(cmd, exited, time.Now().Add(h.grace))
-	case <-term.C:
-		o.late = true
-		h.line(o.label, fmt.Sprintf("out of time, its limit %s: SIGTERM, then SIGKILL at it", limit))
-		h.stop(cmd, exited, deadline)
-	}
-
-	settled := make(chan struct{})
-	go func() {
-		streams.Wait()
-		close(settled)
-	}()
-	select {
-	case <-settled:
-	case <-time.After(settle):
-	}
-	o.code = exitCode(cmd.ProcessState)
-	o.tail = tail.bytes()
-	return o
-}
-
-// stop ends cmd's session: SIGTERM, then SIGKILL at kill if it hasn't
-// exited by then.
-func (h *HooksImpl) stop(cmd *exec.Cmd, exited <-chan struct{}, kill time.Time) {
-	_ = signal(cmd, false)
-	select {
-	case <-exited:
-		return
-	case <-time.After(time.Until(kill)):
-	}
-	_ = signal(cmd, true)
-	<-exited
 }
 
 // failed is o ended with code before it ran, err its tail.
@@ -571,10 +508,4 @@ func (t *tailBuffer) bytes() []byte {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return slices.Clone(t.b)
-}
-
-func closeAll(files ...*os.File) {
-	for _, f := range files {
-		_ = f.Close()
-	}
 }
