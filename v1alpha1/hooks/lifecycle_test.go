@@ -1,0 +1,548 @@
+package hooks
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"log/slog"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"runtime"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"testing"
+	"time"
+
+	v1 "github.com/tunnel-pizza/tunneld/v1"
+)
+
+// script puts an executable sh script named name in dir.
+func script(t *testing.T, dir, name, body string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// post posts hook to s's lifecycle path, answering its status and body.
+func post(t *testing.T, s served, hook, body string) (int, string) {
+	t.Helper()
+	return postCtx(t, t.Context(), s, hook, body)
+}
+
+func postCtx(t *testing.T, ctx context.Context, s served, hook, body string) (int, string) {
+	t.Helper()
+	req, _ := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimSuffix(s.base, "/_tunneld")+LifecyclePaths["aws.microvm"]+hook, strings.NewReader(body))
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return 0, err.Error()
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.StatusCode, string(b)
+}
+
+// needsSh skips a test whose scripts are sh.
+func needsSh(t *testing.T) {
+	t.Helper()
+	if runtime.GOOS == "windows" {
+		t.Skip("the scripts are sh")
+	}
+}
+
+// TestUpperSnake pins how a field's or a hook's name becomes a variable's.
+func TestUpperSnake(t *testing.T) {
+	for in, want := range map[string]string{
+		"microvmId": "MICROVM_ID", "runHookPayload": "RUN_HOOK_PAYLOAD", "URLPath": "URL_PATH",
+		"apiRequestID": "API_REQUEST_ID", "v2Name": "V2_NAME", "snap-shot": "SNAP_SHOT", "a_b": "A_B",
+		"suspend": "SUSPEND", "X": "X", "": "", "a.b": "", "café": "", "a b": "",
+	} {
+		if got, _ := upperSnake(in); got != want {
+			t.Errorf("upperSnake(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := TimeoutEnv("snap-shot"); got != "TUNNELD_HOOKS_SNAP_SHOT_TIMEOUT" {
+		t.Errorf("TimeoutEnv(snap-shot) = %q", got)
+	}
+}
+
+// TestHookEnviron pins a script's environment: tunneld's without its secrets,
+// the hooks' address or any TUNNELD_HOOK* of its own; TUNNELD_HOOK; and each
+// string field of a JSON object body as TUNNELD_HOOK_<FIELD>, never one that
+// isn't a string, won't convert, holds a NUL, or is longer than the
+// environment takes, which it names.
+func TestHookEnviron(t *testing.T) {
+	t.Setenv(v1.WWWAuthenticateEnv, "secret")
+	t.Setenv(v1.HooksAddrEnv, ":32768")
+	t.Setenv("TUNNELD_HOOK_STALE", "1")
+	t.Setenv(v1.HooksDirEnv, "/etc/tunneld/hooks.d")
+	mine := func(env []string) map[string]string {
+		got := map[string]string{}
+		for _, kv := range env {
+			if name, value, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "TUNNELD_") {
+				got[name] = value
+			}
+		}
+		return got
+	}
+	env, dropped := hookEnviron("run", []byte(`{"microvmId":"mvm-1","runHookPayload":"t=1","n":3,"ok":true,"o":{},"a.b":"x","nul":"a\u0000b","big":"`+strings.Repeat("x", maxField+1)+`"}`))
+	got := mine(env)
+	if len(dropped) != 1 || dropped[0] != "big" {
+		t.Errorf("dropped = %v, want big, too long for the environment", dropped)
+	}
+	want := map[string]string{"TUNNELD_HOOK": "run", "TUNNELD_HOOK_MICROVM_ID": "mvm-1", "TUNNELD_HOOK_RUN_HOOK_PAYLOAD": "t=1", v1.HooksDirEnv: "/etc/tunneld/hooks.d"}
+	if len(got) != len(want) {
+		t.Errorf("run's environment = %v, want %v", got, want)
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("run's %s = %q, want %q (all: %v)", k, got[k], v, got)
+		}
+	}
+	for _, body := range []string{"", "not json", `["a"]`, `"s"`, "null"} {
+		if env, _ := hookEnviron("suspend", []byte(body)); len(mine(env)) != 2 || mine(env)["TUNNELD_HOOK"] != "suspend" {
+			t.Errorf("suspend with body %q = %v, want TUNNELD_HOOK alone beside the directory", body, mine(env))
+		}
+	}
+}
+
+// TestTimeouts pins the timeout variables: whole seconds or a duration, held
+// to the hook's ceiling with a warning, refused before anything listens when
+// under a second or no duration at all, a dashed hook's taken, and a
+// variable over its option, an option alone taken; and the hooks.d variable
+// over its option too.
+func TestTimeouts(t *testing.T) {
+	var logged bytes.Buffer
+	t.Setenv("TUNNELD_HOOKS_SUSPEND_TIMEOUT", "25")
+	t.Setenv("TUNNELD_HOOKS_READY_TIMEOUT", "1m30s")
+	t.Setenv("TUNNELD_HOOKS_RESUME_TIMEOUT", "100")
+	t.Setenv("TUNNELD_HOOKS_SNAP_SHOT_TIMEOUT", "7")
+	t.Setenv("TUNNELD_HOOKS_RUN_TIMEOUT", "9")
+	t.Setenv("TUNNELD_HOOKS_BRIEF_TIMEOUT", "1")
+	envDir := t.TempDir()
+	t.Setenv(v1.HooksDirEnv, envDir)
+	s := serve(t, WithLog(slog.New(slog.NewTextHandler(&logged, nil))), WithTimeout("run", time.Second), WithTimeout("terminate", 3*time.Second), WithHooksDir("/nowhere"))
+	for hook, want := range map[string]time.Duration{
+		"suspend": 25 * time.Second, "ready": 90 * time.Second, "resume": 60 * time.Second, "brief": time.Second,
+		"snap-shot": 7 * time.Second, "run": 9 * time.Second, "terminate": 3 * time.Second, "validate": time.Hour,
+	} {
+		if got := s.h.limit(hook); got != want {
+			t.Errorf("limit(%s) = %v, want %v", hook, got, want)
+		}
+	}
+	if !strings.Contains(logged.String(), "TUNNELD_HOOKS_RESUME_TIMEOUT") {
+		t.Errorf("no warning for a timeout past the ceiling: %q", logged.String())
+	}
+	if s.h.hooksDir != envDir {
+		t.Errorf("hooks.d = %q, want %s's %q over the option's", s.h.hooksDir, v1.HooksDirEnv, envDir)
+	}
+	t.Setenv(v1.HooksDirEnv, "")
+
+	for _, bad := range []string{"0", "-1", "999ms", "0.5s", "abc", ""} {
+		t.Run(bad, func(t *testing.T) {
+			t.Setenv("TUNNELD_HOOKS_SUSPEND_TIMEOUT", bad)
+			_, err := New(WithDir(t.TempDir())).Serve(t.Context(), "127.0.0.1:0")
+			if !errors.Is(err, v1.ErrInvalidEnv) || !strings.Contains(err.Error(), "TUNNELD_HOOKS_SUSPEND_TIMEOUT") {
+				t.Errorf("Serve with %q = %v, want ErrInvalidEnv naming the variable", bad, err)
+			}
+		})
+	}
+}
+
+// TestLifecycleRequests pins what reaches the scripts: a POST of a hook
+// named as hooks are named, any such name, one added later included (on
+// Windows, where scripts aren't run, a 501); a GET a 405, a body that stalls
+// answered out of time at the limit, a relative hooks.d tunneld's working
+// directory's, a name that isn't one a 404, a body over the limit a 413 with
+// nothing run; no directory, or an empty one, a 200.
+func TestLifecycleRequests(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		s := serve(t, WithHooksDir(t.TempDir()))
+		if code, body := post(t, s, "suspend", ""); code != 501 {
+			t.Errorf("a hook on Windows = %d %q, want 501", code, body)
+		}
+		return
+	}
+	dir := t.TempDir()
+	ran := filepath.Join(t.TempDir(), "ran")
+	s := serve(t, WithHooksDir(filepath.Join(dir, "missing")))
+	if code, body := post(t, s, "suspend", ""); code != 200 {
+		t.Errorf("no directory = %d %q, want 200", code, body)
+	}
+	s = serve(t, WithHooksDir(dir))
+	if code, body := post(t, s, "suspend", ""); code != 200 {
+		t.Errorf("an empty directory = %d %q, want 200", code, body)
+	}
+	script(t, dir, "10-ran", `echo "$1" >> `+ran)
+	if code, _ := post(t, s, "snapshot", ""); code != 200 {
+		t.Errorf("a new hook's name = %d, want it run", code)
+	}
+	res, err := http.Get(strings.TrimSuffix(s.base, "/_tunneld") + LifecyclePaths["aws.microvm"] + "suspend")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != 405 || res.Header.Get("Allow") != "POST" {
+		t.Errorf("GET = %d, Allow %q; want 405, POST", res.StatusCode, res.Header.Get("Allow"))
+	}
+	for _, name := range []string{"Suspend", "a_b", "-x", "9x", "a/b", "%2e%2e"} {
+		if code, _ := post(t, s, name, ""); code != 404 {
+			t.Errorf("hook %q = %d, want 404", name, code)
+		}
+	}
+	maxBody = 8
+	t.Cleanup(func() { maxBody = 1 << 20 })
+	if code, _ := post(t, s, "run", `{"microvmId":"mvm-1"}`); code != 413 {
+		t.Errorf("a body over the limit = %d, want 413", code)
+	}
+	if b, _ := os.ReadFile(ran); string(b) != "snapshot\n" {
+		t.Errorf("ran = %q, want snapshot alone: nothing for a refused request", b)
+	}
+
+	// A caller that stalls in its body is answered at the hook's limit.
+	s = serve(t, WithHooksDir(dir), WithTimeout("stall", 300*time.Millisecond))
+	conn, err := net.Dial("tcp", strings.TrimPrefix(strings.TrimSuffix(s.base, "/_tunneld"), "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	start := time.Now()
+	_, _ = io.WriteString(conn, "POST "+LifecyclePaths["aws.microvm"]+"stall HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nabc")
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	res, err = http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("a stalled body was never answered: %v", err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 500 || !strings.Contains(string(b), "out of time reading the body") || time.Since(start) > 2*time.Second {
+		t.Errorf("a stalled body = %d %q after %v, want 500 out of time by its limit", res.StatusCode, b, time.Since(start))
+	}
+
+	// A relative hooks.d is tunneld's working directory's, though scripts
+	// run from /.
+	t.Chdir(filepath.Dir(dir))
+	s = serve(t, WithHooksDir(filepath.Base(dir)))
+	_ = os.Remove(ran)
+	if code, body := post(t, s, "relative", ""); code != 200 {
+		t.Errorf("a relative hooks.d = %d %q, want its scripts run", code, body)
+	}
+	if b, _ := os.ReadFile(ran); string(b) != "relative\n" {
+		t.Errorf("ran = %q, want relative", b)
+	}
+}
+
+// TestLifecycleScripts pins which scripts run and how: executable regular
+// files, links to them followed, named as run-parts --lsbsysinit takes them,
+// an executable skipped for its name said at info, in byte-wise
+// order, the directory read again for every hook; each as <script> <hook>
+// from /, its own copy of the body on stdin, its output on the records'
+// stream behind its name and the hook.
+func TestLifecycleScripts(t *testing.T) {
+	needsSh(t)
+	dir, out := t.TempDir(), t.TempDir()
+	log := filepath.Join(out, "log")
+	var logged lockedBuffer
+	s := serve(t, WithHooksDir(dir), WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
+	each := `printf '%s %s %s %s ' "$(basename "$0")" "$1" "$TUNNELD_HOOK" "$PWD" >> ` + log + `; cat >> ` + log + `; echo >> ` + log
+	script(t, dir, "20-b", each+"; echo said-b; printf partial")
+	script(t, dir, "10-a", each+"; echo said-a >&2")
+	script(t, dir, "Z9", each)
+	script(t, dir, "my.pkg-hook", each)
+	_ = os.Symlink(filepath.Join(dir, "10-a"), filepath.Join(dir, "15-link"))
+	for _, skipped := range []string{"README.md", ".hidden", "30-c.bak", "40-d.dpkg-old", "50-app.sh"} {
+		script(t, dir, skipped, `echo ran >> `+log)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "50-not-exec"), []byte("#!/bin/sh\necho ran >> "+log+"\n"), 0o644)
+	_ = os.Mkdir(filepath.Join(dir, "60-dir"), 0o755)
+
+	if code, body := post(t, s, "suspend", "BODY"); code != 200 {
+		t.Fatalf("suspend = %d %q", code, body)
+	}
+	b, _ := os.ReadFile(log)
+	want := "10-a suspend suspend / BODY\n15-link suspend suspend / BODY\n20-b suspend suspend / BODY\nZ9 suspend suspend / BODY\nmy.pkg-hook suspend suspend / BODY\n"
+	if string(b) != want {
+		t.Errorf("ran:\n%s\nwant:\n%s", b, want)
+	}
+	for _, line := range []string{"hooks.d/10-a suspend: said-a\n", "hooks.d/20-b suspend: said-b\n", "hooks.d/20-b suspend: partial\n"} {
+		if !strings.Contains(s.logged.String(), line) {
+			t.Errorf("logged %q, want %q", s.logged.String(), line)
+		}
+	}
+
+	if !strings.Contains(logged.String(), "level=INFO") || !strings.Contains(logged.String(), "50-app.sh") {
+		t.Errorf("logged %q, want 50-app.sh's skipping said at info", logged.String())
+	}
+	if strings.Contains(logged.String(), "level=INFO msg=\"hooks.d: skipped for its name, which run-parts --lsbsysinit would not run\" path="+filepath.Join(dir, "50-not-exec")) {
+		t.Error("a file that isn't executable was said at info")
+	}
+
+	_ = os.Remove(filepath.Join(dir, "Z9"))
+	script(t, dir, "05-new", each)
+	_ = os.Remove(log)
+	_, _ = post(t, s, "resume", "")
+	if b, _ := os.ReadFile(log); !strings.HasPrefix(string(b), "05-new resume") || strings.Contains(string(b), "Z9") {
+		t.Errorf("after changing the directory, ran:\n%s\nwant 05-new first and no Z9", b)
+	}
+}
+
+// TestLifecycleAnswers pins the answer: the first failure stops the hook, a
+// 500 naming it, its status and its stderr's end; exit 75 a 503; a script a
+// signal ended 128 plus the signal, one that won't start a shell's 127 or
+// 126; terminate running every script anyway
+// and naming its first failure.
+func TestLifecycleAnswers(t *testing.T) {
+	needsSh(t)
+	dir, out := t.TempDir(), t.TempDir()
+	log := filepath.Join(out, "log")
+	s := serve(t, WithHooksDir(dir))
+	script(t, dir, "10-fail", `echo "10 $1" >> `+log+`; echo "flush failed" >&2; [ "$1" = suspend ] && exit 3; [ "$1" = ready ] && exit 75; [ "$1" = run ] && kill -TERM $$; exit 0`)
+	script(t, dir, "20-after", `echo "20 $1" >> `+log+`; [ "$1" = terminate ] && exit 4; exit 0`)
+
+	code, body := post(t, s, "suspend", "")
+	if code != 500 || !strings.Contains(body, "hooks.d/10-fail suspend: exit status 3") || !strings.Contains(body, "flush failed") {
+		t.Errorf("a failure = %d %q, want 500 naming it with its stderr", code, body)
+	}
+	if code, body := post(t, s, "ready", ""); code != 503 || !strings.Contains(body, "10-fail ready: not yet") {
+		t.Errorf("exit 75 = %d %q, want 503", code, body)
+	}
+	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "exit status "+strconv.Itoa(128+int(syscall.SIGTERM))) {
+		t.Errorf("a signalled script = %d %q, want 500 with 128 plus the signal", code, body)
+	}
+	code, body = post(t, s, "terminate", "")
+	if code != 500 || !strings.Contains(body, "20-after terminate: exit status 4") {
+		t.Errorf("terminate = %d %q, want 500 naming 20-after", code, body)
+	}
+	if b, _ := os.ReadFile(log); string(b) != "10 suspend\n10 ready\n10 run\n10 terminate\n20 terminate\n" {
+		t.Errorf("ran:\n%s\nwant the scripts after a failure skipped, but on terminate", b)
+	}
+	script(t, dir, "05-fail", `echo "05 $1" >> `+log+`; exit 2`)
+	_ = os.Remove(log)
+	if code, body := post(t, s, "terminate", ""); code != 500 || !strings.Contains(body, "05-fail terminate: exit status 2") {
+		t.Errorf("terminate = %d %q, want its first failure named", code, body)
+	}
+	if b, _ := os.ReadFile(log); string(b) != "05 terminate\n10 terminate\n20 terminate\n" {
+		t.Errorf("terminate ran:\n%s\nwant every script", b)
+	}
+	_ = os.WriteFile(filepath.Join(dir, "01-nointerp"), []byte("#!/no/such/interpreter\n"), 0o755)
+	if code, body := post(t, s, "resume", ""); code != 500 || !strings.Contains(body, "01-nointerp resume: exit status 127") {
+		t.Errorf("a missing interpreter = %d %q, want 500 with 127, as a shell says it", code, body)
+	}
+}
+
+// TestLifecycleTime pins a hook's time: its limit ends the running script,
+// SIGTERM within the grace of it, or halfway for a limit under two graces,
+// and SIGKILL at it, a child of its that ignored SIGTERM killed with it; a
+// script that heeds SIGTERM by exiting 0 has finished,
+// but no script starts once its SIGTERM would be due; and the scripts after
+// it never run, answered at the limit, 503 on ready and 500 elsewhere; a
+// request that closes ends its script's session; a hook waits for the one
+// before it.
+func TestLifecycleTime(t *testing.T) {
+	needsSh(t)
+	dir, out := t.TempDir(), t.TempDir()
+	log := filepath.Join(out, "log")
+	runCeiling, buildCeiling = 2*time.Second, 2*time.Second
+	t.Cleanup(func() { runCeiling, buildCeiling = 60*time.Second, 3600*time.Second })
+	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 1200*time.Millisecond), WithTimeout("brief", time.Second), WithTimeout("waiter", 500*time.Millisecond))
+	s.h.grace = 800 * time.Millisecond
+	script(t, dir, "10-slow", `trap 'echo "term $1" >> `+log+`; [ "$1" = graceful ] && exit 0; exit 9' TERM
+[ "$1" = stubborn ] && trap '' TERM
+[ "$1" = orphan ] && sh -c 'trap "" TERM; echo $$ > `+filepath.Join(out, "orphan")+`; while :; do sleep 0.1; done' &
+echo $$ > `+filepath.Join(out, "pid")+`
+sleep 30 & echo $! > `+filepath.Join(out, "child")+`
+wait; while :; do sleep 0.1; done`)
+	script(t, dir, "20-after", `echo "after $1" >> `+log)
+
+	for _, want := range []struct {
+		hook  string
+		code  int
+		limit time.Duration
+	}{
+		{"suspend", 500, 1200 * time.Millisecond}, {"brief", 500, time.Second}, {"ready", 503, 2 * time.Second}, {"stubborn", 500, 2 * time.Second},
+	} {
+		hook := want.hook
+		start := time.Now()
+		code, body := post(t, s, hook, "")
+		took := time.Since(start)
+		if code != want.code || !strings.Contains(body, "10-slow "+hook+": out of time, its limit "+want.limit.String()) {
+			t.Errorf("%s = %d %q, want %d out of time at %v", hook, code, body, want.code, want.limit)
+		}
+		// A script that heeds SIGTERM ends a grace before the limit; one that
+		// ignores it, at the limit.
+		grace := min(s.h.grace, want.limit/2)
+		lo, hi := want.limit-grace, want.limit-grace/2
+		if hook == "stubborn" {
+			lo, hi = want.limit-50*time.Millisecond, want.limit+s.h.grace/2
+		}
+		if took < lo || took > hi {
+			t.Errorf("%s answered after %v, want between %v and %v", hook, took, lo, hi)
+		}
+		pid, _ := os.ReadFile(filepath.Join(out, "pid"))
+		if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); n == 0 || alive(n) {
+			t.Errorf("%s: its script, %q, still runs", hook, pid)
+		}
+		child, _ := os.ReadFile(filepath.Join(out, "child"))
+		if n, _ := strconv.Atoi(strings.TrimSpace(string(child))); n == 0 || alive(n) {
+			t.Errorf("%s: the child its script started, %q, still runs", hook, child)
+		}
+	}
+	if code, body := post(t, s, "orphan", ""); code != 500 {
+		t.Errorf("orphan = %d %q, want 500 out of time", code, body)
+	}
+	orphan, _ := os.ReadFile(filepath.Join(out, "orphan"))
+	on, _ := strconv.Atoi(strings.TrimSpace(string(orphan)))
+	for deadline := time.Now().Add(time.Second); alive(on) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if on == 0 || alive(on) {
+		t.Errorf("a child that ignored SIGTERM, %q, outlived its script's time", orphan)
+	}
+
+	code, body := post(t, s, "graceful", "")
+	if code != 500 || !strings.Contains(body, "20-after graceful: not started, out of time") {
+		t.Errorf("graceful = %d %q, want 10-slow finished and 20-after not started", code, body)
+	}
+	b, _ := os.ReadFile(log)
+	if string(b) != "term suspend\nterm brief\nterm ready\nterm orphan\nterm graceful\n" {
+		t.Errorf("logged:\n%s\nwant SIGTERM heard but by the one ignoring it, and nothing after the slow script", b)
+	}
+
+	_ = os.Remove(filepath.Join(out, "pid"))
+	ctx, cancel := context.WithCancel(t.Context())
+	go func() {
+		for !exists(filepath.Join(out, "pid")) {
+			time.Sleep(10 * time.Millisecond)
+		}
+		cancel()
+	}()
+	if code, _ := postCtx(t, ctx, s, "resume", ""); code != 0 {
+		t.Errorf("a request that closed was answered %d", code)
+	}
+	pid, _ := os.ReadFile(filepath.Join(out, "pid"))
+	n, _ := strconv.Atoi(strings.TrimSpace(string(pid)))
+	for deadline := time.Now().Add(2 * time.Second); alive(n) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if n == 0 || alive(n) {
+		t.Errorf("a closed request's script, %q, still runs", pid)
+	}
+	if !strings.Contains(s.logged.String(), "hooks.d/10-slow resume: request closed") {
+		t.Errorf("logged %q, want the closed request said", s.logged.String())
+	}
+
+	_ = os.Remove(filepath.Join(dir, "10-slow"))
+	script(t, dir, "20-after", `echo "start $1" >> `+log+`; sleep 0.3; echo "end $1" >> `+log)
+	_ = os.Remove(log)
+	var wg sync.WaitGroup
+	for _, hook := range []string{"one", "two"} {
+		wg.Go(func() { post(t, s, hook, "") })
+		time.Sleep(50 * time.Millisecond)
+	}
+	wg.Wait()
+	if b, _ := os.ReadFile(log); string(b) != "start one\nend one\nstart two\nend two\n" {
+		t.Errorf("two hooks at once ran:\n%s\nwant one after the other", b)
+	}
+
+	script(t, dir, "20-after", `sleep 1`)
+	go post(t, s, "hold", "")
+	time.Sleep(100 * time.Millisecond)
+	if code, body := post(t, s, "waiter", ""); code != 500 || body != "hooks.d waiter: out of time waiting on another hook, its limit 500ms\n" {
+		t.Errorf("a hook out of time waiting = %d %q", code, body)
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// alive is whether process pid is still there.
+func alive(pid int) bool {
+	p, err := os.FindProcess(pid)
+	return err == nil && p.Signal(syscall.Signal(0)) == nil
+}
+
+// TestLifecyclePaths pins where the hooks are posted: every provider's path
+// in LifecyclePaths, one added to it included, and beside them each from
+// TUNNELD_HOOKS_PATHS and WithLifecyclePaths, a trailing slash or none, every
+// one answered alike; anything else on the listener a 404. A path that isn't
+// a clean absolute one, or is tunneld's own, is refused before anything
+// listens.
+func TestLifecyclePaths(t *testing.T) {
+	needsSh(t)
+	dir := t.TempDir()
+	ran := filepath.Join(t.TempDir(), "ran")
+	script(t, dir, "10-ran", `echo "$1" >> `+ran)
+	t.Setenv(PathsEnv, " /other/runtime/v2 , /third/hooks/,")
+	s := serve(t, WithHooksDir(dir), WithLifecyclePaths("/code/v1"))
+	root := strings.TrimSuffix(s.base, "/_tunneld")
+	for path, want := range map[string]int{
+		LifecyclePaths["aws.microvm"] + "suspend": 200, "/other/runtime/v2/resume": 200, "/third/hooks/run": 200, "/code/v1/ready": 200,
+		"/other/runtime/suspend": 404, "/elsewhere/v1/suspend": 404,
+	} {
+		res, err := http.Post(root+path, "", nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != want {
+			t.Errorf("POST %s = %d, want %d", path, res.StatusCode, want)
+		}
+	}
+	if b, _ := os.ReadFile(ran); len(strings.Fields(string(b))) != 4 {
+		t.Errorf("ran %q, want the four hooks", b)
+	}
+
+	for _, bad := range []string{"relative/v1", "/a b/", "/a/../b", "/x//y", "/{hook}/", "/_tunneld/hooks/", "/a,b"} {
+		t.Run(bad, func(t *testing.T) {
+			t.Setenv(PathsEnv, bad)
+			_, err := New(WithDir(t.TempDir())).Serve(t.Context(), "127.0.0.1:0")
+			if !errors.Is(err, v1.ErrInvalidEnv) || !strings.Contains(err.Error(), PathsEnv) {
+				t.Errorf("Serve with %q = %v, want ErrInvalidEnv naming %s", bad, err, PathsEnv)
+			}
+		})
+	}
+	t.Setenv(PathsEnv, "")
+	if _, err := New(WithDir(t.TempDir()), WithLifecyclePaths("nope")).Serve(t.Context(), "127.0.0.1:0"); err == nil {
+		t.Error("Serve with a lifecycle path that isn't one = nil, want it refused")
+	}
+
+	LifecyclePaths["other.vm"] = "/other/vm/v1"
+	t.Cleanup(func() { delete(LifecyclePaths, "other.vm") })
+	s = serve(t, WithHooksDir(dir))
+	root = strings.TrimSuffix(s.base, "/_tunneld")
+	for _, path := range []string{LifecyclePaths["aws.microvm"] + "run", "/other/vm/v1/run"} {
+		if res, err := http.Post(root+path, "", nil); err != nil || res.StatusCode != 200 {
+			t.Errorf("POST %s with a provider added to LifecyclePaths = %v, %v; want 200", path, res, err)
+		} else {
+			_ = res.Body.Close()
+		}
+	}
+}
+
+// TestLifecycleLeavesNothing pins that a hook leaves nothing of its own
+// running once answered, though its script left a child holding stdin, a
+// body bigger than the pipe holds unread.
+func TestLifecycleLeavesNothing(t *testing.T) {
+	needsSh(t)
+	dir := t.TempDir()
+	script(t, dir, "10-child", `sleep 3 >/dev/null 2>&1 &`)
+	s := serve(t, WithHooksDir(dir))
+	if code, body := post(t, s, "run", strings.Repeat("x", 512<<10)); code != 200 {
+		t.Fatalf("run = %d %q", code, body)
+	}
+	var stacks string
+	for deadline := time.Now().Add(2 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		buf := make([]byte, 1<<20)
+		if stacks = string(buf[:runtime.Stack(buf, true)]); !strings.Contains(stacks, "(*HooksImpl).run") {
+			return
+		}
+	}
+	t.Errorf("a hook's goroutines outlive it:\n%s", stacks)
+}

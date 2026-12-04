@@ -251,16 +251,21 @@ func (h *HooksImpl) end(cmd *exec.Cmd, err error, terminal *os.File, copied chan
 		_ = terminal.Close()
 		<-copied
 	}
-	state := cmd.ProcessState
-	switch {
-	case state == nil:
+	if cmd.ProcessState == nil {
 		exited(1, "", fmt.Sprint(err))
-	case state.Sys().(syscall.WaitStatus).Signaled():
-		sig := state.Sys().(syscall.WaitStatus).Signal()
-		exited(int32(128+int(sig)), unix.SignalName(sig), "")
-	default:
-		exited(int32(state.ExitCode()), "", "")
+		return
 	}
+	code, signal := status(cmd.ProcessState)
+	exited(code, signal, "")
+}
+
+// status is how a process ended, as a shell says it: its code, or 128 plus
+// the signal that ended it, with the signal's name.
+func status(state *os.ProcessState) (int32, string) {
+	if ws, ok := state.Sys().(syscall.WaitStatus); ok && ws.Signaled() {
+		return int32(128 + int(ws.Signal())), unix.SignalName(ws.Signal())
+	}
+	return int32(state.ExitCode()), ""
 }
 
 // startCode is a shell's status for a command that would not start: 127

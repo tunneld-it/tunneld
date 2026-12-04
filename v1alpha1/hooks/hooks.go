@@ -1,7 +1,8 @@
-// Package hooks is tunneld's side of a microVM's hooks: HooksService,
-// running commands, reading their output, and reading and writing files, as
-// gRPC (Connect), on a listener of its own, for the VM's caller. The router's listener, which the tunnel reaches, never serves
-// them.
+// Package hooks is tunneld's side of a microVM's hooks, on a listener of its
+// own: HooksService, running commands, reading their output, and reading and
+// writing files, as gRPC (Connect), for the VM's caller; and the provider's
+// lifecycle hooks, answered by the scripts in hooks.d. The router's listener, which the
+// tunnel reaches, never serves them.
 package hooks
 
 import (
@@ -43,8 +44,19 @@ type HooksImpl struct {
 	outMu sync.Mutex
 	log   v1.Logger
 	// grace is how long a command a hang-up ended has between SIGTERM and
-	// SIGKILL.
+	// SIGKILL, and a script its hook's limit or a closed request ended.
 	grace time.Duration
+
+	// hooksDir holds the scripts answering a lifecycle hook.
+	hooksDir string
+	// paths are the options' lifecycle paths, and served every one settled
+	// by configure, LifecyclePaths' first.
+	paths, served []string
+	// timeouts are the options' limits, and limits every hook's settled
+	// by configure, each by its variable's name: SUSPEND.
+	timeouts, limits map[string]time.Duration
+	// life holds the lifecycle hook being answered: one at a time.
+	life chan struct{}
 }
 
 var _ Hooks = (*HooksImpl)(nil)
@@ -57,6 +69,7 @@ func New(opts ...Option) *HooksImpl {
 		out:   os.Stderr,
 		log:   slog.New(slog.DiscardHandler),
 		grace: 5 * time.Second,
+		life:  make(chan struct{}, 1),
 	}, opts...)
 }
 
@@ -70,11 +83,16 @@ func WithRecordsTo(w io.Writer) Option { return func(h *HooksImpl) { h.out = w }
 func WithLog(log v1.Logger) Option { return func(h *HooksImpl) { h.log = log } }
 
 // Serve implements Hooks: HooksService at v1.ControlPath plus its own path,
-// /_tunneld/tunneld.hooks.v1.HooksService/<Method>, over HTTP/1.1 and over
-// HTTP/2 without TLS, which Exec's two-way stream needs; any other path is a
-// 404. Nothing but the listener guards it: what reaches addr, a token on
-// AWS's endpoint, a host-only tap, is the gate. It returns once listening.
+// /_tunneld/tunneld.hooks.v1.HooksService/<Method>, and the lifecycle hooks
+// at each of LifecyclePaths and any other lifecycle path, over HTTP/1.1 and over HTTP/2 without TLS, which Exec's
+// two-way stream needs; any other path is a 404. A lifecycle path or a
+// hook's timeout variable that won't parse is refused before anything
+// listens. Nothing but the listener guards it: what reaches addr, a token on
+// the provider's endpoint, a host-only tap, is the gate. It returns once listening.
 func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
+	if err := h.configure(); err != nil {
+		return nil, fmt.Errorf("hooks: %w", err)
+	}
 	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("hooks: listen: %w", err)
@@ -82,6 +100,9 @@ func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
 	path, handler := hooksv1connect.NewHooksServiceHandler(h)
 	mux := http.NewServeMux()
 	mux.Handle(v1.ControlPath+strings.TrimPrefix(path, "/"), http.StripPrefix(strings.TrimSuffix(v1.ControlPath, "/"), handler))
+	for _, p := range h.served {
+		mux.HandleFunc(p+"{hook}", h.lifecycle)
+	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
@@ -93,6 +114,6 @@ func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
 	}
 	context.AfterFunc(ctx, func() { _ = srv.Close() })
 	go func() { _ = srv.Serve(l) }()
-	h.log.Info("serving hooks", "addr", l.Addr().String())
+	h.log.Info("serving hooks", "addr", l.Addr().String(), "hooks.d", h.hooksDir, "lifecycle", h.served)
 	return l.Addr(), nil
 }
