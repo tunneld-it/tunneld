@@ -1,11 +1,13 @@
 package hooks
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -155,7 +157,9 @@ func TestTimeouts(t *testing.T) {
 
 // TestLifecycleRequests pins what reaches the scripts: a POST of a hook
 // named as hooks are named, any such name, one added later included (on
-// Windows, where scripts aren't run, a 501); a GET a 405, a name that isn't one a 404, a body over the limit a 413 with
+// Windows, where scripts aren't run, a 501); a GET a 405, a body that stalls
+// answered out of time at the limit, a relative hooks.d tunneld's working
+// directory's, a name that isn't one a 404, a body over the limit a 413 with
 // nothing run; no directory, or an empty one, a 200.
 func TestLifecycleRequests(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -199,6 +203,37 @@ func TestLifecycleRequests(t *testing.T) {
 	}
 	if b, _ := os.ReadFile(ran); string(b) != "snapshot\n" {
 		t.Errorf("ran = %q, want snapshot alone: nothing for a refused request", b)
+	}
+
+	// A caller that stalls in its body is answered at the hook's limit.
+	s = serve(t, WithHooksDir(dir), WithTimeout("stall", 300*time.Millisecond))
+	conn, err := net.Dial("tcp", strings.TrimPrefix(strings.TrimSuffix(s.base, "/_tunneld"), "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	start := time.Now()
+	_, _ = io.WriteString(conn, "POST "+LifecyclePaths["aws.microvm"]+"stall HTTP/1.1\r\nHost: x\r\nContent-Length: 100\r\n\r\nabc")
+	_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	res, err = http.ReadResponse(bufio.NewReader(conn), nil)
+	if err != nil {
+		t.Fatalf("a stalled body was never answered: %v", err)
+	}
+	b, _ := io.ReadAll(res.Body)
+	if res.StatusCode != 500 || !strings.Contains(string(b), "out of time reading the body") || time.Since(start) > 2*time.Second {
+		t.Errorf("a stalled body = %d %q after %v, want 500 out of time by its limit", res.StatusCode, b, time.Since(start))
+	}
+
+	// A relative hooks.d is tunneld's working directory's, though scripts
+	// run from /.
+	t.Chdir(filepath.Dir(dir))
+	s = serve(t, WithHooksDir(filepath.Base(dir)))
+	_ = os.Remove(ran)
+	if code, body := post(t, s, "relative", ""); code != 200 {
+		t.Errorf("a relative hooks.d = %d %q, want its scripts run", code, body)
+	}
+	if b, _ := os.ReadFile(ran); string(b) != "relative\n" {
+		t.Errorf("ran = %q, want relative", b)
 	}
 }
 
@@ -302,7 +337,8 @@ func TestLifecycleAnswers(t *testing.T) {
 
 // TestLifecycleTime pins a hook's time: its limit ends the running script,
 // SIGTERM within the grace of it, or halfway for a limit under two graces,
-// and SIGKILL at it; a script that heeds SIGTERM by exiting 0 has finished,
+// and SIGKILL at it, a child of its that ignored SIGTERM killed with it; a
+// script that heeds SIGTERM by exiting 0 has finished,
 // but no script starts once its SIGTERM would be due; and the scripts after
 // it never run, answered at the limit, 503 on ready and 500 elsewhere; a
 // request that closes ends its script's session; a hook waits for the one
@@ -317,6 +353,7 @@ func TestLifecycleTime(t *testing.T) {
 	s.h.grace = 800 * time.Millisecond
 	script(t, dir, "10-slow", `trap 'echo "term $1" >> `+log+`; [ "$1" = graceful ] && exit 0; exit 9' TERM
 [ "$1" = stubborn ] && trap '' TERM
+[ "$1" = orphan ] && sh -c 'trap "" TERM; echo $$ > `+filepath.Join(out, "orphan")+`; while :; do sleep 0.1; done' &
 echo $$ > `+filepath.Join(out, "pid")+`
 sleep 30 & echo $! > `+filepath.Join(out, "child")+`
 wait; while :; do sleep 0.1; done`)
@@ -355,12 +392,24 @@ wait; while :; do sleep 0.1; done`)
 			t.Errorf("%s: the child its script started, %q, still runs", hook, child)
 		}
 	}
+	if code, body := post(t, s, "orphan", ""); code != 500 {
+		t.Errorf("orphan = %d %q, want 500 out of time", code, body)
+	}
+	orphan, _ := os.ReadFile(filepath.Join(out, "orphan"))
+	on, _ := strconv.Atoi(strings.TrimSpace(string(orphan)))
+	for deadline := time.Now().Add(time.Second); alive(on) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	if on == 0 || alive(on) {
+		t.Errorf("a child that ignored SIGTERM, %q, outlived its script's time", orphan)
+	}
+
 	code, body := post(t, s, "graceful", "")
 	if code != 500 || !strings.Contains(body, "20-after graceful: not started, out of time") {
 		t.Errorf("graceful = %d %q, want 10-slow finished and 20-after not started", code, body)
 	}
 	b, _ := os.ReadFile(log)
-	if string(b) != "term suspend\nterm brief\nterm ready\nterm graceful\n" {
+	if string(b) != "term suspend\nterm brief\nterm ready\nterm orphan\nterm graceful\n" {
 		t.Errorf("logged:\n%s\nwant SIGTERM heard but by the one ignoring it, and nothing after the slow script", b)
 	}
 

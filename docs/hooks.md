@@ -126,9 +126,16 @@ absolute one, and not under `/_tunneld/`; anything else refuses the start.
 ### Which files run
 
 `/etc/tunneld/hooks.d/`, or the directory `TUNNELD_HOOKS_DIR` names (or
-`hooks.WithHooksDir`), read again for every hook. A file dropped in takes part
+`hooks.WithHooksDir`; a relative one is from tunneld's working directory),
+read again for every hook. A file dropped in takes part
 from the next one. A missing or empty directory is no error: every hook
 answers 200.
+
+**An image that enables `ready` needs a script for it.** With none, `ready`
+answers 200 at once, and the provider snapshots the image then, its app
+perhaps still starting, for every microVM run from it. The script checks the
+app and exits 75 while it isn't up, 0 once it is; the
+[plain-app recipe](#a-plain-app-as-the-command) shows one.
 
 - **Names:** as `run-parts --lsbsysinit` takes them:
   - LANANA's (`^[a-z0-9]+$`);
@@ -170,7 +177,9 @@ its `#!` line says what runs it. Each script gets:
     longer string in an environment; tunneld's log warns which.
 - **`/` as its working directory.**
 - **the body on stdin,** whole, a copy for each script: `run`'s JSON, empty
-  for the hooks that have none. A body over 1 MiB is a 413 and nothing runs.
+  for the hooks that have none. A body over 1 MiB is a 413, and one still
+  arriving at the hook's limit is answered out of time; nothing runs for
+  either.
 - **a session of its own,** so ending it ends what it started.
 
 Its stdout and stderr go to tunneld's stderr, the VM's log, a line at a time
@@ -237,7 +246,8 @@ gives up. The answer and the log say which script ran out of time, and on
   script time, and SIGKILL at it;
 - a script that heeds SIGTERM by exiting 0 before the limit has finished,
   and the hook goes on; one that exits otherwise, or is still running at the
-  limit, is out of time;
+  limit, is out of time, and what is left of its session, a child that
+  ignored SIGTERM included, is killed with it;
 - no script starts once its SIGTERM would already be due;
 - the hook answers `503` on `ready` and `validate`, so a check that hangs
   becomes "not yet", and `500` on the rest. Either names the script:

@@ -25,7 +25,8 @@ const runsScripts = true
 // label, leading a session of its own. The request closing ends it: SIGTERM
 // to its session, then SIGKILL once the grace is out. The hook's limit ends
 // it too, SIGTERM grace before it and SIGKILL at it; a script that exits 0
-// in between has finished, any other is out of time. Once it has exited, its
+// in between has finished, any other is out of time, and what is left of its
+// session is killed with it, as on a closed request. Once it has exited, its
 // stdin is closed on any child it left, which runs on, its output read for
 // as long as that child writes.
 func (h *HooksImpl) run(ctx context.Context, deadline time.Time, grace, limit time.Duration, script, hook string, env []string, body []byte) outcome {
@@ -115,6 +116,15 @@ func (h *HooksImpl) run(ctx context.Context, deadline time.Time, grace, limit ti
 	code, _ := status(cmd.ProcessState)
 	o.code = int(code)
 	o.late = termed && o.code != 0
+	// A script the limit or a closed request ended may have left children
+	// that ignored SIGTERM: its session outlives it, and is ended whole.
+	if o.late || o.gone {
+		if pids, err := procutil.Session(cmd.Process.Pid); err == nil {
+			for _, pid := range pids {
+				_ = syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	}
 	o.tail = tail.bytes()
 	return o
 }

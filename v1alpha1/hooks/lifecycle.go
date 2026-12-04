@@ -167,6 +167,13 @@ func (h *HooksImpl) configure() error {
 	} else if h.hooksDir == "" {
 		h.hooksDir = DefaultHooksDir
 	}
+	// Scripts run from /, so a relative directory is settled here, from
+	// tunneld's own working directory.
+	dir, err := filepath.Abs(h.hooksDir)
+	if err != nil {
+		return fmt.Errorf("hooks.d: %w", err)
+	}
+	h.hooksDir = dir
 	limits := maps.Clone(h.timeouts)
 	if limits == nil {
 		limits = map[string]time.Duration{}
@@ -265,13 +272,6 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 	}
 	limit := h.limit(hook)
 	deadline := time.Now().Add(limit)
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
-	if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
-		http.Error(w, fmt.Sprintf("a hook's body is at most %d bytes", maxBody), http.StatusRequestEntityTooLarge)
-		return
-	} else if err != nil {
-		return
-	}
 	late := func(label, why string) {
 		code := http.StatusInternalServerError
 		if hook == "ready" || hook == "validate" {
@@ -280,6 +280,23 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 		h.log.Info("hook", "hook", hook, "status", code, "script", label, "limit", limit)
 		http.Error(w, fmt.Sprintf("%s: %s, its limit %s", label, why, limit), code)
 	}
+
+	// The body is read within the hook's limit too: a caller that stalls
+	// in it holds nothing past it.
+	rc := http.NewResponseController(w)
+	_ = rc.SetReadDeadline(deadline)
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if mbe := (*http.MaxBytesError)(nil); errors.As(err, &mbe) {
+		http.Error(w, fmt.Sprintf("a hook's body is at most %d bytes", maxBody), http.StatusRequestEntityTooLarge)
+		return
+	} else if errors.Is(err, os.ErrDeadlineExceeded) {
+		// The deadline stays, so the rest of the body is never waited for.
+		late("hooks.d "+hook, "out of time reading the body")
+		return
+	} else if err != nil {
+		return
+	}
+	_ = rc.SetReadDeadline(time.Time{})
 
 	wait := time.NewTimer(time.Until(deadline))
 	defer wait.Stop()

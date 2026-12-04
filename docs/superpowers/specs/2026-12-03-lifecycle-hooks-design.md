@@ -478,3 +478,12 @@ exec supervisorctl signal USR2 app   # or an XML-RPC sendRemoteCommEvent
 - **The stdin pipe** is closed when a script exits, so a child left holding
   it never pins a goroutine.
 - **Windows** answers every lifecycle hook 501, as `Exec` is Unimplemented.
+- **The body is read within the hook's limit.** A caller that stalls in it is
+  answered out of time, and nothing runs.
+- **A script out of time takes its session with it.** Once the limit or a
+  closed request has ended it, its session's remaining members (a child that
+  ignored SIGTERM, say) are SIGKILLed, found by session id after the leader
+  is gone. A script that finished, its exit 0 after SIGTERM included, keeps
+  its background children.
+- **A relative hooks.d** is settled to an absolute path at startup, since
+  scripts run from `/`.
