@@ -127,6 +127,40 @@ together. On every other hook it runs the scripts and answers for them.
 - A `run` that comes after the run has stopped answers `500`
   (`tunneld run: the run has ended`).
 
+**The `run` payload can hand tunneld environment.** The string a microVM is
+run with (`run-microvm --run-hook-payload`) arrives in `run`'s body. tunneld
+reads it as the base64 of JSON with an `env` object of names to string
+values, and sets each name in its own environment before the first mint. The
+mint reads them, so a value known only once a microVM runs
+(`LIBTUNNEL__CLOUDFLARE_RECORD_ID`, the record its hostname is resumed by) is
+in the first mint rather than in a second that replaces it, and the image
+never changes:
+
+```sh
+payload=$(printf '%s' '{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc123"}}' | base64)
+aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payload"
+```
+
+- **Where it is in the body:** the `runHookPayload` beside the `microvmId`,
+  as the provider documents it, or else the whole body.
+- **Base64,** so nothing needs escaping in the body's JSON, an environment
+  variable or a shell. The provider's limit of 16,384 bytes is on the base64,
+  which leaves about 12 KB of JSON.
+- **Every name in `env`** is set, as it is. Other keys in the JSON are left
+  alone.
+- **Names starting `LIBTUNNEL_` or `TUNNELD_`** are tunneld's own: they're
+  kept from the programs it starts (origins, `Exec`, hooks.d scripts). Any
+  other name in `env` reaches them.
+- **Only the first `run` counts.** A second one's `env` is ignored, since the
+  tunnel already exists.
+- **A payload that won't decode, isn't such JSON, or has no `env`,** sets
+  nothing, and `run` answers as it would without one. Plain JSON, not
+  base64, sets nothing either. tunneld's log warns which it was (never what
+  the payload held), since the first mint then goes without it. An empty
+  body warns of nothing.
+- **hooks.d scripts get the whole payload** as `TUNNELD_HOOK_RUN_HOOK_PAYLOAD`
+  (still base64, as sent) and in the body on stdin.
+
 | Hook        | When the provider calls it                        | Body | Its timeout   |
 | ----------- | ------------------------------------------------- | ---- | ------------- |
 | `ready`     | While the image builds, once `ENTRYPOINT` starts  | none | 1–3600 s      |

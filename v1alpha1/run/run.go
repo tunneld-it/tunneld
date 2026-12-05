@@ -46,6 +46,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // Option configures a RunImpl, at construction or for one call to Run.
@@ -328,6 +329,8 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 				return nil
 			}
 		}
+		// What the provider handed this microVM, applied before the mint.
+		run.setEnv(run.lifecycle.Env())
 	}
 
 	spec := run.spec
@@ -956,4 +959,20 @@ func hostHeader() (key, value string) {
 // started by an agent host that says so.
 func agentHeader() (key, value string) {
 	return v1.AgentHeader, os.Getenv("AI_AGENT")
+}
+
+// setEnv sets each of env in this process's environment before the first
+// mint, which reads libtunnel's own, hiding those named LIBTUNNEL_ or
+// TUNNELD_ from the programs it starts (envutil.Hide). A name the
+// environment won't take is skipped, and said.
+func (r *RunImpl) setEnv(env map[string]string) {
+	for _, name := range slices.Sorted(maps.Keys(env)) {
+		if err := os.Setenv(name, env[name]); err != nil {
+			r.log.Warn("a run payload's variable was not set", "name", name, "error", err)
+			continue
+		}
+		if strings.HasPrefix(name, "LIBTUNNEL_") || strings.HasPrefix(name, "TUNNELD_") {
+			envutil.Hide(name)
+		}
+	}
 }

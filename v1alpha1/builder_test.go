@@ -2857,7 +2857,7 @@ func (f *fakeHooks) Handle(ctx context.Context, l lifecycle.Lifecycle) {
 		f.handed <- l
 		return
 	}
-	_ = l.Run(ctx)
+	_ = l.Run(ctx, nil)
 }
 
 // TestAHandedOffRunLetsGoOfTheTerminal pins a run a hand-off left behind:
@@ -2918,7 +2918,8 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 
 // TestRunWaitsForItsHooks pins a run whose hooks drive it: the router and
 // everything before the mint stand up, then nothing is minted, and no
-// credential looked for, until the hooks call Run; and a run stopped before
+// credential looked for, until the hooks call Run, whose env the mint then
+// sees; and a run stopped before
 // that ends quietly, having minted nothing.
 func TestRunWaitsForItsHooks(t *testing.T) {
 	t.Run("started", func(t *testing.T) {
@@ -2926,9 +2927,14 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
 		ident := &signalIdentity{fakeIdentity: &fakeIdentity{token: "a-credential"}, asked: make(chan struct{}, 4)}
 		minted, routed := make(chan struct{}, 1), make(chan struct{})
+		var atMint string
 		h.router.onRoute = func() { close(routed) }
 		v1.Apply(h.b, WithHooks(fake), WithIdentity(ident), WithIdentityProviders("github"),
-			WithTunnelFactory(func(string) libtunnel.TunnelV1 { minted <- struct{}{}; return h.tunnels[0] }))
+			WithTunnelFactory(func(string) libtunnel.TunnelV1 {
+				atMint = os.Getenv("LIBTUNNEL__TEST_RECORD_ID")
+				minted <- struct{}{}
+				return h.tunnels[0]
+			}))
 		ctx, cancel := context.WithCancel(t.Context())
 		h.cache.onSave = cancel
 		done := make(chan error, 1)
@@ -2954,11 +2960,15 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 			t.Error("a credential was looked for before Run")
 		case <-time.After(200 * time.Millisecond):
 		}
-		if err := l.Run(t.Context()); err != nil {
+		t.Setenv("LIBTUNNEL__TEST_RECORD_ID", "")
+		if err := l.Run(t.Context(), map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc"}); err != nil {
 			t.Fatalf("Run = %v", err)
 		}
 		if err := <-done; err != nil {
 			t.Fatalf("run() = %v", err)
+		}
+		if atMint != "abc" {
+			t.Errorf("the mint saw LIBTUNNEL__TEST_RECORD_ID = %q, want the env Run was handed", atMint)
 		}
 		if len(minted) != 1 || len(ident.asked) != 1 || h.tunnels[0].token != "a-credential" {
 			t.Errorf("after Run: minted %d, credential asked %d, token %q; want one mint with it", len(minted), len(ident.asked), h.tunnels[0].token)

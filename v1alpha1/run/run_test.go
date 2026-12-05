@@ -4,14 +4,17 @@ package run
 
 import (
 	"context"
+	"log/slog"
 	"net/url"
 	"os"
 	"slices"
+	"strings"
 	"testing"
 
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 	"net/http"
 )
 
@@ -213,5 +216,30 @@ func TestWithToken(t *testing.T) {
 	}
 	if got := New(found, WithToken(nil)).token(t.Context()); got != "c" {
 		t.Errorf("credential after WithToken(nil) = %q, want it kept", got)
+	}
+}
+
+// TestSetEnv pins a run payload's env set before the first mint: every name
+// in tunneld's own environment, where the mint reads libtunnel's, those
+// named LIBTUNNEL_ or TUNNELD_ hidden from the programs it starts, the rest
+// passed on, and a name the environment won't take skipped.
+func TestSetEnv(t *testing.T) {
+	for _, name := range []string{"LIBTUNNEL__TEST_RECORD_ID", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD"} {
+		t.Setenv(name, "")
+	}
+	New(WithLog(slog.New(slog.DiscardHandler))).setEnv(map[string]string{
+		"LIBTUNNEL__TEST_RECORD_ID": "abc",
+		"TUNNELD_TEST_PAYLOAD":      "t",
+		"APP_TEST_PAYLOAD":          "a",
+		"BAD=NAME":                  "x",
+	})
+	for name, want := range map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a"} {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	env := strings.Join(envutil.Environ(), "\n")
+	if strings.Contains(env, "LIBTUNNEL__TEST_RECORD_ID=") || strings.Contains(env, "TUNNELD_TEST_PAYLOAD=") || !strings.Contains(env, "APP_TEST_PAYLOAD=a") {
+		t.Errorf("programs' environment = %q, want LIBTUNNEL_ and TUNNELD_ hidden, the rest passed on", env)
 	}
 }

@@ -4,9 +4,12 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -651,5 +654,82 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	s.h.Handle(t.Context(), l)
 	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "hooks.d:") || l.count() != 1 {
 		t.Errorf("run with hooks.d unreadable = %d %q, Run %d times; want the run started and the 500 the scripts'", code, body, l.count())
+	}
+}
+
+// b64 is s in base64, as a run payload is sent.
+func b64(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+
+// TestRunEnv pins the env a run hook's body hands tunneld: its payload, the
+// base64 of JSON {"env": {...}}, every name in env and nothing else in it;
+// taken from the body's runHookPayload, or the whole body when it has none;
+// nothing for plain JSON, a payload that won't decode or parse, or one with
+// no env, each with why, and an empty body with none. The run hook hands it
+// to the run, the scripts still get the payload as sent, and a body with
+// nothing usable is warned of, never with what it held.
+func TestRunEnv(t *testing.T) {
+	envelope := func(payload string) string {
+		b, _ := json.Marshal(map[string]string{"microvmId": "mvm-1", "runHookPayload": payload})
+		return string(b)
+	}
+	const payload = `{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc","TUNNELD_X":"t","APP":"x"},"secrets":{"TOKEN":"s"}}`
+	want := map[string]string{"LIBTUNNEL__CLOUDFLARE_RECORD_ID": "abc", "TUNNELD_X": "t", "APP": "x"}
+	for name, tc := range map[string]struct {
+		body string
+		want map[string]string
+		why  string
+	}{
+		"the envelope":                {envelope(b64(payload)), want, ""},
+		"a bare body":                 {b64(payload), want, ""},
+		"a bare body, a newline":      {b64(payload) + "\n", want, ""},
+		"secrets alone":               {envelope(b64(`{"env":{},"secrets":{"T":"t"}}`)), nil, "runHookPayload has no env"},
+		"plain JSON in the envelope":  {envelope(payload), nil, "runHookPayload is not base64"},
+		"plain JSON as the body":      {payload, nil, "the body is not base64"},
+		"not base64":                  {envelope("tenant-42!"), nil, "runHookPayload is not base64"},
+		"base64 of something else":    {envelope(b64("tenant-42")), nil, `runHookPayload is not the base64 of JSON {"env": {...}} with string values`},
+		"no env":                      {envelope(b64(`{"other":1}`)), nil, "runHookPayload has no env"},
+		"not strings":                 {envelope(b64(`{"env":{"N":1}}`)), nil, `runHookPayload is not the base64 of JSON {"env": {...}} with string values`},
+		"an empty payload":            {envelope(""), nil, "runHookPayload is empty"},
+		"an envelope with no payload": {`{"microvmId":"mvm-1"}`, nil, "the body is not base64"},
+		"no body":                     {"", nil, ""},
+	} {
+		if got, why := runEnv([]byte(tc.body)); !maps.Equal(got, tc.want) || why != tc.why {
+			t.Errorf("%s: runEnv = %v, %q; want %v, %q", name, got, why, tc.want, tc.why)
+		}
+	}
+
+	needsSh(t)
+	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	script(t, dir, "10-see", `printf '%s' "$TUNNELD_HOOK_RUN_HOOK_PAYLOAD" > `+out)
+	s := serve(t, WithHooksDir(dir))
+	encoded := b64(payload)
+	if code, _ := post(t, s, "run", envelope(encoded)); code != 200 {
+		t.Fatalf("run = %d", code)
+	}
+	s.run.mu.Lock()
+	got := s.run.env
+	s.run.mu.Unlock()
+	if !maps.Equal(got, want) {
+		t.Errorf("the run was handed %v, want the payload's env", got)
+	}
+	if seen, _ := os.ReadFile(out); string(seen) != encoded {
+		t.Errorf("the script saw %q, want the payload as sent", seen)
+	}
+
+	// A body with nothing usable in it is said, why and never what it held,
+	// and run still answers 200; a usable one says nothing.
+	var logged lockedBuffer
+	s = serve(t, WithHooksDir(t.TempDir()), WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
+	if code, _ := post(t, s, "run", envelope(`{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"SENTINEL-VALUE"}}`)); code != 200 {
+		t.Errorf("run with an unusable payload = %d, want 200", code)
+	}
+	if got := logged.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "runHookPayload is not base64") || strings.Contains(got, "SENTINEL") {
+		t.Errorf("logged %q, want a warning saying why, holding nothing of the payload", got)
+	}
+	logged = lockedBuffer{}
+	s = serve(t, WithHooksDir(t.TempDir()), WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
+	post(t, s, "run", envelope(encoded))
+	if strings.Contains(logged.String(), "carried no env") {
+		t.Errorf("logged %q for a usable payload", logged.String())
 	}
 }

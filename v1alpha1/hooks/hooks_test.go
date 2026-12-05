@@ -94,18 +94,20 @@ func TestServe(t *testing.T) {
 	}
 }
 
-// fakeLifecycle stands in for the run: it counts its Runs, says each on log
-// when one is named, and answers err.
+// fakeLifecycle stands in for the run: it counts its Runs, keeps the env
+// the last was handed, says each on log when one is named, and answers err.
 type fakeLifecycle struct {
 	mu   sync.Mutex
 	runs int
+	env  map[string]string
 	log  string
 	err  error
 }
 
-func (f *fakeLifecycle) Run(context.Context) error {
+func (f *fakeLifecycle) Run(_ context.Context, env map[string]string) error {
 	f.mu.Lock()
 	f.runs++
+	f.env = env
 	f.mu.Unlock()
 	if f.log != "" {
 		file, _ := os.OpenFile(f.log, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
