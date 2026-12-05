@@ -9,7 +9,6 @@ import (
 	"net"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -151,39 +150,33 @@ func TestPiped(t *testing.T) {
 	}
 }
 
-// TestServe pins the hooks: served at addr, none when it is "", and handed
-// Run with the run's context, nothing started until they call it; a refused
-// listener refused, handed nothing; and no hooks started at once.
+// TestServe pins the hooks: served, and handed Run with the run's context,
+// nothing started until they call it; hooks refused hand nothing over; and no
+// hooks started at once.
 func TestServe(t *testing.T) {
-	if l := New(WithHooksAddr(":32768")); l.Serve(t.Context()) != nil || !closed(l.Started()) {
+	if l := New(); l.Serve(t.Context()) != nil || !closed(l.Started()) {
 		t.Error("with no hooks, not started at Serve")
 	}
-	for name, tc := range map[string]struct {
-		addr   string
-		served []string
-	}{"served": {":32768", []string{":32768"}}, "never served": {"", nil}} {
-		t.Run(name, func(t *testing.T) {
-			h := &fakeHooks{}
-			l := New(WithHooks(h), WithHooksAddr(tc.addr))
-			ctx := context.WithValue(t.Context(), ctxKey{}, "run")
-			if err := l.Serve(ctx); err != nil {
-				t.Fatalf("Serve = %v", err)
-			}
-			if strings.Join(h.served, ",") != strings.Join(tc.served, ",") || h.start == nil || h.ctx != ctx {
-				t.Fatalf("served %v, handed %v with %v; want %v and Run with the run's context", h.served, h.start, h.ctx, tc.served)
-			}
-			if closed(l.Started()) {
-				t.Error("started before the hooks called Run")
-			}
-			_ = h.start(t.Context(), map[string]string{"A": "b"})
-			if !closed(l.Started()) || l.Env()["A"] != "b" {
-				t.Errorf("after the hooks' Run: started %v, env %v", closed(l.Started()), l.Env())
-			}
-		})
+	h := &fakeHooks{}
+	l := New(WithHooks(h))
+	ctx := context.WithValue(t.Context(), ctxKey{}, "run")
+	if err := l.Serve(ctx); err != nil {
+		t.Fatalf("Serve = %v", err)
 	}
-	h := &fakeHooks{err: errors.New("in use")}
-	if err := New(WithHooks(h), WithHooksAddr(":32768")).Serve(t.Context()); err == nil || h.start != nil {
-		t.Errorf("a refused listener = %v, handed %v; want refused, nothing handed", err, h.start)
+	if h.served != 1 || h.start == nil || h.ctx != ctx {
+		t.Fatalf("served %d times, handed %v with %v; want once and Run with the run's context", h.served, h.start, h.ctx)
+	}
+	if closed(l.Started()) {
+		t.Error("started before the hooks called Run")
+	}
+	_ = h.start(t.Context(), map[string]string{"A": "b"})
+	if !closed(l.Started()) || l.Env()["A"] != "b" {
+		t.Errorf("after the hooks' Run: started %v, env %v", closed(l.Started()), l.Env())
+	}
+
+	refused := &fakeHooks{err: errors.New("in use")}
+	if err := New(WithHooks(refused)).Serve(t.Context()); err == nil || refused.start != nil {
+		t.Errorf("hooks refused = %v, handed %v; want refused, nothing handed", err, refused.start)
 	}
 }
 
@@ -318,18 +311,18 @@ func tempFile(t *testing.T, name string) *os.File {
 
 type ctxKey struct{}
 
-// fakeHooks keeps what it was asked to serve and what Handle was handed,
-// refusing to serve with err.
+// fakeHooks counts Serve and keeps what Handle was handed, refusing to serve
+// with err.
 type fakeHooks struct {
 	hooks.Hooks
 	err    error
-	served []string
+	served int
 	ctx    context.Context
 	start  hooks.Start
 }
 
-func (f *fakeHooks) Serve(_ context.Context, addr string) (net.Addr, error) {
-	f.served = append(f.served, addr)
+func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {
+	f.served++
 	return nil, f.err
 }
 

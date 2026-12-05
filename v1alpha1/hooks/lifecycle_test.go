@@ -150,7 +150,7 @@ func TestTimeouts(t *testing.T) {
 	for _, bad := range []string{"0", "-1", "999ms", "0.5s", "abc", ""} {
 		t.Run(bad, func(t *testing.T) {
 			t.Setenv("TUNNELD_HOOKS_SUSPEND_TIMEOUT", bad)
-			_, err := New(WithDir(t.TempDir())).Serve(t.Context(), "127.0.0.1:0")
+			_, err := New(WithDir(t.TempDir()), WithListener(listen(t))).Serve(t.Context())
 			if !errors.Is(err, v1.ErrInvalidEnv) || !strings.Contains(err.Error(), "TUNNELD_HOOKS_SUSPEND_TIMEOUT") {
 				t.Errorf("Serve with %q = %v, want ErrInvalidEnv naming the variable", bad, err)
 			}
@@ -511,14 +511,14 @@ func TestLifecyclePaths(t *testing.T) {
 	for _, bad := range []string{"relative/v1", "/a b/", "/a/../b", "/x//y", "/{hook}/", "/_tunneld/hooks/", "/a,b"} {
 		t.Run(bad, func(t *testing.T) {
 			t.Setenv(PathsEnv, bad)
-			_, err := New(WithDir(t.TempDir())).Serve(t.Context(), "127.0.0.1:0")
+			_, err := New(WithDir(t.TempDir()), WithListener(listen(t))).Serve(t.Context())
 			if !errors.Is(err, v1.ErrInvalidEnv) || !strings.Contains(err.Error(), PathsEnv) {
 				t.Errorf("Serve with %q = %v, want ErrInvalidEnv naming %s", bad, err, PathsEnv)
 			}
 		})
 	}
 	t.Setenv(PathsEnv, "")
-	if _, err := New(WithDir(t.TempDir()), WithLifecyclePaths("nope")).Serve(t.Context(), "127.0.0.1:0"); err == nil {
+	if _, err := New(WithDir(t.TempDir()), WithLifecyclePaths("nope"), WithListener(listen(t))).Serve(t.Context()); err == nil {
 		t.Error("Serve with a lifecycle path that isn't one = nil, want it refused")
 	}
 

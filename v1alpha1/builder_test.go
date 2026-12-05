@@ -1685,7 +1685,8 @@ func TestRun(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newRunHarness(t, live(public))
-				v1.Apply(h.b, WithPid(&fakePid{order: &h.order}))
+				hooks := &fakeHooks{}
+				v1.Apply(h.b, WithPid(&fakePid{order: &h.order}), WithHooks(hooks))
 				was, args := handoff, os.Args
 				var ran, command []string
 				handoff = func(_ string, r, _, c []string) error { ran, command = r, c; return nil }
@@ -1696,6 +1697,9 @@ func TestRun(t *testing.T) {
 				}
 				if !slices.Equal(ran, tc.run) || !slices.Equal(command, tc.command) || len(h.specs) != 0 || len(h.order) != 0 {
 					t.Errorf("handed %q off, the run started with %q, minted %q, effects %v; want %q, %q, nothing here", command, ran, h.specs, h.order, tc.command, tc.run)
+				}
+				if !slices.Equal(hooks.calls, []string{"close"}) {
+					t.Errorf("hooks asked %q, want closed before the hand-off", hooks.calls)
 				}
 			})
 		}
@@ -2862,14 +2866,20 @@ func TestRunComesUpWithNoOrigins(t *testing.T) {
 // asked to serve on, answering err, and starts the run it is handed at once,
 // or, holding, hands its Lifecycle to the case to start.
 type fakeHooks struct {
-	addrs  []string
 	err    error
 	handed chan hooks.Start
+	// calls is Serve and Close in the order asked.
+	calls []string
 }
 
-func (f *fakeHooks) Serve(_ context.Context, addr string) (net.Addr, error) {
-	f.addrs = append(f.addrs, addr)
+func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {
+	f.calls = append(f.calls, "serve")
 	return &net.TCPAddr{}, f.err
+}
+
+func (f *fakeHooks) Close() error {
+	f.calls = append(f.calls, "close")
+	return nil
 }
 
 func (f *fakeHooks) Handle(ctx context.Context, start hooks.Start) {
@@ -2878,6 +2888,27 @@ func (f *fakeHooks) Handle(ctx context.Context, start hooks.Start) {
 		return
 	}
 	_ = start(ctx, nil)
+}
+
+// TestRunSaysItsCommandLine pins the command line said at debug, exactly as
+// the process got it, an empty word and one with a space kept apart; and
+// nothing of it at info.
+func TestRunSaysItsCommandLine(t *testing.T) {
+	for level, want := range map[string]bool{"debug": true, "info": false} {
+		h := newRunHarness(t, live("https://foo.tunneld.domain/"))
+		v1.Apply(h.b, WithLogLevel(level))
+		args := os.Args
+		os.Args = []string{"/usr/local/bin/tunneld", "", "a b", "--"}
+		t.Cleanup(func() { os.Args = args })
+		ctx, cancel := context.WithCancel(t.Context())
+		h.cache.onSave = cancel
+		// The command's own words, so os.Args is only what is said.
+		_ = h.run(t, ctx, ":3000")
+		said := strings.Contains(h.stderr.String(), `msg="command line" argv="[\"/usr/local/bin/tunneld\" \"\" \"a b\" \"--\"]"`)
+		if said != want {
+			t.Errorf("at %s: command line said %v, want %v; stderr:\n%s", level, said, want, h.stderr.String())
+		}
+	}
 }
 
 // TestAHandedOffRunLetsGoOfTheTerminal pins a run a hand-off left behind:
@@ -3033,29 +3064,24 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 	})
 }
 
-// TestRunServesTheHooks pins the hooks' listener: opened once, at the
-// address v1.HooksAddrEnv names, beside the router; none without it; and a
-// run whose hooks cannot be served ends saying why.
+// TestRunServesTheHooks pins the hooks served once, beside the router, and a
+// run whose hooks cannot be served ending saying why.
 func TestRunServesTheHooks(t *testing.T) {
 	for name, tc := range map[string]struct {
-		addr  string
-		err   error
-		asked []string
+		err error
 	}{
-		"named":       {":32768", nil, []string{":32768"}},
-		"none":        {"", nil, nil},
-		"cannot bind": {":32768", errors.New("address already in use"), []string{":32768"}},
+		"served":       {nil},
+		"cannot serve": {errors.New("address already in use")},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newRunHarness(t, live("https://foo.tunneld.domain/"))
 			hooks := &fakeHooks{err: tc.err}
 			v1.Apply(h.b, WithHooks(hooks))
-			t.Setenv(v1.HooksAddrEnv, tc.addr)
 			ctx, cancel := context.WithCancel(t.Context())
 			h.cache.onSave = cancel
 			err := h.run(t, ctx)
-			if !slices.Equal(hooks.addrs, tc.asked) {
-				t.Errorf("served at %q, want %q", hooks.addrs, tc.asked)
+			if !slices.Equal(hooks.calls, []string{"serve"}) {
+				t.Errorf("asked %q, want served once", hooks.calls)
 			}
 			if (tc.err == nil) != (err == nil) || tc.err != nil && !strings.Contains(err.Error(), tc.err.Error()) {
 				t.Errorf("run() = %v, want %v", err, tc.err)
@@ -3071,7 +3097,8 @@ func TestCacheDirHoldsTheHooksRecords(t *testing.T) {
 		t.Skip("no exec on Windows")
 	}
 	dir := t.TempDir()
-	addr, err := New(WithCacheDir(dir)).hooks.Serve(t.Context(), "127.0.0.1:0")
+	t.Setenv(v1.HooksAddrEnv, "127.0.0.1:0")
+	addr, err := New(WithCacheDir(dir)).hooks.Serve(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

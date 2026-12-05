@@ -17,6 +17,19 @@ reaches it can run commands as tunneld's user. Serve it on a port of its own,
 and leave that port out of the tokens callers get. Unset,
 nothing is opened.
 
+- **Which addresses:** `:32768` listens on IPv6 and IPv4 both where the
+  machine has both. An IPv4 host, `0.0.0.0:32768` or `127.0.0.1:32768`,
+  listens on IPv4 alone.
+- **Bound at once:** the address is bound the moment tunneld starts, before
+  anything else, and served once the run is up. A provider that asks `ready`
+  while tunneld is still starting waits for its answer instead of being
+  refused. An address that can't be bound ends the run, saying why.
+- **What reaches it:** with `TUNNELD_LOG=debug`, every connection is logged as
+  it's accepted (`hooks connection`, its remote address) and every request as
+  it arrives (`hooks request`, its method, path, remote address and HTTP
+  version), before anything answers it. A provider that never connects, or
+  asks at a path or with a method tunneld doesn't serve, shows there.
+
 > [!WARNING]
 > **Set, the tunnel waits for the provider's `run` hook.** No `run` hook, no
 > tunnel. A microVM image is built from a snapshot of the running process, so
@@ -336,7 +349,9 @@ it, its time counting from when it came.
 All are environment only. In code, `v1alpha1.WithHooks` takes a
 `hooks.New(...)` with `hooks.WithHooksDir`, `hooks.WithLifecyclePaths` and
 `hooks.WithTimeout`, and a variable that is set wins over its option, so a
-deployed binary can be reconfigured without a rebuild; paths add up. On
+deployed binary can be reconfigured without a rebuild; paths add up.
+`hooks.WithListener` is the exception: a listener handed over in code
+replaces `TUNNELD_HOOKS_ADDR`'s. On
 Windows, where a script's children can't be ended with it, every lifecycle
 hook answers 501. The command tunneld hands its process to after `--` never
 sees `TUNNELD_HOOKS_ADDR`, so a tunneld it starts opens no hooks of its own.

@@ -1,7 +1,7 @@
 // Package lifecycle is a run's stage: the points a run passes from its log
 // file opening to its end, and who holds the process at each. The run and the
 // builder say where it is; the lifecycle serves a microVM's hooks and holds
-// the first mint until a provider's run hook starts it, since a microVM image
+// the first mint until a provider's run hook starts it, because a microVM image
 // is built from a snapshot of the process, and hands the process's streams
 // over: a handed-off run's terminal, a -d run's launcher.
 package lifecycle
@@ -50,8 +50,8 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 //
 // The run and the builder say the rest, in order:
 //   - Serve: once the router and MCP are up, a microVM's hooks served at
-//     their address, none when it is "", and Run handed to them; a run with
-//     no hooks is started at once.
+//     their address, none without one, and Run handed to them; a run with no
+//     hooks is started at once.
 //   - Run: the run's tunnel may be minted. It is the hooks.Start Serve hands
 //     the hooks, so a provider's run hook calls it, beside the scripts in
 //     hooks.d, and answers once it has returned; hooks never served call it
@@ -100,10 +100,6 @@ func WithContext(ctx context.Context) Option { return func(i *LifecycleImpl) { i
 // starts the run at Serve.
 func WithHooks(h hooks.Hooks) Option { return func(i *LifecycleImpl) { i.hooks = h } }
 
-// WithHooksAddr is where Serve serves the hooks: v1.HooksAddrEnv's value.
-// Empty serves none, and the run starts at Serve.
-func WithHooksAddr(addr string) Option { return func(i *LifecycleImpl) { i.hooksAddr = addr } }
-
 // WithLogs is the run's logging, whose lines the lifecycle moves between the
 // streams it holds and its log. Nil keeps none.
 func WithLogs(l logs.Log) Option { return func(i *LifecycleImpl) { i.logs = l } }
@@ -138,7 +134,6 @@ type LifecycleImpl struct {
 	env map[string]string
 
 	hooks      hooks.Hooks
-	hooksAddr  string
 	logs       logs.Log
 	pid        pid.Pid
 	cmd        *cobra.Command
@@ -253,10 +248,8 @@ func (l *LifecycleImpl) Serve(ctx context.Context) error {
 	if l.hooks == nil {
 		return l.Run(ctx, nil)
 	}
-	if l.hooksAddr != "" {
-		if _, err := l.hooks.Serve(ctx, l.hooksAddr); err != nil {
-			return err
-		}
+	if _, err := l.hooks.Serve(ctx); err != nil {
+		return err
 	}
 	l.hooks.Handle(ctx, l.Run)
 	return nil
