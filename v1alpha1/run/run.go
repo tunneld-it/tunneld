@@ -118,6 +118,9 @@ type RunImpl struct {
 	// its Run.
 	hooks     hooks.Hooks
 	lifecycle *lifecycle.LifecycleImpl
+	// serving is called once, when the run is serving: waiting on its hooks'
+	// start, or with its tunnel up.
+	serving func()
 }
 
 // New returns a RunImpl configured by opts: an anonymous mint, a logger that
@@ -165,6 +168,11 @@ func WithHooks(h hooks.Hooks) Option {
 		}
 	}
 }
+
+// WithServing is called once, when the run is serving: as it starts to
+// wait on its hooks' start, everything before the mint stood up, or once its
+// tunnel is up, before the addresses are said. Nil is nothing.
+func WithServing(fn func()) Option { return func(r *RunImpl) { r.serving = fn } }
 
 // WithUserAgent sets the User-Agent the mint says which tunneld is asking with.
 func WithUserAgent(ua string) Option { return func(r *RunImpl) { r.userAgent = ua } }
@@ -269,6 +277,10 @@ func WithAuth(a auth.Auth) Option {
 func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 	run := *r
 	v1.Apply(&run, opts...)
+	if run.serving == nil {
+		run.serving = func() {}
+	}
+	run.serving = sync.OnceFunc(run.serving)
 
 	// The router outlives the run while its tunnel drains — a request still
 	// in flight through the tunnel is still being answered by it — so it
@@ -323,6 +335,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		select {
 		case <-run.lifecycle.Started():
 		default:
+			run.serving()
 			select {
 			case <-run.lifecycle.Started():
 			case <-ctx.Done():
@@ -494,6 +507,7 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	if r.lifecycle != nil {
 		r.lifecycle.TunnelUp()
 	}
+	r.serving()
 
 	// An attached container is served before the tunnel exists —
 	// the binding is what the tunnel is handed to proxy to — so

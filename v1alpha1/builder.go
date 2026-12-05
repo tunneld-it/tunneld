@@ -603,8 +603,11 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 
 	// A run a hand-off left behind shares the command's terminal: from here
 	// on its streams are its log's, the address and an origin's mirrored
-	// lines included, and nothing it prints lands on the command's screen
-	// but one line should it end in an error, naming the log.
+	// lines included. Its log lines still reach the terminal until the run is
+	// serving (serving), so a start that hangs or fails is seen where the
+	// command's output is; after that, nothing it prints lands there but one
+	// line should it end in an error, naming the log.
+	serving := func() {}
 	if handedOff {
 		path := "none"
 		if f := b.log.File(); f != nil {
@@ -614,14 +617,18 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		if rerr != nil {
 			log.Warn("cannot let go of the command's terminal", "error", rerr)
 		} else {
+			b.logOut = terminal
+			_, _ = b.logger()
 			defer func() {
+				b.logOut = nil
+				b.log.Detach()
 				if exit := (v1.ExitError{}); err != nil && !(errors.As(err, &exit) && exit.Quiet) {
 					fmt.Fprintf(terminal, "tunneld: %v (log: %s)\n", err, path)
 				}
 				_ = terminal.Close()
 			}()
 		}
-		b.log.Detach()
+		serving = b.log.Detach
 	}
 
 	// A misspelled provider is an error, and it is worth finding out now:
@@ -879,6 +886,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		run.WithTunnel(b.newTunnel),
 		run.WithToken(token),
 		run.WithHooks(b.hooks),
+		run.WithServing(serving),
 		run.WithUserAgent(UserAgent()),
 		run.WithLocalURL(local),
 		run.WithLog(log),
@@ -1000,6 +1008,9 @@ func (b *BuilderImpl) logger() (*slog.Logger, error) {
 		return b.log.Logger(), fmt.Errorf("%w: %q, want debug, info, warn or error (--log-level or $%s)", v1.ErrInvalidLogLevel, b.logLevel, v1.LogEnv)
 	}
 	stderr := b.Command().ErrOrStderr()
+	if b.logOut != nil {
+		stderr = b.logOut
+	}
 	var handler slog.Handler = slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})
 	if console.IsTerminal(stderr) {
 		handler = logs.Pretty(stderr, level)

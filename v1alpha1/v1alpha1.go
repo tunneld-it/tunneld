@@ -403,6 +403,10 @@ type BuilderImpl struct {
 	// hooks serves a microVM's hooks when v1.HooksAddrEnv names an address.
 	hooks Hooks
 
+	// logOut is where shown log lines go instead of the command's stderr, or
+	// nil: a handed-off run's terminal, until the run is serving.
+	logOut io.Writer
+
 	// pid is how the run is found and handed back from outside it, for the
 	// npm launcher; nil, the default, is neither. See WithPid.
 	pid Pid

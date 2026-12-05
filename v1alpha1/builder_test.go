@@ -2862,21 +2862,24 @@ func (f *fakeHooks) Handle(ctx context.Context, l lifecycle.Lifecycle) {
 
 // TestAHandedOffRunLetsGoOfTheTerminal pins a run a hand-off left behind:
 // its streams are released to its log before anything is printed, so the
-// command's terminal shows nothing of the run's, but one line naming the
-// error and the log should the run end in one; and a run started any other
-// way keeps its own.
+// command's terminal shows nothing printed of the run's, only its log lines
+// until it is serving, and one line naming the error and the log should the
+// run end in one; and a run started any other way keeps its own.
 func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 	for name, tc := range map[string]struct {
 		handedOff bool
 		tun       *fakeTunnel
+		level     string
 		want      string
 	}{
-		"handed off":         {true, live("https://foo.tunneld.domain/"), ""},
-		"handed off, failed": {true, dead(errors.New("no edge")), "tunneld: "},
-		"started directly":   {false, live("https://foo.tunneld.domain/"), ""},
+		"handed off":          {true, live("https://foo.tunneld.domain/"), "", ""},
+		"handed off, failed":  {true, dead(errors.New("no edge")), "", "tunneld: "},
+		"handed off, logging": {true, live("https://foo.tunneld.domain/"), "info", "level=INFO msg=\"tunneld starting\""},
+		"started directly":    {false, live("https://foo.tunneld.domain/"), "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newRunHarness(t, tc.tun, ":3000")
+			WithLogLevel(tc.level)(h.b)
 			if tc.handedOff {
 				t.Setenv("TUNNELD_HANDOFF_PID", strconv.Itoa(os.Getppid()))
 			}
@@ -2896,20 +2899,25 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 			}
 			t.Cleanup(func() { release = was })
 			ctx, cancel := context.WithCancel(t.Context())
-			h.cache.onSave = cancel
+			h.cache.onSave = func() {
+				h.b.log.Logger().Info("after serving")
+				cancel()
+			}
 			_ = h.run(t, ctx)
 
 			if want := map[bool]int{true: 1, false: 0}[tc.handedOff]; released != want {
 				t.Errorf("released %d times, want %d", released, want)
 			}
-			if tc.handedOff && printed != 0 {
+			if tc.handedOff && tc.level == "" && printed != 0 {
 				t.Errorf("released after %d bytes were printed, want before anything", printed)
 			}
 			said, _ := os.ReadFile(terminal.Name())
 			switch {
 			case tc.want == "" && len(said) != 0:
 				t.Errorf("the command's terminal got %q, want nothing", said)
-			case tc.want != "" && (!strings.HasPrefix(string(said), tc.want) || !strings.Contains(string(said), "no edge") || !strings.Contains(string(said), "(log: ")):
+			case tc.level != "" && (!strings.Contains(string(said), tc.want) || strings.Contains(string(said), "after serving") || strings.Contains(string(said), "foo.tunneld.domain/")):
+				t.Errorf("the command's terminal got %q, want the log lines up to serving and nothing printed", said)
+			case tc.level == "" && tc.want != "" && (!strings.HasPrefix(string(said), tc.want) || !strings.Contains(string(said), "no edge") || !strings.Contains(string(said), "(log: ")):
 				t.Errorf("the command's terminal got %q, want one line with the error and the log", said)
 			}
 		})

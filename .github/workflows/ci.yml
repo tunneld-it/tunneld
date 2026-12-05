@@ -770,7 +770,12 @@ jobs:
       # --ignore-scripts, so nothing in package.json runs. A release publishes
       # to latest; a manual run of this workflow from main can choose beta
       # instead (the dist_tag input).
+      #
+      # Only with the repository variable NPM_PUBLISH set to true; unset, a
+      # release is the tag, the GitHub release and the images, and npm keeps
+      # the version it has.
       - name: publish the platform packages to npm
+        if: vars.NPM_PUBLISH == 'true'
         run: |
           set -euo pipefail
           tag="${{ needs.prepare.outputs.tag }}"

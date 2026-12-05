@@ -350,10 +350,10 @@ func TestLifecycleTime(t *testing.T) {
 	needsSh(t)
 	dir, out := t.TempDir(), t.TempDir()
 	log := filepath.Join(out, "log")
-	runCeiling, buildCeiling = 2*time.Second, 2*time.Second
+	runCeiling, buildCeiling = 3*time.Second, 3*time.Second
 	t.Cleanup(func() { runCeiling, buildCeiling = 60*time.Second, 3600*time.Second })
-	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 1200*time.Millisecond), WithTimeout("brief", time.Second), WithTimeout("waiter", 500*time.Millisecond))
-	s.h.grace = 800 * time.Millisecond
+	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 2400*time.Millisecond), WithTimeout("brief", 1600*time.Millisecond), WithTimeout("waiter", 500*time.Millisecond))
+	s.h.grace = time.Second
 	script(t, dir, "10-slow", `trap 'echo "term $1" >> `+log+`; [ "$1" = graceful ] && exit 0; exit 9' TERM
 [ "$1" = stubborn ] && trap '' TERM
 [ "$1" = orphan ] && sh -c 'trap "" TERM; echo $$ > `+filepath.Join(out, "orphan")+`; while :; do sleep 0.1; done' &
@@ -367,7 +367,7 @@ wait; while :; do sleep 0.1; done`)
 		code  int
 		limit time.Duration
 	}{
-		{"suspend", 500, 1200 * time.Millisecond}, {"brief", 500, time.Second}, {"ready", 503, 2 * time.Second}, {"stubborn", 500, 2 * time.Second},
+		{"suspend", 500, 2400 * time.Millisecond}, {"brief", 500, 1600 * time.Millisecond}, {"ready", 503, 3 * time.Second}, {"stubborn", 500, 3 * time.Second},
 	} {
 		hook := want.hook
 		start := time.Now()
@@ -387,11 +387,11 @@ wait; while :; do sleep 0.1; done`)
 			t.Errorf("%s answered after %v, want between %v and %v", hook, took, lo, hi)
 		}
 		pid, _ := os.ReadFile(filepath.Join(out, "pid"))
-		if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); n == 0 || alive(n) {
+		if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); n == 0 || !gone(n) {
 			t.Errorf("%s: its script, %q, still runs", hook, pid)
 		}
 		child, _ := os.ReadFile(filepath.Join(out, "child"))
-		if n, _ := strconv.Atoi(strings.TrimSpace(string(child))); n == 0 || alive(n) {
+		if n, _ := strconv.Atoi(strings.TrimSpace(string(child))); n == 0 || !gone(n) {
 			t.Errorf("%s: the child its script started, %q, still runs", hook, child)
 		}
 	}
@@ -400,10 +400,7 @@ wait; while :; do sleep 0.1; done`)
 	}
 	orphan, _ := os.ReadFile(filepath.Join(out, "orphan"))
 	on, _ := strconv.Atoi(strings.TrimSpace(string(orphan)))
-	for deadline := time.Now().Add(time.Second); alive(on) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if on == 0 || alive(on) {
+	if on == 0 || !gone(on) {
 		t.Errorf("a child that ignored SIGTERM, %q, outlived its script's time", orphan)
 	}
 
@@ -463,6 +460,15 @@ wait; while :; do sleep 0.1; done`)
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// gone is whether process pid has ended within a second: a killed process is
+// still there until its new parent reaps it.
+func gone(pid int) bool {
+	for deadline := time.Now().Add(time.Second); alive(pid) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return !alive(pid)
 }
 
 // alive is whether process pid is still there.

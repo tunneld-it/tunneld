@@ -1142,7 +1142,8 @@ Patch releases are automatic. Every push to `main` runs the jobs in
   digests already in the registry under the release tag and `latest` (nothing
   is rebuilt), and signs the list's own digest; warms `proxy.golang.org` so
   [pkg.go.dev](https://pkg.go.dev/github.com/tunnel-pizza/tunneld) surfaces
-  the version; and publishes the six platform packages,
+  the version; and, only with the repository variable `NPM_PUBLISH` set to
+  `true`, publishes the six platform packages,
   `@tunnel-pizza/tunneld-<platform>`, to npm with provenance, through npm's
   trusted publisher binding for this repo and workflow (no token). `make
   npm-packages` makes each from `dist/`: the binary the launcher resolves,
