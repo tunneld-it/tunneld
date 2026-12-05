@@ -242,10 +242,14 @@ func TestNewBinds(t *testing.T) {
 	if addr, err := h.Serve(t.Context()); err != nil || addr.String() != bound {
 		t.Fatalf("Serve = %v, %v; want the bound %s", addr, err, bound)
 	}
+	want := http.StatusOK
+	if runtime.GOOS == "windows" {
+		want = http.StatusNotImplemented
+	}
 	select {
 	case code := <-answered:
-		if code != http.StatusOK {
-			t.Errorf("ready = %d once served, want 200", code)
+		if code != want {
+			t.Errorf("ready = %d once served, want %d", code, want)
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("ready never answered once served")
