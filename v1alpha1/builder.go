@@ -458,6 +458,13 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	}
 	stderr := cmd.ErrOrStderr()
 
+	// The command line exactly as this process got it, quoted, at debug: what
+	// started it, a microVM's runtime included, is said before anything reads
+	// it.
+	if log, err := b.logger(); err == nil {
+		log.Debug("command line", "argv", fmt.Sprintf("%q", os.Args))
+	}
+
 	// Ahead of everything a run sets up: it needs no origins, no log file
 	// and no logger, and opens nothing.
 	// Informational whatever it finds: what failed is said on stderr, and the
@@ -550,6 +557,10 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		if err != nil {
 			return fmt.Errorf("--: %w", err)
 		}
+		// The run started below binds the hooks' address itself.
+		if b.hooks != nil {
+			_ = b.hooks.Close()
+		}
 		return handoff(exe, os.Args[1:at], os.Environ(), command)
 	}
 
@@ -557,6 +568,10 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// once it is up. That run is one a launcher waits on, so it never
 	// detaches again.
 	if b.detach && (b.pid == nil || !b.pid.Launched()) {
+		// The run started below binds the hooks' address itself.
+		if b.hooks != nil {
+			_ = b.hooks.Close()
+		}
 		return b.background(cmd, stderr)
 	}
 
@@ -596,7 +611,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		lifecycle.WithMcp(b.mcp),
 		lifecycle.WithKubernetes(b.kubernetes),
 		lifecycle.WithHooks(b.hooks),
-		lifecycle.WithHooksAddr(os.Getenv(v1.HooksAddrEnv)),
 		lifecycle.WithLogs(b.log),
 		lifecycle.WithPid(b.pid),
 		lifecycle.WithOrigins(origins),

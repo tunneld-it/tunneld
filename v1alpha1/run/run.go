@@ -676,10 +676,10 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 		r.said = true
 	}
 
-	// Shown: a launcher waiting to hand the console back gets it now, after
+	// Shown: a launcher waiting to hand the console back gets it here, after
 	// the save, so the file it reads to say what is running is there. Then
 	// what stops the run, when nothing is going to be drawn here: the
-	// addresses are up, the run blocks from now on, and the signal is the
+	// addresses are up, the run blocks from here, and the signal is the
 	// only thing left on this side of it.
 	if r.lifecycle != nil {
 		r.lifecycle.Shown(log)

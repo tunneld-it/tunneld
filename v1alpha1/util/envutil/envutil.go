@@ -29,9 +29,9 @@ func Environ() []string {
 // hidden is every name Hide was given.
 var hidden sync.Map
 
-// Hide keeps names out of Environ from now on: variables set for tunneld
-// itself, a run payload's LIBTUNNEL_ and TUNNELD_ among them, that no
-// program it starts should see.
+// Hide keeps names out of Environ for the rest of the process: variables
+// set for tunneld itself, a run payload's LIBTUNNEL_ and TUNNELD_ among them,
+// that no program it starts should see.
 func Hide(names ...string) {
 	for _, name := range names {
 		hidden.Store(name, true)

@@ -22,13 +22,20 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/cacheutil"
 )
 
-// Hooks serves HooksService and the lifecycle hooks at addr until ctx ends,
+// Hooks serves HooksService and the lifecycle hooks on its listener until ctx ends,
 // answering where it listens once it does; and starts the run with the start
 // handed to Handle: at once for hooks never served, on the provider's run
 // hook for hooks that are.
+//
+// New binds v1.HooksAddrEnv's address, or takes WithListener's in its place;
+// with neither, Serve serves nothing. Bound from the start, a connection made
+// before Serve waits in the listener's queue, answered once Serve serves,
+// rather than refused; a bind that failed is Serve's error. Close lets go of
+// a listener not yet served, for a process that hands the run to another.
 type Hooks interface {
-	Serve(ctx context.Context, addr string) (net.Addr, error)
+	Serve(ctx context.Context) (net.Addr, error)
 	Handle(ctx context.Context, start Start)
+	Close() error
 }
 
 // Start starts a run's tunnel, with env set before its first mint (a run
@@ -72,21 +79,54 @@ type HooksImpl struct {
 	driven     *Start
 	handled    chan struct{}
 	handleOnce sync.Once
+	// listener is where the hooks are served, for Serve to take: nil for
+	// nowhere, or for a bind that failed, listenErr why.
+	listener  net.Listener
+	listenErr error
 }
 
 var _ Hooks = (*HooksImpl)(nil)
 
 // New returns a HooksImpl configured by opts: records in tunneld's run
-// directory and on stderr, and a log that discards.
+// directory and on stderr, a log that discards, and its address, when it has
+// one, bound.
 func New(opts ...Option) *HooksImpl {
+	var l net.Listener
+	var err error
+	if addr := os.Getenv(v1.HooksAddrEnv); addr != "" {
+		l, err = net.Listen(network(addr), addr)
+	}
 	return v1.Apply(&HooksImpl{
-		dir:     cacheutil.Dir(),
-		out:     os.Stderr,
-		log:     slog.New(slog.DiscardHandler),
-		grace:   5 * time.Second,
-		life:    make(chan struct{}, 1),
-		handled: make(chan struct{}),
+		dir:       cacheutil.Dir(),
+		out:       os.Stderr,
+		log:       slog.New(slog.DiscardHandler),
+		grace:     5 * time.Second,
+		life:      make(chan struct{}, 1),
+		handled:   make(chan struct{}),
+		listener:  l,
+		listenErr: err,
 	}, opts...)
+}
+
+// WithListener is where the hooks are served, in place of v1.HooksAddrEnv's
+// address, which it closes.
+func WithListener(l net.Listener) Option {
+	return func(h *HooksImpl) {
+		if h.listener != nil {
+			_ = h.listener.Close()
+		}
+		h.listener, h.listenErr = l, nil
+	}
+}
+
+// Close implements Hooks.
+func (h *HooksImpl) Close() error {
+	if h.listener == nil {
+		return nil
+	}
+	l := h.listener
+	h.listener = nil
+	return l.Close()
 }
 
 // WithDir replaces the directory exec/<cmd_id>.jsonl go in.
@@ -98,21 +138,30 @@ func WithRecordsTo(w io.Writer) Option { return func(h *HooksImpl) { h.out = w }
 // WithLog sets where the server's own lines go.
 func WithLog(log v1.Logger) Option { return func(h *HooksImpl) { h.log = log } }
 
-// Serve implements Hooks: HooksService at v1.ControlPath plus its own path,
+// Serve implements Hooks, nothing and a nil address with no listener:
+// HooksService at v1.ControlPath plus its own path,
 // /_tunneld/tunneld.hooks.v1.HooksService/<Method>, and the lifecycle hooks
 // at each of LifecyclePaths and any other lifecycle path, over HTTP/1.1 and over HTTP/2 without TLS, which Exec's
 // two-way stream needs; any other path is a 404. A lifecycle path or a
 // hook's timeout variable that won't parse is refused before anything
-// listens. Nothing but the listener guards it: what reaches addr, a token on
+// listens. Nothing but the listener guards it: what reaches it, a token on
 // the provider's endpoint, a host-only tap, is the gate. It returns once listening.
-func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
+//
+// An IPv4 host, 0.0.0.0 included, listens on IPv4 alone; any other, or none,
+// as Go listens for "tcp", both where it can. Every connection and every
+// request is logged at debug as it arrives, before anything answers it.
+func (h *HooksImpl) Serve(ctx context.Context) (net.Addr, error) {
+	if h.listenErr != nil {
+		return nil, fmt.Errorf("hooks: %w", h.listenErr)
+	}
+	if h.listener == nil {
+		return nil, nil
+	}
 	if err := h.configure(); err != nil {
 		return nil, fmt.Errorf("hooks: %w", err)
 	}
-	l, err := net.Listen("tcp", addr)
-	if err != nil {
-		return nil, fmt.Errorf("hooks: listen: %w", err)
-	}
+	l := h.listener
+	h.listener = nil
 	path, handler := hooksv1connect.NewHooksServiceHandler(h)
 	mux := http.NewServeMux()
 	mux.Handle(v1.ControlPath+strings.TrimPrefix(path, "/"), http.StripPrefix(strings.TrimSuffix(v1.ControlPath, "/"), handler))
@@ -123,7 +172,15 @@ func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
 	protocols.SetHTTP1(true)
 	protocols.SetUnencryptedHTTP2(true)
 	srv := &http.Server{
-		Handler:           mux,
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			h.log.Debug("hooks request", "method", r.Method, "path", r.URL.Path, "remote", r.RemoteAddr, "proto", r.Proto)
+			mux.ServeHTTP(w, r)
+		}),
+		ConnState: func(c net.Conn, state http.ConnState) {
+			if state == http.StateNew {
+				h.log.Debug("hooks connection", "remote", c.RemoteAddr().String())
+			}
+		},
 		Protocols:         protocols,
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(h.log.Handler(), slog.LevelDebug),
@@ -158,4 +215,14 @@ func (h *HooksImpl) Handle(ctx context.Context, start Start) {
 			h.driven = nil
 		}
 	})
+}
+
+// network is what addr is listened on: tcp4 for an IPv4 host, tcp otherwise.
+func network(addr string) string {
+	if host, _, err := net.SplitHostPort(addr); err == nil {
+		if ip := net.ParseIP(host); ip != nil && ip.To4() != nil && !strings.Contains(host, ":") {
+			return "tcp4"
+		}
+	}
+	return "tcp"
 }
