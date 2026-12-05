@@ -10,10 +10,15 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cnuss/libtunnel"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 	"net/http"
 )
@@ -218,6 +223,52 @@ func TestWithToken(t *testing.T) {
 		t.Errorf("credential after WithToken(nil) = %q, want it kept", got)
 	}
 }
+
+// TestWithServing pins when a run whose hooks are served is serving: once it
+// waits on their start, before anything is minted; a run stopped there ends
+// quietly. The tunnel-up case is driven through the builder.
+func TestWithServing(t *testing.T) {
+	served := make(chan struct{})
+	calls := 0
+	set := make(chan v1.Origins, 1)
+	set <- origins.New(origins.WithOrigins(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:3000"})))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- New().Run(ctx,
+			WithHooks(waitingHooks{}),
+			WithRouter(cancelRouter{}),
+			WithOrigins(set),
+			WithTunnel(func(string) libtunnel.TunnelV1 {
+				t.Error("minted before the hooks' start")
+				return nil
+			}),
+			WithServing(func() {
+				calls++
+				close(served)
+			}),
+		)
+	}()
+	select {
+	case <-served:
+	case <-time.After(5 * time.Second):
+		t.Fatal("never serving while it waited on its hooks")
+	}
+	cancel()
+	if err := <-done; err != nil || calls != 1 {
+		t.Errorf("Run = %v, serving called %d times; want nil and once", err, calls)
+	}
+}
+
+// waitingHooks are served hooks whose start never comes.
+type waitingHooks struct{ hooks.Hooks }
+
+func (waitingHooks) Handle(context.Context, lifecycle.Lifecycle) {}
+
+// cancelRouter is a router the run only ever cancels.
+type cancelRouter struct{ router.Router }
+
+func (cancelRouter) Cancel() {}
 
 // TestSetEnv pins a run payload's env set before the first mint: every name
 // in tunneld's own environment, where the mint reads libtunnel's, those

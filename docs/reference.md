@@ -1211,13 +1211,27 @@ once it is up): the banner, the address, an origin's mirrored lines, warnings,
 even a panic's trace. `tunneld -l`, from the command's shell or
 `docker exec`, lists the run's address, and the log has the rest.
 
-The one exception is a run that ends in an error. It leaves one line on the
-command's terminal, and so in `docker logs`, so a tunnel that never came up
-doesn't go unnoticed:
+Two exceptions:
+
+- **Its log lines, until it's serving.** With `--log-level`
+  (`TUNNELD_LOG`), the lines it shows reach the command's terminal as well
+  as its log until the run is serving: waiting on a microVM's `run` hook,
+  with the hooks served and the origins routed, or with its tunnel up. So a
+  start that hangs or fails shows where the command's output is, a
+  microVM's console included. From then on, only the log has them.
+- **A run that ends in an error.** It leaves one line on the command's
+  terminal, and so in `docker logs`, so a tunnel that never came up doesn't
+  go unnoticed:
 
 ```
 tunneld: unable to fetch tunnel spec: … (log: /root/.cache/tunneld/<key>.log)
 ```
+
+**tunneld as PID 1** (`ENTRYPOINT ["tunneld"]`, nothing handed off): its exit
+takes the machine or container down, and a line still in a pipe goes with
+it. So an exit that's an error says its line on `/dev/console` as well, when
+that isn't stderr already, and the exit waits 2 seconds for whatever carries
+the console and stderr off the machine.
 
 - A command not found is refused before the run is started.
 - `--` with nothing after it hands nothing off: the run is the words before
