@@ -1149,7 +1149,7 @@ default.**
 | `--log-level` | `TUNNELD_LOG` | `debug`\|`info`\|`warn`\|`error` on stderr. Default silent. The run's log file and the terminal's log view keep info and above regardless, and debug too when this asks for it; see [Logs](#logs). |
 | `--multiview` | `TUNNELD_MULTIVIEW` | Answer the tunnel's own address with a panel framing every origin. **Default on**, and inert with a single origin, which keeps the bare address for itself. |
 | `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the panel when there is one, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for the addresses tunnel.pizza mints the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
-| `--mcp` | `TUNNELD_MCP` | Serve MCP on stdin and stdout, for the MCP client that started the run: a plugin's stdio server. stdout then carries JSON-RPC and nothing else, so the addresses a run would print there go to stderr, as does whatever else writes to stdout while it runs: a library, or a program the run starts, and a pipe on stdin is the client's rather than a `kubectl debug -i` session's, so no line on it stops the run: the client closing it does, as a signal would, once that client has sent something on it. A stdin that closes with nothing ever sent (`/dev/null`, or one closed from the start) has no client on it, and the run keeps serving MCP over HTTP. The tunnel's MCP server at `/_tunneld/mcp` is there either way. **Default off.** |
+| `--mcp` | `TUNNELD_MCP` | Serve MCP on stdin and stdout, for the MCP client that started the run: a plugin's stdio server. stdout then carries JSON-RPC and nothing else, so the addresses a run would print there go to stderr, as does whatever else writes to stdout while it runs: a library, or a program the run starts, and a pipe on stdin is the client's rather than a `kubectl debug -i` session's, so no line on it stops the run: the client closing it does, as a signal would, once that client has sent something on it. A stdin that closes with nothing ever sent (`/dev/null`, or one closed from the start) has no client on it, and the run keeps serving MCP over HTTP, as does a run whose stdout can't be held for the client, which says so in its log. The tunnel's MCP server at `/_tunneld/mcp` is there either way. **Default off.** |
 | `-s`, `--silent` | `TUNNELD_SILENT` | Print only the address on stdout, once the tunnel is up, and none of tunneld's own lines on stderr: no banner, origin lines, spinner or stop hint, and no frame or tab. Errors, logs and `--qr` still reach stderr; a program's output goes where it would without `-s`, and nowhere on a terminal. See [Output contract](#output-contract). **Default off.** |
 | `-d`, `--detach` | `TUNNELD_DETACH` | Run in the background: the run is started again in a session of its own, and the prompt comes back once its address is out, with a summary on stderr (none with `-s`). The same run already going is handed back instead. Not on Windows. See [In the background](#in-the-background). **Default off.** |
 | `-l`, `--list` | `TUNNELD_LIST` | List the runs registered on this machine, a line each, and exit; with `-s`, as one JSON array. Takes no origins. See [In the background](#in-the-background). **Default off.** |
@@ -1211,13 +1211,27 @@ once it is up): the banner, the address, an origin's mirrored lines, warnings,
 even a panic's trace. `tunneld -l`, from the command's shell or
 `docker exec`, lists the run's address, and the log has the rest.
 
-The one exception is a run that ends in an error. It leaves one line on the
-command's terminal, and so in `docker logs`, so a tunnel that never came up
-doesn't go unnoticed:
+Two exceptions:
+
+- **Its log lines, until it's serving.** With `--log-level`
+  (`TUNNELD_LOG`), the lines it shows reach the command's terminal as well
+  as its log until the run is serving: waiting on a microVM's `run` hook,
+  with the hooks served and the origins routed, or with its tunnel up. So a
+  start that hangs or fails shows where the command's output is, a
+  microVM's console included. From then on, only the log has them.
+- **A run that ends in an error.** It leaves one line on the command's
+  terminal, and so in `docker logs`, so a tunnel that never came up doesn't
+  go unnoticed:
 
 ```
 tunneld: unable to fetch tunnel spec: … (log: /root/.cache/tunneld/<key>.log)
 ```
+
+**tunneld as PID 1** (`ENTRYPOINT ["tunneld"]`, nothing handed off): its exit
+takes the machine or container down, and a line still in a pipe goes with
+it. So an exit that's an error says its line on `/dev/console` as well, when
+that isn't stderr already, and the exit waits 2 seconds for whatever carries
+the console and stderr off the machine.
 
 - A command not found is refused before the run is started.
 - `--` with nothing after it hands nothing off: the run is the words before

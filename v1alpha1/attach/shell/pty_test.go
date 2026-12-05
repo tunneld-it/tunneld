@@ -11,7 +11,10 @@ import (
 // the second is asked only when the first fails, and both failing says why
 // each did.
 func TestEither(t *testing.T) {
-	a, b := os.NewFile(0, "a"), os.NewFile(0, "b")
+	// Two files to tell apart, with no descriptor behind either: os.NewFile
+	// would give each a finalizer closing its fd, and a second close of one
+	// fd closes whatever reused it.
+	a, b := new(os.File), new(os.File)
 	opens := func(f *os.File, asked *int) opener {
 		return func() (*os.File, *os.File, error) { *asked++; return f, f, nil }
 	}

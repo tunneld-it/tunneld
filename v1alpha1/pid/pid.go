@@ -8,6 +8,7 @@
 package pid
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -31,12 +32,18 @@ var errLocked = errors.New("locked by another process")
 // is already going. Detach, once the addresses are out, hands the run
 // back from a launcher waiting on it — pointing its stdout and stderr at out,
 // or nowhere when out is nil, and telling the launcher — and reports whether
-// one was waiting. Launched is whether one is waiting, before Detach. Runs
-// is every run registered, for -l and for handing a run back.
+// one was waiting. Launched is whether one is waiting, before Detach.
+// HandedOff is whether a hand-off left this run behind on the command's
+// terminal, Orphaned is ctx ended once that command is gone, and Release lets
+// go of the terminal (see the package's Release). Runs is every run
+// registered, for -l and for handing a run back.
 type Pid interface {
 	Register(origins v1.Origins, log v1.Logger) (release func(), err error)
 	Detach(out *os.File, log v1.Logger) bool
 	Launched() bool
+	HandedOff() bool
+	Orphaned(ctx context.Context) context.Context
+	Release(out *os.File) (*os.File, error)
 	Runs() ([]Run, error)
 }
 
@@ -53,16 +60,21 @@ type PidImpl struct {
 	// parent is the launcher waiting on this run, or 0 for none.
 	parent int
 
+	// handedFrom is the command a hand-off left this run behind for, still
+	// its parent, or 0 for none.
+	handedFrom int
+
 	// statusPipe is the pipe that launcher reads a refusal's status from, or
 	// nil.
 	statusPipe *os.File
 }
 
 // New returns a PidImpl configured by opts, pointed at the user's cache
-// directory. It reads v1.NotifyPidEnv and v1.StatusFdEnv once and takes them
-// out of the environment, so no program an origin starts inherits them. The
-// status pipe is taken only from a launcher NotifyPidEnv names: a descriptor
-// number from anywhere else could be one this process opened itself.
+// directory. It reads v1.NotifyPidEnv, v1.StatusFdEnv and the hand-off's
+// variable once and takes them out of the environment, so no program an
+// origin starts inherits them. The status pipe is taken only from a launcher
+// NotifyPidEnv names: a descriptor number from anywhere else could be one
+// this process opened itself.
 func New(opts ...Option) *PidImpl {
 	p := &PidImpl{parent: Parent(os.Getenv(v1.NotifyPidEnv), os.Getppid())}
 	if p.parent != 0 {
@@ -70,6 +82,7 @@ func New(opts ...Option) *PidImpl {
 	}
 	os.Unsetenv(v1.NotifyPidEnv)
 	os.Unsetenv(v1.StatusFdEnv)
+	p.handedFrom = handedFrom()
 	p.dir = cacheutil.Dir()
 	return v1.Apply(p, opts...)
 }
@@ -84,6 +97,12 @@ func WithDir(dir string) Option {
 // environment. 0 is none.
 func WithParent(pid int) Option {
 	return func(p *PidImpl) { p.parent = pid }
+}
+
+// WithHandedFrom replaces the command a hand-off left this run behind for,
+// which New reads from the environment. 0 is none.
+func WithHandedFrom(pid int) Option {
+	return func(p *PidImpl) { p.handedFrom = pid }
 }
 
 // WithStatusPipe replaces the pipe Register writes a refusal's status to, which New
@@ -302,6 +321,9 @@ func (p *PidImpl) Detach(out *os.File, log v1.Logger) bool {
 	p.parent = 0
 	return true
 }
+
+// Release implements Pid with the package's Release.
+func (p *PidImpl) Release(out *os.File) (*os.File, error) { return Release(out) }
 
 // Release points this process's stdout and stderr at out, the run's log, or
 // at /dev/null without one: a run whose streams are no longer its own, a

@@ -550,7 +550,7 @@ func (t *tailBuffer) bytes() []byte {
 	return slices.Clone(t.b)
 }
 
-// drive is the run's part in hook: the live run's Lifecycle.Run for run, by
+// drive is the run's part in hook: the live run's start for run, by
 // the deadline, with the env its body's runHookPayload carries; nothing for
 // the other hooks. A run that has ended has nothing to start.
 func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string, body []byte) error {
@@ -571,7 +571,7 @@ func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string, 
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	return l.Run(ctx, env)
+	return (*l)(ctx, env)
 }
 
 // runEnv is the env a run hook's body hands tunneld: its payload, the

@@ -29,10 +29,11 @@ func TestHelper(t *testing.T) {
 		t.Fatalf("Handoff returned: %v", err)
 	case "handed":
 		orphanedEvery = 10 * time.Millisecond
-		ctx, ok := HandedOff(context.Background())
-		if !ok {
+		p := New(WithDir(""))
+		if !p.HandedOff() {
 			t.Fatal("not handed off")
 		}
+		ctx := p.Orphaned(context.Background())
 		select {
 		case <-ctx.Done():
 			_ = os.WriteFile(os.Getenv("OUT"), []byte("ended"), 0o600)

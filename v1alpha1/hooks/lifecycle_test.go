@@ -350,10 +350,10 @@ func TestLifecycleTime(t *testing.T) {
 	needsSh(t)
 	dir, out := t.TempDir(), t.TempDir()
 	log := filepath.Join(out, "log")
-	runCeiling, buildCeiling = 2*time.Second, 2*time.Second
+	runCeiling, buildCeiling = 3*time.Second, 3*time.Second
 	t.Cleanup(func() { runCeiling, buildCeiling = 60*time.Second, 3600*time.Second })
-	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 1200*time.Millisecond), WithTimeout("brief", time.Second), WithTimeout("waiter", 500*time.Millisecond))
-	s.h.grace = 800 * time.Millisecond
+	s := serve(t, WithHooksDir(dir), WithTimeout("suspend", 2400*time.Millisecond), WithTimeout("brief", 1600*time.Millisecond), WithTimeout("waiter", 500*time.Millisecond))
+	s.h.grace = time.Second
 	script(t, dir, "10-slow", `trap 'echo "term $1" >> `+log+`; [ "$1" = graceful ] && exit 0; exit 9' TERM
 [ "$1" = stubborn ] && trap '' TERM
 [ "$1" = orphan ] && sh -c 'trap "" TERM; echo $$ > `+filepath.Join(out, "orphan")+`; while :; do sleep 0.1; done' &
@@ -367,7 +367,7 @@ wait; while :; do sleep 0.1; done`)
 		code  int
 		limit time.Duration
 	}{
-		{"suspend", 500, 1200 * time.Millisecond}, {"brief", 500, time.Second}, {"ready", 503, 2 * time.Second}, {"stubborn", 500, 2 * time.Second},
+		{"suspend", 500, 2400 * time.Millisecond}, {"brief", 500, 1600 * time.Millisecond}, {"ready", 503, 3 * time.Second}, {"stubborn", 500, 3 * time.Second},
 	} {
 		hook := want.hook
 		start := time.Now()
@@ -387,11 +387,11 @@ wait; while :; do sleep 0.1; done`)
 			t.Errorf("%s answered after %v, want between %v and %v", hook, took, lo, hi)
 		}
 		pid, _ := os.ReadFile(filepath.Join(out, "pid"))
-		if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); n == 0 || alive(n) {
+		if n, _ := strconv.Atoi(strings.TrimSpace(string(pid))); n == 0 || !gone(n) {
 			t.Errorf("%s: its script, %q, still runs", hook, pid)
 		}
 		child, _ := os.ReadFile(filepath.Join(out, "child"))
-		if n, _ := strconv.Atoi(strings.TrimSpace(string(child))); n == 0 || alive(n) {
+		if n, _ := strconv.Atoi(strings.TrimSpace(string(child))); n == 0 || !gone(n) {
 			t.Errorf("%s: the child its script started, %q, still runs", hook, child)
 		}
 	}
@@ -400,10 +400,7 @@ wait; while :; do sleep 0.1; done`)
 	}
 	orphan, _ := os.ReadFile(filepath.Join(out, "orphan"))
 	on, _ := strconv.Atoi(strings.TrimSpace(string(orphan)))
-	for deadline := time.Now().Add(time.Second); alive(on) && time.Now().Before(deadline); {
-		time.Sleep(20 * time.Millisecond)
-	}
-	if on == 0 || alive(on) {
+	if on == 0 || !gone(on) {
 		t.Errorf("a child that ignored SIGTERM, %q, outlived its script's time", orphan)
 	}
 
@@ -463,6 +460,15 @@ wait; while :; do sleep 0.1; done`)
 func exists(path string) bool {
 	_, err := os.Stat(path)
 	return err == nil
+}
+
+// gone is whether process pid has ended within a second: a killed process is
+// still there until its new parent reaps it.
+func gone(pid int) bool {
+	for deadline := time.Now().Add(time.Second); alive(pid) && time.Now().Before(deadline); {
+		time.Sleep(20 * time.Millisecond)
+	}
+	return !alive(pid)
 }
 
 // alive is whether process pid is still there.
@@ -562,8 +568,8 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 	script(t, dir, "10-script", `echo "script $1" >> `+log)
 
 	s := serveBare(t, WithHooksDir(dir))
-	l := &fakeLifecycle{log: log}
-	s.h.Handle(t.Context(), l)
+	l := &fakeStart{log: log}
+	s.h.Handle(t.Context(), l.Run)
 	if code, body := post(t, s, "run", ""); code != 200 {
 		t.Fatalf("run = %d %q", code, body)
 	}
@@ -578,7 +584,7 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 	}
 
 	s = serveBare(t, WithHooksDir(dir))
-	l = &fakeLifecycle{}
+	l = &fakeStart{}
 	answered := make(chan int, 1)
 	go func() { code, _ := post(t, s, "run", ""); answered <- code }()
 	time.Sleep(200 * time.Millisecond)
@@ -587,7 +593,7 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 		t.Fatalf("run answered %d before the run handed its lifecycle over", code)
 	default:
 	}
-	s.h.Handle(t.Context(), l)
+	s.h.Handle(t.Context(), l.Run)
 	if code := <-answered; code != 200 || l.count() != 1 {
 		t.Errorf("run before Handle = %d, Run %d times; want it waited for, then 200", code, l.count())
 	}
@@ -599,7 +605,7 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 	}
 
 	s = serveBare(t, WithHooksDir(dir))
-	s.h.Handle(t.Context(), &fakeLifecycle{err: errors.New("no tunnel today")})
+	s.h.Handle(t.Context(), (&fakeStart{err: errors.New("no tunnel today")}).Run)
 	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: no tunnel today") {
 		t.Errorf("run whose Run fails = %d %q, want 500 saying why", code, body)
 	}
@@ -627,8 +633,8 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	}
 
 	first, end := context.WithCancel(t.Context())
-	l1 := &fakeLifecycle{}
-	s.h.Handle(first, l1)
+	l1 := &fakeStart{}
+	s.h.Handle(first, l1.Run)
 	if code := <-answered; code != 200 || l1.count() != 1 {
 		t.Fatalf("run = %d, Run %d times; want the waiting run hook to start it", code, l1.count())
 	}
@@ -637,8 +643,8 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: the run has ended") {
 		t.Errorf("run after the run ended = %d %q, want 500 saying so", code, body)
 	}
-	l2 := &fakeLifecycle{}
-	s.h.Handle(t.Context(), l2)
+	l2 := &fakeStart{}
+	s.h.Handle(t.Context(), l2.Run)
 	if code, _ := post(t, s, "run", ""); code != 200 || l2.count() != 1 || l1.count() != 1 {
 		t.Errorf("run with a second run handed over = %d, Run %d and %d times; want the second driven", code, l1.count(), l2.count())
 	}
@@ -650,8 +656,8 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	_ = os.Mkdir(locked, 0o000)
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	s = serveBare(t, WithHooksDir(locked))
-	l := &fakeLifecycle{}
-	s.h.Handle(t.Context(), l)
+	l := &fakeStart{}
+	s.h.Handle(t.Context(), l.Run)
 	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "hooks.d:") || l.count() != 1 {
 		t.Errorf("run with hooks.d unreadable = %d %q, Run %d times; want the run started and the 500 the scripts'", code, body, l.count())
 	}

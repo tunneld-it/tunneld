@@ -19,18 +19,21 @@ import (
 
 	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/cacheutil"
 )
 
 // Hooks serves HooksService and the lifecycle hooks at addr until ctx ends,
-// answering where it listens once it does; and drives the run's
-// lifecycle.Lifecycle handed to Handle: at once for hooks never served, from the provider's
-// lifecycle hooks for hooks that are.
+// answering where it listens once it does; and starts the run with the start
+// handed to Handle: at once for hooks never served, on the provider's run
+// hook for hooks that are.
 type Hooks interface {
 	Serve(ctx context.Context, addr string) (net.Addr, error)
-	Handle(ctx context.Context, l lifecycle.Lifecycle)
+	Handle(ctx context.Context, start Start)
 }
+
+// Start starts a run's tunnel, with env set before its first mint (a run
+// payload's env); nil for none.
+type Start func(ctx context.Context, env map[string]string) error
 
 // Option configures a HooksImpl at construction.
 type Option = v1.Option[*HooksImpl]
@@ -61,12 +64,12 @@ type HooksImpl struct {
 	timeouts, limits map[string]time.Duration
 	// life holds the lifecycle hook being answered: one at a time.
 	life chan struct{}
-	// serving is set by Serve. driven is the live run's Lifecycle, from
-	// Handle, nil once that run has ended; handled is closed by the first
-	// Handle, for a run hook that comes before it.
+	// serving is set by Serve. driven is the live run's start, from Handle,
+	// nil once that run has ended; handled is closed by the first Handle, for
+	// a run hook that comes before it.
 	serving    bool
 	drivenMu   sync.Mutex
-	driven     lifecycle.Lifecycle
+	driven     *Start
 	handled    chan struct{}
 	handleOnce sync.Once
 }
@@ -133,16 +136,17 @@ func (h *HooksImpl) Serve(ctx context.Context, addr string) (net.Addr, error) {
 }
 
 // Handle implements Hooks: for hooks never served, or served where scripts
-// aren't run, l.Run at once; for hooks that are, l kept for the provider's
-// lifecycle hooks to call while ctx, the run's, lasts. Each run's replaces
-// the one before.
-func (h *HooksImpl) Handle(ctx context.Context, l lifecycle.Lifecycle) {
+// aren't run, start at once; for hooks that are, start kept for the
+// provider's run hook while ctx, the run's, lasts. Each run's replaces the
+// one before.
+func (h *HooksImpl) Handle(ctx context.Context, start Start) {
 	if !h.serving || !runsScripts {
-		if err := l.Run(ctx, nil); err != nil {
+		if err := start(ctx, nil); err != nil {
 			h.log.Warn("the run did not start", "err", err)
 		}
 		return
 	}
+	l := &start
 	h.drivenMu.Lock()
 	h.driven = l
 	h.drivenMu.Unlock()

@@ -10,10 +10,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/cnuss/libtunnel"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 	"net/http"
 )
@@ -218,6 +222,57 @@ func TestWithToken(t *testing.T) {
 		t.Errorf("credential after WithToken(nil) = %q, want it kept", got)
 	}
 }
+
+// TestWithLifecycle pins a run told by its stage to wait: it says Serving to
+// it once it waits on Started, before anything is minted, and a run stopped
+// there ends quietly. The tunnel-up side is driven through the builder.
+func TestWithLifecycle(t *testing.T) {
+	stage := &waitingStage{serving: make(chan struct{})}
+	set := make(chan v1.Origins, 1)
+	set <- origins.New(origins.WithOrigins(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:3000"})))
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() {
+		done <- New().Run(ctx,
+			WithLifecycle(stage),
+			WithRouter(cancelRouter{}),
+			WithOrigins(set),
+			WithTunnel(func(string) libtunnel.TunnelV1 {
+				t.Error("minted before Started")
+				return nil
+			}),
+		)
+	}()
+	select {
+	case <-stage.serving:
+	case <-time.After(5 * time.Second):
+		t.Fatal("never said Serving while it waited on Started")
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Errorf("Run = %v, want nil", err)
+	}
+}
+
+// waitingStage is a stage whose start never comes; serving closes at
+// Serving.
+type waitingStage struct {
+	lifecycle.Lifecycle
+	serving chan struct{}
+}
+
+func (w *waitingStage) Started() <-chan struct{} { return nil }
+
+func (w *waitingStage) Serving() { close(w.serving) }
+
+func (w *waitingStage) Piped() bool { return false }
+
+func (w *waitingStage) Serve(context.Context) error { return nil }
+
+// cancelRouter is a router the run only ever cancels.
+type cancelRouter struct{ router.Router }
+
+func (cancelRouter) Cancel() {}
 
 // TestSetEnv pins a run payload's env set before the first mint: every name
 // in tunneld's own environment, where the mint reads libtunnel's, those

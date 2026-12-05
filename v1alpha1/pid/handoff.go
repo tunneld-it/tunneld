@@ -14,18 +14,31 @@ const handoffEnv = "TUNNELD_HANDOFF_PID"
 // orphanedEvery is how often a handed-off run looks for its parent.
 var orphanedEvery = time.Second
 
-// HandedOff is ctx for a run Handoff started, ended once the process it was
-// handed off from is gone, as a run left behind by a command that exited
-// outside a container would otherwise go on alone, and true; ctx as it is
-// for any other run, and false. It reads handoffEnv once and takes it out of the environment,
-// so no program an origin starts inherits it.
-func HandedOff(ctx context.Context) (context.Context, bool) {
+// handedFrom is the process handoffEnv names when it is this one's parent,
+// the command a hand-off left this run behind for, or 0. It takes handoffEnv
+// out of the environment, so no program an origin starts inherits it.
+func handedFrom() int {
 	// Only the process that named itself, still this one's parent: PID 1 in
 	// a container, which nothing outlives anyway.
 	from, err := strconv.Atoi(os.Getenv(handoffEnv))
 	os.Unsetenv(handoffEnv)
 	if err != nil || from != os.Getppid() {
-		return ctx, false
+		return 0
+	}
+	return from
+}
+
+// HandedOff implements Pid.
+func (p *PidImpl) HandedOff() bool { return p.handedFrom != 0 }
+
+// Orphaned implements Pid: ctx, ended once the command a hand-off left this
+// run behind for is gone, as a run left behind by a command that exited
+// outside a container would otherwise go on alone; ctx as it is for any
+// other run.
+func (p *PidImpl) Orphaned(ctx context.Context) context.Context {
+	from := p.handedFrom
+	if from == 0 {
+		return ctx
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	go func() {
@@ -43,5 +56,5 @@ func HandedOff(ctx context.Context) (context.Context, bool) {
 			}
 		}
 	}()
-	return ctx, true
+	return ctx
 }

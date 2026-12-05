@@ -32,6 +32,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -41,6 +42,7 @@ import (
 
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/cacheutil"
+	"golang.org/x/term"
 )
 
 // DefaultLines is how many lines the ring keeps. Enough to cover a tunnel
@@ -69,6 +71,7 @@ type Log interface {
 	To(h slog.Handler, level slog.Level)
 	Lines() []string
 	Mute(muted bool)
+	Hold(w io.Writer)
 	Detach()
 	Open(origins v1.Origins)
 	File() *os.File
@@ -111,8 +114,10 @@ type LogImpl struct {
 	// stderr is where --log-level's lines go; nil is silent, the default.
 	stderr slog.Handler
 	// muted is a console a frame is drawing on; detached is a run that has
-	// let go of its caller's streams. Either keeps lines off stderr.
+	// let go of its caller's streams. Either keeps lines off stderr. held is
+	// where shown lines go instead of stderr until Detach, nil for none.
 	muted, detached bool
+	held            slog.Handler
 }
 
 // New returns a LogImpl configured by opts: a ring of DefaultLines, a log
@@ -165,6 +170,24 @@ func (l *LogImpl) Mute(muted bool) {
 	l.muted = muted
 }
 
+// Hold shows lines on w instead of stderr, at the level To set, until Detach:
+// a handed-off run's terminal, once its own stderr is its log. Nothing is
+// shown on w when To set nowhere.
+func (l *LogImpl) Hold(w io.Writer) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.held = Handler(w, &l.shown)
+}
+
+// Handler shows records at level and above on w: Pretty on a terminal, text
+// anywhere else.
+func Handler(w io.Writer, level slog.Leveler) slog.Handler {
+	if f, ok := w.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		return Pretty(w, level)
+	}
+	return slog.NewTextHandler(w, &slog.HandlerOptions{Level: level})
+}
+
 // Detach keeps lines off stderr for the rest of the run: its caller's streams
 // are no longer its own. The file goes on, since it never depended on them.
 func (l *LogImpl) Detach() {
@@ -215,10 +238,14 @@ func (l *LogImpl) Close() { l.file.close() }
 func (l *LogImpl) stderrHandler() slog.Handler {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if l.stderr == nil || l.muted || l.detached {
+	switch {
+	case l.stderr == nil || l.muted || l.detached:
 		return nil
+	case l.held != nil:
+		return l.held
+	default:
+		return l.stderr
 	}
-	return l.stderr
 }
 
 // slot is stderr's place among the logger's handlers. What goes there is set

@@ -18,7 +18,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
@@ -43,9 +42,11 @@ func main() {
 		// programs a run started ended with.
 		exit := v1.ExitError{Code: 1}
 		errors.As(err, &exit)
+		line := ""
 		if !exit.Quiet {
-			fmt.Fprintln(os.Stderr, "tunneld: "+err.Error())
+			line = "tunneld: " + err.Error()
 		}
+		pid.Ending(os.Stderr, line)
 		os.Exit(exit.Code)
 	}
 }
