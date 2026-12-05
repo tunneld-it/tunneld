@@ -155,7 +155,9 @@ aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payl
   tunnel already exists.
 - **A payload that won't decode, isn't such JSON, or has no `env`,** sets
   nothing, and `run` answers as it would without one. Plain JSON, not
-  base64, sets nothing either.
+  base64, sets nothing either. tunneld's log warns which it was (never what
+  the payload held), since the first mint then goes without it. An empty
+  body warns of nothing.
 - **hooks.d scripts get the whole payload** as `TUNNELD_HOOK_RUN_HOOK_PAYLOAD`
   (still base64, as sent) and in the body on stdin.
 

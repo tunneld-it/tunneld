@@ -563,7 +563,12 @@ func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string, 
 	if l == nil {
 		return errors.New("the run has ended")
 	}
-	env := runEnv(body)
+	// A body with nothing usable in it is said, never what it held: the
+	// mint goes out without what the payload was to carry.
+	env, why := runEnv(body)
+	if why != "" {
+		h.log.Warn("the run hook's payload carried no env; the first mint goes without it", "why", why)
+	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
 	return l.Run(ctx, env)
@@ -573,25 +578,36 @@ func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string, 
 // string the microVM was run with (run-microvm --run-hook-payload), the
 // base64 of JSON {"env": {...}, ...}, every name in env. The payload is the
 // body's runHookPayload, the provider's documented envelope, or else the
-// whole body. A payload that won't decode, or isn't such JSON, is nil; so is
-// plain JSON, which isn't base64. The decoder passes over line breaks.
-func runEnv(body []byte) map[string]string {
-	encoded := string(body)
+// whole body. A body with no usable payload is nil, with why, in words that
+// hold nothing of the body: one that won't decode (plain JSON among them),
+// isn't such JSON, or has no env. An empty body is nil with no why: there
+// was no payload to carry. The decoder passes over line breaks.
+func runEnv(body []byte) (env map[string]string, why string) {
+	if len(bytes.TrimSpace(body)) == 0 {
+		return nil, ""
+	}
+	encoded, from := string(body), "the body"
 	var hook struct {
 		RunHookPayload *string `json:"runHookPayload"`
 	}
 	if json.Unmarshal(body, &hook) == nil && hook.RunHookPayload != nil {
-		encoded = *hook.RunHookPayload
+		encoded, from = *hook.RunHookPayload, "runHookPayload"
 	}
 	decoded, err := base64.StdEncoding.DecodeString(encoded)
-	if err != nil || len(decoded) == 0 {
-		return nil
+	switch {
+	case err != nil:
+		return nil, from + " is not base64"
+	case len(decoded) == 0:
+		return nil, from + " is empty"
 	}
 	var payload struct {
 		Env map[string]string `json:"env"`
 	}
-	if json.Unmarshal(decoded, &payload) != nil || len(payload.Env) == 0 {
-		return nil
+	if json.Unmarshal(decoded, &payload) != nil {
+		return nil, from + ` is not the base64 of JSON {"env": {...}} with string values`
 	}
-	return payload.Env
+	if len(payload.Env) == 0 {
+		return nil, from + " has no env"
+	}
+	return payload.Env, ""
 }
