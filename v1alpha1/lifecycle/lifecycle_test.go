@@ -1,9 +1,6 @@
 package lifecycle
 
-import (
-	"errors"
-	"testing"
-)
+import "testing"
 
 // TestLifecycleImpl pins the run as its hooks drive it: Run lets the first
 // mint go ahead, once however often it is called, and TunnelUp says so once
@@ -45,31 +42,5 @@ func TestLifecycleImplEnv(t *testing.T) {
 	_ = l.Run(t.Context(), map[string]string{"SECOND": "x"})
 	if got := l.Env(); len(got) != 1 || got["LIBTUNNEL__CLOUDFLARE_RECORD_ID"] != "abc" {
 		t.Errorf("Env = %v, want the first Run's, as it was handed", got)
-	}
-}
-
-// TestWithCheck pins an env the check refuses: Run's error, and the run not
-// started; once started, a later Run's env isn't checked.
-func TestWithCheck(t *testing.T) {
-	refused := errors.New("no")
-	l := New(WithCheck(func(env map[string]string) error {
-		if env["BAD"] != "" {
-			return refused
-		}
-		return nil
-	}))
-	if err := l.Run(t.Context(), map[string]string{"BAD": "1"}); !errors.Is(err, refused) {
-		t.Errorf("Run with a refused env = %v, want the check's error", err)
-	}
-	select {
-	case <-l.Started():
-		t.Fatal("started on a refused env")
-	default:
-	}
-	if err := l.Run(t.Context(), nil); err != nil {
-		t.Fatalf("Run = %v", err)
-	}
-	if err := l.Run(t.Context(), map[string]string{"BAD": "1"}); err != nil {
-		t.Errorf("a later Run = %v, want its env passed over", err)
 	}
 }

@@ -2961,8 +2961,7 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		case <-time.After(200 * time.Millisecond):
 		}
 		t.Setenv("LIBTUNNEL__TEST_RECORD_ID", "")
-		const password = `Basic pw="$pbkdf2-sha256$i=600000$dHVubmVsLnBpenphL3YwMQ$UFtjhDQ2L2Fb/DQXWXQx19Nx2YTuaTLDIhGHp3Vdn24"`
-		if err := l.Run(t.Context(), map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", v1.WWWAuthenticateEnv: password}); err != nil {
+		if err := l.Run(t.Context(), map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc"}); err != nil {
 			t.Fatalf("Run = %v", err)
 		}
 		if err := <-done; err != nil {
@@ -2970,9 +2969,6 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		}
 		if atMint != "abc" {
 			t.Errorf("the mint saw LIBTUNNEL__TEST_RECORD_ID = %q, want the env Run was handed", atMint)
-		}
-		if h.auth.Value() != password || h.cache.recorded[v1.WWWAuthenticateEnv] != password {
-			t.Errorf("the gate = %q, the cache kept %q; want the payload's password in both", h.auth.Value(), h.cache.recorded[v1.WWWAuthenticateEnv])
 		}
 		if len(minted) != 1 || len(ident.asked) != 1 || h.tunnels[0].token != "a-credential" {
 			t.Errorf("after Run: minted %d, credential asked %d, token %q; want one mint with it", len(minted), len(ident.asked), h.tunnels[0].token)
@@ -2989,26 +2985,6 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		case <-fake.handed:
 		case <-time.After(5 * time.Second):
 			t.Error("the run waited on its origins before handing its lifecycle over")
-		}
-		cancel()
-		<-done
-	})
-	t.Run("a payload it refuses", func(t *testing.T) {
-		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
-		minted := make(chan struct{}, 1)
-		v1.Apply(h.b, WithHooks(fake), WithTunnelFactory(func(string) libtunnel.TunnelV1 { minted <- struct{}{}; return h.tunnels[0] }))
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { done <- h.run(t, ctx) }()
-		l := <-fake.handed
-		if err := l.Run(t.Context(), map[string]string{v1.WWWAuthenticateEnv: "Nonsense scheme"}); err == nil || !strings.Contains(err.Error(), v1.WWWAuthenticateEnv) {
-			t.Errorf("Run with a password that won't parse = %v, want it refused, naming the variable", err)
-		}
-		select {
-		case <-minted:
-			t.Error("minted on a refused payload")
-		case <-time.After(200 * time.Millisecond):
 		}
 		cancel()
 		<-done

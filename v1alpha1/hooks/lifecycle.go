@@ -328,13 +328,8 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 	// and a hooks.d that can't be read holds no tunnel back: for run, the
 	// tunnel's start.
 	if err := h.drive(r.Context(), deadline, hook, body); err != nil {
-		switch {
-		case r.Context().Err() != nil:
-		case errors.Is(err, context.DeadlineExceeded):
+		if r.Context().Err() == nil {
 			late("tunneld "+hook, err.Error())
-		default:
-			h.log.Info("hook", "hook", hook, "status", http.StatusInternalServerError, "err", err)
-			http.Error(w, "tunneld "+hook+": "+err.Error(), http.StatusInternalServerError)
 		}
 		return
 	}
@@ -576,11 +571,10 @@ func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string, 
 
 // runEnv is the env a run hook's body hands tunneld: its payload, the
 // string the microVM was run with (run-microvm --run-hook-payload), the
-// base64 of JSON {"env": {...}, "secrets": {...}}, every name in either, a
-// secret winning over env on a clash. The payload is the body's
-// runHookPayload, the provider's documented envelope, or else the whole body.
-// A payload that won't decode, or isn't such JSON, is nil; so is plain JSON,
-// which isn't base64. The decoder passes over line breaks.
+// base64 of JSON {"env": {...}, ...}, every name in env. The payload is the
+// body's runHookPayload, the provider's documented envelope, or else the
+// whole body. A payload that won't decode, or isn't such JSON, is nil; so is
+// plain JSON, which isn't base64. The decoder passes over line breaks.
 func runEnv(body []byte) map[string]string {
 	encoded := string(body)
 	var hook struct {
@@ -594,16 +588,10 @@ func runEnv(body []byte) map[string]string {
 		return nil
 	}
 	var payload struct {
-		Env     map[string]string `json:"env"`
-		Secrets map[string]string `json:"secrets"`
+		Env map[string]string `json:"env"`
 	}
-	if json.Unmarshal(decoded, &payload) != nil || len(payload.Env)+len(payload.Secrets) == 0 {
+	if json.Unmarshal(decoded, &payload) != nil || len(payload.Env) == 0 {
 		return nil
 	}
-	env := maps.Clone(payload.Env)
-	if env == nil {
-		env = map[string]string{}
-	}
-	maps.Copy(env, payload.Secrets)
-	return env
+	return payload.Env
 }

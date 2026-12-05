@@ -11,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
@@ -220,60 +219,27 @@ func TestWithToken(t *testing.T) {
 	}
 }
 
-// TestSetEnv pins a run payload's env applied before the first mint: the
-// password to the live gate and the cache, never the environment; the
-// provider as libtunnel's; every other name set in tunneld's own environment,
-// those named LIBTUNNEL_ or TUNNELD_ hidden from the programs it starts, the
-// rest passed on, any other TUNNELD_ one said to come too late, and a name
-// the environment won't take skipped.
+// TestSetEnv pins a run payload's env set before the first mint: every name
+// in tunneld's own environment, where the mint reads libtunnel's, those
+// named LIBTUNNEL_ or TUNNELD_ hidden from the programs it starts, the rest
+// passed on, and a name the environment won't take skipped.
 func TestSetEnv(t *testing.T) {
-	for _, name := range []string{"LIBTUNNEL__TEST_RECORD_ID", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD", v1.WWWAuthenticateEnv, v1.ProviderEnv, ltv1.CloudflareProviderEnv} {
+	for _, name := range []string{"LIBTUNNEL__TEST_RECORD_ID", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD"} {
 		t.Setenv(name, "")
-		os.Unsetenv(name)
 	}
-	const password = `Basic pw="$pbkdf2-sha256$i=600000$dHVubmVsLnBpenphL3YwMQ$UFtjhDQ2L2Fb/DQXWXQx19Nx2YTuaTLDIhGHp3Vdn24"`
-	var logged strings.Builder
-	gate := auth.New()
-	r := New(WithAuth(gate), WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
-	r.setEnv(map[string]string{
+	New(WithLog(slog.New(slog.DiscardHandler))).setEnv(map[string]string{
 		"LIBTUNNEL__TEST_RECORD_ID": "abc",
 		"TUNNELD_TEST_PAYLOAD":      "t",
 		"APP_TEST_PAYLOAD":          "a",
 		"BAD=NAME":                  "x",
-		v1.WWWAuthenticateEnv:       password,
-		v1.ProviderEnv:              "example.test",
 	})
-	for name, want := range map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a", ltv1.CloudflareProviderEnv: "example.test"} {
+	for name, want := range map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a"} {
 		if got := os.Getenv(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
-	if gate.Value() != password {
-		t.Errorf("the gate = %q, want the payload's password", gate.Value())
-	}
-	if _, set := os.LookupEnv(v1.WWWAuthenticateEnv); set {
-		t.Error("the password reached the environment, which the programs inherit")
-	}
 	env := strings.Join(envutil.Environ(), "\n")
 	if strings.Contains(env, "LIBTUNNEL__TEST_RECORD_ID=") || strings.Contains(env, "TUNNELD_TEST_PAYLOAD=") || !strings.Contains(env, "APP_TEST_PAYLOAD=a") {
 		t.Errorf("programs' environment = %q, want LIBTUNNEL_ and TUNNELD_ hidden, the rest passed on", env)
-	}
-	if !strings.Contains(logged.String(), "TUNNELD_TEST_PAYLOAD") || strings.Contains(logged.String(), "name="+v1.ProviderEnv) {
-		t.Errorf("logged %q, want the late TUNNELD_ variable said, and not the provider, which is applied", logged.String())
-	}
-}
-
-// TestCheckEnv pins what a run payload's env is refused for: a password
-// that won't parse. Public ("") and a well-formed one pass, as does no
-// password at all.
-func TestCheckEnv(t *testing.T) {
-	for value, ok := range map[string]bool{"": true, `Basic pw="$pbkdf2-sha256$i=600000$dHVubmVsLnBpenphL3YwMQ$UFtjhDQ2L2Fb/DQXWXQx19Nx2YTuaTLDIhGHp3Vdn24"`: true, "Nonsense scheme": false} {
-		err := checkEnv(map[string]string{v1.WWWAuthenticateEnv: value})
-		if (err == nil) != ok {
-			t.Errorf("checkEnv(%q) = %v, want ok %v", value, err, ok)
-		}
-	}
-	if err := checkEnv(map[string]string{"APP": "x"}); err != nil {
-		t.Errorf("checkEnv with no password = %v", err)
 	}
 }

@@ -31,19 +31,11 @@ type Option = v1.Option[*LifecycleImpl]
 type LifecycleImpl struct {
 	started, up       chan struct{}
 	startOnce, upOnce sync.Once
-	// env is what the first Run was handed, read once started is closed;
-	// check is what Run checks it against first.
-	env   map[string]string
-	check func(map[string]string) error
+	// env is what the first Run was handed, read once started is closed.
+	env map[string]string
 }
 
 var _ Lifecycle = (*LifecycleImpl)(nil)
-
-// WithCheck sets what the first Run checks its env against: an env it
-// refuses is Run's error, and the run is not started.
-func WithCheck(check func(map[string]string) error) Option {
-	return func(l *LifecycleImpl) { l.check = check }
-}
 
 // New returns a LifecycleImpl configured by opts, neither started nor up.
 func New(opts ...Option) *LifecycleImpl {
@@ -53,16 +45,6 @@ func New(opts ...Option) *LifecycleImpl {
 // Run implements Lifecycle: the first mint may go ahead, once however often
 // it is called. It returns once it may, not once the tunnel is up.
 func (l *LifecycleImpl) Run(_ context.Context, env map[string]string) error {
-	select {
-	case <-l.started:
-		return nil
-	default:
-	}
-	if l.check != nil {
-		if err := l.check(env); err != nil {
-			return err
-		}
-	}
 	l.startOnce.Do(func() {
 		l.env = maps.Clone(env)
 		close(l.started)
