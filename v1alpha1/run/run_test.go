@@ -15,7 +15,6 @@ import (
 	"github.com/cnuss/libtunnel"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
@@ -224,46 +223,51 @@ func TestWithToken(t *testing.T) {
 	}
 }
 
-// TestWithServing pins when a run whose hooks are served is serving: once it
-// waits on their start, before anything is minted; a run stopped there ends
-// quietly. The tunnel-up case is driven through the builder.
-func TestWithServing(t *testing.T) {
-	served := make(chan struct{})
-	calls := 0
+// TestWithLifecycle pins a run told by its stage to wait: it says Serving to
+// it once it waits on Started, before anything is minted, and a run stopped
+// there ends quietly. The tunnel-up side is driven through the builder.
+func TestWithLifecycle(t *testing.T) {
+	stage := &waitingStage{serving: make(chan struct{})}
 	set := make(chan v1.Origins, 1)
 	set <- origins.New(origins.WithOrigins(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:3000"})))
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)
 	go func() {
 		done <- New().Run(ctx,
-			WithHooks(waitingHooks{}),
+			WithLifecycle(stage),
 			WithRouter(cancelRouter{}),
 			WithOrigins(set),
 			WithTunnel(func(string) libtunnel.TunnelV1 {
-				t.Error("minted before the hooks' start")
+				t.Error("minted before Started")
 				return nil
-			}),
-			WithServing(func() {
-				calls++
-				close(served)
 			}),
 		)
 	}()
 	select {
-	case <-served:
+	case <-stage.serving:
 	case <-time.After(5 * time.Second):
-		t.Fatal("never serving while it waited on its hooks")
+		t.Fatal("never said Serving while it waited on Started")
 	}
 	cancel()
-	if err := <-done; err != nil || calls != 1 {
-		t.Errorf("Run = %v, serving called %d times; want nil and once", err, calls)
+	if err := <-done; err != nil {
+		t.Errorf("Run = %v, want nil", err)
 	}
 }
 
-// waitingHooks are served hooks whose start never comes.
-type waitingHooks struct{ hooks.Hooks }
+// waitingStage is a stage whose start never comes; serving closes at
+// Serving.
+type waitingStage struct {
+	lifecycle.Lifecycle
+	serving chan struct{}
+}
 
-func (waitingHooks) Handle(context.Context, lifecycle.Lifecycle) {}
+func (w *waitingStage) Started() <-chan struct{} { return nil }
+
+func (w *waitingStage) Serving() { close(w.serving) }
+
+func (w *waitingStage) Piped() bool { return false }
+
+func (w *waitingStage) Serve(context.Context) error { return nil }
 
 // cancelRouter is a router the run only ever cancels.
 type cancelRouter struct{ router.Router }

@@ -31,6 +31,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
@@ -39,7 +40,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/run"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/netutil"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/stdioutil"
 	"golang.org/x/term"
 )
 
@@ -535,6 +535,11 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		if b.detach {
 			return errors.New("--detach with a command after --: the command takes this process, so nothing is left to return")
 		}
+		// The run left behind knows it was handed off, and when the command
+		// is gone, through the pid.
+		if b.pid == nil {
+			return errors.New("--: this program does not register its runs")
+		}
 		// The run is started again from this process's own command line, as
 		// -d starts it, with the command and its -- taken off the end.
 		at := len(os.Args) - len(command) - 1
@@ -553,24 +558,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// detaches again.
 	if b.detach && (b.pid == nil || !b.pid.Launched()) {
 		return b.background(cmd, stderr)
-	}
-
-	// The run a command after -- was handed off from ends with it.
-	ctx, handedOff := pid.HandedOff(ctx)
-
-	// An MCP run's stdin and stdout are its client's (mcp.WithStdio), locked
-	// before anything writes: the transport holds stdout alone, and what the
-	// run, a library or a child would print there goes to stderr.
-	var stdin io.Reader
-	var stdout io.Writer
-	if b.mcp {
-		client, restore, err := stdioutil.LockStdout()
-		if err != nil {
-			return fmt.Errorf("--mcp: stdout: %w", err)
-		}
-		defer restore()
-		stdin, stdout = os.Stdin, client
-		cmd.SetOut(stderr)
 	}
 
 	// The logger: resolve the tunnel's log sink from the level the
@@ -594,42 +581,28 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// the tunnel gets.
 	origins := b.settle()
 
-	// The run's log file, as soon as the run has a key to name it by: what
-	// was logged settling the origins is written in first, and everything
-	// after lands in it as it happens — a run that fails from here on leaves
-	// a record of why. Closed last, after the teardown has logged.
-	b.log.Open(origins)
-	defer b.log.Close()
-
-	// A run a hand-off left behind shares the command's terminal: from here
-	// on its streams are its log's, the address and an origin's mirrored
-	// lines included. Its log lines still reach the terminal until the run is
-	// serving (serving), so a start that hangs or fails is seen where the
-	// command's output is; after that, nothing it prints lands there but one
-	// line should it end in an error, naming the log.
-	serving := func() {}
-	if handedOff {
-		path := "none"
-		if f := b.log.File(); f != nil {
-			path = f.Name()
-		}
-		terminal, rerr := release(b.log.File())
-		if rerr != nil {
-			log.Warn("cannot let go of the command's terminal", "error", rerr)
-		} else {
-			b.logOut = terminal
-			_, _ = b.logger()
-			defer func() {
-				b.logOut = nil
-				b.log.Detach()
-				if exit := (v1.ExitError{}); err != nil && !(errors.As(err, &exit) && exit.Quiet) {
-					fmt.Fprintf(terminal, "tunneld: %v (log: %s)\n", err, path)
-				}
-				_ = terminal.Close()
-			}()
-		}
-		serving = b.log.Detach
-	}
+	// The run's stage, from here to its end: who holds the process and its
+	// streams (an MCP client, a hand-off's command, a launcher, kubectl debug
+	// -i), and the hooks it waits on. Begin opens the run's log file, as soon
+	// as the run has a key to name it by: what was logged settling the
+	// origins is written in first, and everything after lands in it as it
+	// happens, so a run that fails from here on leaves a record of why; it
+	// is closed at Ended, after the teardown has logged. An MCP run's stdin
+	// and stdout are its client's (mcp.WithStdio): nothing has written to
+	// stdout before this.
+	stage := lifecycle.New(
+		lifecycle.WithContext(ctx),
+		lifecycle.WithCommand(cmd),
+		lifecycle.WithMcp(b.mcp),
+		lifecycle.WithKubernetes(b.kubernetes),
+		lifecycle.WithHooks(b.hooks),
+		lifecycle.WithHooksAddr(os.Getenv(v1.HooksAddrEnv)),
+		lifecycle.WithLogs(b.log),
+		lifecycle.WithPid(b.pid),
+		lifecycle.WithOrigins(origins),
+	)
+	defer func() { stage.Ended(err) }()
+	ctx = stage.Context()
 
 	// A misspelled provider is an error, and it is worth finding out now:
 	// everything below this opens something — a daemon connection, a
@@ -722,17 +695,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// an unset one would have gone anyway.
 	if b.provider != "" {
 		_ = os.Setenv(ltv1.CloudflareProviderEnv, b.provider)
-	}
-
-	// A microVM's hooks, on a listener of their own when one is named, for
-	// as long as the run: never the router's, which the tunnel reaches.
-	// Opened here, early, so the build's ready hook is answered while the
-	// rest comes up, and before the run asks them when it may mint (see
-	// run.WithHooks).
-	if addr := os.Getenv(v1.HooksAddrEnv); addr != "" && b.hooks != nil {
-		if _, err := b.hooks.Serve(ctx, addr); err != nil {
-			return err
-		}
 	}
 
 	// The credential the mint request carries, looked for at the first mint,
@@ -840,7 +802,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 			mcp.WithAttached(attached),
 			mcp.WithCache(spec),
 			mcp.WithLog(log),
-			mcp.WithStdio(stdin, stdout),
+			mcp.WithStdio(stage.Stdio()),
 			mcp.WithEnded(end),
 		)),
 		// TODO(#209): tell the operator when a visitor finds an origin that
@@ -854,25 +816,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	}
 	ctx = running
 
-	// kubectl debug -i: Ctrl+C ends kubectl and never reaches this process, so
-	// a line on stdin is what stops the run, as a signal would.
-	piped := isPod() && isPipe(cmd.InOrStdin()) && !b.mcp
-	hint := stopHint
-	if piped {
-		var stop context.CancelFunc
-		ctx, stop = context.WithCancel(ctx)
-		defer stop()
-		go func() {
-			_, _ = cmd.InOrStdin().Read(make([]byte, 1))
-			stop()
-		}()
-		hint = detachHint
-	}
-	// Ctrl+C is the command's that this run was handed off from.
-	if handedOff {
-		hint = ""
-	}
-
 	// The run takes its origins from a channel; the settled set is the only
 	// one sent.
 	settled := make(chan v1.Origins, 1)
@@ -885,8 +828,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		run.WithSpec(loaded),
 		run.WithTunnel(b.newTunnel),
 		run.WithToken(token),
-		run.WithHooks(b.hooks),
-		run.WithServing(serving),
+		run.WithLifecycle(stage),
 		run.WithUserAgent(UserAgent()),
 		run.WithLocalURL(local),
 		run.WithLog(log),
@@ -900,16 +842,12 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		run.WithConsole(b.console),
 		run.WithMotd(b.motd),
 		run.WithRouter(b.router),
-		run.WithPid(b.pid),
-		run.WithLogs(b.log),
 		run.WithQR(b.qr),
 		run.WithOpen(b.open),
 		// A log line lands on top of a spinner, so a run with its logger on
 		// gets the lines instead.
 		run.WithSpinner(b.logLevel == "" && !b.silent),
 		run.WithSilent(b.silent),
-		run.WithPiped(piped),
-		run.WithHint(hint),
 		run.WithAuth(b.auth),
 		run.WithReadyOnConnect(os.Getenv(v1.ReadyOnConnectEnv) == "true"),
 	)
@@ -1007,15 +945,7 @@ func (b *BuilderImpl) logger() (*slog.Logger, error) {
 		b.log.To(nil, 0)
 		return b.log.Logger(), fmt.Errorf("%w: %q, want debug, info, warn or error (--log-level or $%s)", v1.ErrInvalidLogLevel, b.logLevel, v1.LogEnv)
 	}
-	stderr := b.Command().ErrOrStderr()
-	if b.logOut != nil {
-		stderr = b.logOut
-	}
-	var handler slog.Handler = slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})
-	if console.IsTerminal(stderr) {
-		handler = logs.Pretty(stderr, level)
-	}
-	b.log.To(handler, level)
+	b.log.To(logs.Handler(b.Command().ErrOrStderr(), level), level)
 	return b.log.Logger(), nil
 }
 
@@ -1258,25 +1188,6 @@ func (b *BuilderImpl) shell(log v1.Logger) *origins.OriginsImpl {
 func (b *BuilderImpl) pod(log v1.Logger) *origins.OriginsImpl {
 	listed := origins.New()
 
-	is_linked := func() bool {
-		envs := []string{"KUBERNETES_PORT_443_TCP_ADDR", "KUBERNETES_PORT_443_TCP_PORT"}
-		for _, env := range envs {
-			if os.Getenv(env) == "" {
-				return false
-			}
-		}
-		return true
-	}
-
-	// Where the kubelet mounts a pod's service account token, unless the pod
-	// opts out (automountServiceAccountToken: false). An ephemeral container
-	// (kubectl debug) never gets it. Asked of the file and never read: it is a
-	// credential. No environment variable says it: Kubernetes sets none.
-	has_sa := func() bool {
-		info, err := os.Stat("/var/run/secrets/kubernetes.io/serviceaccount/token")
-		return err == nil && !info.IsDir()
-	}
-
 	// The listeners this container shares the pod's network with but cannot
 	// see the processes of: TCP sockets already listening that no process here
 	// holds, as an ephemeral container (kubectl debug) or a sidecar finds them.
@@ -1293,14 +1204,14 @@ func (b *BuilderImpl) pod(log v1.Logger) *origins.OriginsImpl {
 		return attachable
 	}
 
-	if !isPod() {
+	if !b.kubernetes.Pod() {
 		log.Debug("autodetect: not a pod")
 		return nil
 	}
 
 	// TODO: decide what a token changes (a sidecar's shell, the Kubernetes
 	// API), and what service links (enableServiceLinks) do.
-	log.Info("autodetect: pod", "service_account", has_sa(), "service_links", is_linked())
+	log.Info("autodetect: pod", "service_account", b.kubernetes.ServiceAccount(), "service_links", b.kubernetes.ServiceLinks())
 
 	if shared := shares(); len(shared) > 0 {
 		// The pod's apps first, so the bare address is one of them.
@@ -1401,10 +1312,6 @@ var background = pid.Background
 // for it.
 var handoff = pid.Handoff
 
-// release is how a run a hand-off left behind lets go of the command's
-// terminal; a test stands in for it.
-var release = pid.Release
-
 // argv is the run's words: the origins, and the command after the first --,
 // none without one. A -- ahead of every origin is flag parsing's, which keeps
 // where it was; one after an origin is still among the words, since parsing
@@ -1471,38 +1378,3 @@ func style(stderr io.Writer) pid.Style {
 	}
 	return s
 }
-
-// isPod is whether this process runs in a Kubernetes pod's container, which
-// the kubelet says in the environment of every one, ephemeral or not.
-func isPod() bool {
-	envs := []string{"KUBERNETES_SERVICE_HOST", "KUBERNETES_SERVICE_PORT"}
-	for _, env := range envs {
-		if os.Getenv(env) == "" {
-			return false
-		}
-	}
-	return true
-}
-
-// isPipe is whether stdin is a pipe. In a pod's container that is kubectl
-// debug -i (or a container's stdin: true): without it stdin is /dev/null, and
-// with -t it is a terminal.
-func isPipe(stdin io.Reader) bool {
-	f, ok := stdin.(*os.File)
-	if !ok {
-		return false
-	}
-	info, err := f.Stat()
-	return err == nil && info.Mode()&os.ModeNamedPipe != 0
-}
-
-// stopHint is what a console with nothing left to draw is told. The addresses
-// are printed, the tunnel is up, and from here the run is a block on a signal
-// — which is worth saying out loud, because a terminal sitting at no prompt
-// with no cursor looks the same whether it is waiting or wedged.
-const stopHint = "Press Ctrl+C to stop the tunnel..."
-
-// detachHint is stopHint for a run kubectl debug -i is attached to: Ctrl+C
-// there ends kubectl and never reaches this process, and a line on stdin is
-// what does.
-const detachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter to stop the tunnel..."

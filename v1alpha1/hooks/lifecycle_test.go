@@ -568,8 +568,8 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 	script(t, dir, "10-script", `echo "script $1" >> `+log)
 
 	s := serveBare(t, WithHooksDir(dir))
-	l := &fakeLifecycle{log: log}
-	s.h.Handle(t.Context(), l)
+	l := &fakeStart{log: log}
+	s.h.Handle(t.Context(), l.Run)
 	if code, body := post(t, s, "run", ""); code != 200 {
 		t.Fatalf("run = %d %q", code, body)
 	}
@@ -584,7 +584,7 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 	}
 
 	s = serveBare(t, WithHooksDir(dir))
-	l = &fakeLifecycle{}
+	l = &fakeStart{}
 	answered := make(chan int, 1)
 	go func() { code, _ := post(t, s, "run", ""); answered <- code }()
 	time.Sleep(200 * time.Millisecond)
@@ -593,7 +593,7 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 		t.Fatalf("run answered %d before the run handed its lifecycle over", code)
 	default:
 	}
-	s.h.Handle(t.Context(), l)
+	s.h.Handle(t.Context(), l.Run)
 	if code := <-answered; code != 200 || l.count() != 1 {
 		t.Errorf("run before Handle = %d, Run %d times; want it waited for, then 200", code, l.count())
 	}
@@ -605,7 +605,7 @@ func TestLifecycleDrivesTheRun(t *testing.T) {
 	}
 
 	s = serveBare(t, WithHooksDir(dir))
-	s.h.Handle(t.Context(), &fakeLifecycle{err: errors.New("no tunnel today")})
+	s.h.Handle(t.Context(), (&fakeStart{err: errors.New("no tunnel today")}).Run)
 	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: no tunnel today") {
 		t.Errorf("run whose Run fails = %d %q, want 500 saying why", code, body)
 	}
@@ -633,8 +633,8 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	}
 
 	first, end := context.WithCancel(t.Context())
-	l1 := &fakeLifecycle{}
-	s.h.Handle(first, l1)
+	l1 := &fakeStart{}
+	s.h.Handle(first, l1.Run)
 	if code := <-answered; code != 200 || l1.count() != 1 {
 		t.Fatalf("run = %d, Run %d times; want the waiting run hook to start it", code, l1.count())
 	}
@@ -643,8 +643,8 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "tunneld run: the run has ended") {
 		t.Errorf("run after the run ended = %d %q, want 500 saying so", code, body)
 	}
-	l2 := &fakeLifecycle{}
-	s.h.Handle(t.Context(), l2)
+	l2 := &fakeStart{}
+	s.h.Handle(t.Context(), l2.Run)
 	if code, _ := post(t, s, "run", ""); code != 200 || l2.count() != 1 || l1.count() != 1 {
 		t.Errorf("run with a second run handed over = %d, Run %d and %d times; want the second driven", code, l1.count(), l2.count())
 	}
@@ -656,8 +656,8 @@ func TestLifecycleDrivesTheLiveRun(t *testing.T) {
 	_ = os.Mkdir(locked, 0o000)
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 	s = serveBare(t, WithHooksDir(locked))
-	l := &fakeLifecycle{}
-	s.h.Handle(t.Context(), l)
+	l := &fakeStart{}
+	s.h.Handle(t.Context(), l.Run)
 	if code, body := post(t, s, "run", ""); code != 500 || !strings.Contains(body, "hooks.d:") || l.count() != 1 {
 		t.Errorf("run with hooks.d unreadable = %d %q, Run %d times; want the run started and the 500 the scripts'", code, body, l.count())
 	}

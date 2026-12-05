@@ -37,7 +37,7 @@ func (l *lockedBuffer) String() string {
 // directory of its own and the stream it logs them to kept, with a client over HTTP/2
 // without TLS and one over HTTP/1.1, and the stand-in run it drives.
 type served struct {
-	run    *fakeLifecycle
+	run    *fakeStart
 	h      *HooksImpl
 	dir    string
 	logged *lockedBuffer
@@ -49,7 +49,7 @@ type served struct {
 func serve(t *testing.T, opts ...Option) served {
 	t.Helper()
 	s := serveBare(t, opts...)
-	s.h.Handle(t.Context(), s.run)
+	s.h.Handle(t.Context(), s.run.Run)
 	return s
 }
 
@@ -57,7 +57,7 @@ func serve(t *testing.T, opts ...Option) served {
 // one.
 func serveBare(t *testing.T, opts ...Option) served {
 	t.Helper()
-	s := served{dir: t.TempDir(), logged: &lockedBuffer{}, run: &fakeLifecycle{}}
+	s := served{dir: t.TempDir(), logged: &lockedBuffer{}, run: &fakeStart{}}
 	s.h = New(append([]Option{WithDir(s.dir), WithRecordsTo(s.logged)}, opts...)...)
 	addr, err := s.h.Serve(t.Context(), "127.0.0.1:0")
 	if err != nil {
@@ -94,9 +94,9 @@ func TestServe(t *testing.T) {
 	}
 }
 
-// fakeLifecycle stands in for the run: it counts its Runs, keeps the env
+// fakeStart stands in for the run's start: it counts its Runs, keeps the env
 // the last was handed, says each on log when one is named, and answers err.
-type fakeLifecycle struct {
+type fakeStart struct {
 	mu   sync.Mutex
 	runs int
 	env  map[string]string
@@ -104,7 +104,7 @@ type fakeLifecycle struct {
 	err  error
 }
 
-func (f *fakeLifecycle) Run(_ context.Context, env map[string]string) error {
+func (f *fakeStart) Run(_ context.Context, env map[string]string) error {
 	f.mu.Lock()
 	f.runs++
 	f.env = env
@@ -117,7 +117,7 @@ func (f *fakeLifecycle) Run(_ context.Context, env map[string]string) error {
 	return f.err
 }
 
-func (f *fakeLifecycle) count() int {
+func (f *fakeStart) count() int {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.runs
@@ -127,13 +127,13 @@ func (f *fakeLifecycle) count() int {
 // it at once, and so do hooks served where scripts aren't run; hooks served
 // keep it for the provider's run hook, starting nothing.
 func TestHandle(t *testing.T) {
-	l := &fakeLifecycle{}
-	New().Handle(t.Context(), l)
+	l := &fakeStart{}
+	New().Handle(t.Context(), l.Run)
 	if l.count() != 1 {
 		t.Errorf("hooks never served ran it %d times, want once, at once", l.count())
 	}
-	l = &fakeLifecycle{}
-	serveBare(t).h.Handle(t.Context(), l)
+	l = &fakeStart{}
+	serveBare(t).h.Handle(t.Context(), l.Run)
 	want := 0
 	if runtime.GOOS == "windows" {
 		want = 1

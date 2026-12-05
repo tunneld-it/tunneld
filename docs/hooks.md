@@ -22,9 +22,9 @@ nothing is opened.
 > tunnel. A microVM image is built from a snapshot of the running process, so
 > whatever tunneld had minted by then, every microVM run from the image would
 > share. With `TUNNELD_HOOKS_ADDR` set:
-> - **At once:** the hooks listener opens, the origins are attached, and the
->   router and MCP are served, so `ready` and `validate` are answered while
->   the image builds.
+> - **At once:** the origins are attached, the router and MCP are served,
+>   and then the hooks listener opens, so `ready` and `validate` are
+>   answered while the image builds, with everything but the tunnel up.
 > - **On `run`:** the mint credential is looked for and the tunnel minted,
 >   once per microVM.
 >

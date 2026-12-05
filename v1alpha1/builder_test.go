@@ -29,6 +29,7 @@ import (
 
 	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 
 	"github.com/cnuss/libtunnel"
@@ -616,12 +617,27 @@ type fakePid struct {
 	// onDetach runs when it is.
 	out      *os.File
 	onDetach func()
-	// launched is what Launched says, and runs what Runs lists.
-	launched bool
-	runs     []pid.Run
+	// launched is what Launched says, handedOff what HandedOff says, and
+	// runs what Runs lists. onRelease answers the terminal Release lets go
+	// of.
+	launched  bool
+	handedOff bool
+	runs      []pid.Run
+	onRelease func() *os.File
+}
+
+func (f *fakePid) Release(*os.File) (*os.File, error) {
+	if f.onRelease == nil {
+		return nil, errors.New("nothing to let go of")
+	}
+	return f.onRelease(), nil
 }
 
 func (f *fakePid) Launched() bool { return f.launched }
+
+func (f *fakePid) HandedOff() bool { return f.handedOff }
+
+func (f *fakePid) Orphaned(ctx context.Context) context.Context { return ctx }
 
 func (f *fakePid) Runs() ([]pid.Run, error) { return f.runs, nil }
 
@@ -1694,6 +1710,10 @@ func TestRun(t *testing.T) {
 		if err := h.run(t, t.Context(), "bash", "--", "python3"); err == nil || !strings.Contains(err.Error(), "this process's own command line") {
 			t.Errorf("a command not on this process's command line = %v, want it refused", err)
 		}
+		h = newRunHarness(t, live(public))
+		if err := h.run(t, t.Context(), "bash", "--", "python3"); err == nil || !strings.Contains(err.Error(), "does not register its runs") {
+			t.Errorf("a command after -- with no pid = %v, want it refused", err)
+		}
 	})
 
 	t.Run("a -- with nothing after it hands nothing off", func(t *testing.T) {
@@ -1755,7 +1775,7 @@ func TestRun(t *testing.T) {
 			if err := h.run(t, ctx); err != nil {
 				t.Fatalf("run() = %v", err)
 			}
-			if got := strings.Contains(h.stderr.String(), stopHint); got == waiting {
+			if got := strings.Contains(h.stderr.String(), lifecycle.StopHint); got == waiting {
 				t.Errorf("launcher waiting = %v: stop hint printed = %v", waiting, got)
 			}
 		}
@@ -2844,7 +2864,7 @@ func TestRunComesUpWithNoOrigins(t *testing.T) {
 type fakeHooks struct {
 	addrs  []string
 	err    error
-	handed chan lifecycle.Lifecycle
+	handed chan hooks.Start
 }
 
 func (f *fakeHooks) Serve(_ context.Context, addr string) (net.Addr, error) {
@@ -2852,12 +2872,12 @@ func (f *fakeHooks) Serve(_ context.Context, addr string) (net.Addr, error) {
 	return &net.TCPAddr{}, f.err
 }
 
-func (f *fakeHooks) Handle(ctx context.Context, l lifecycle.Lifecycle) {
+func (f *fakeHooks) Handle(ctx context.Context, start hooks.Start) {
 	if f.handed != nil {
-		f.handed <- l
+		f.handed <- start
 		return
 	}
-	_ = l.Run(ctx, nil)
+	_ = start(ctx, nil)
 }
 
 // TestAHandedOffRunLetsGoOfTheTerminal pins a run a hand-off left behind:
@@ -2879,10 +2899,6 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			h := newRunHarness(t, tc.tun, ":3000")
-			WithLogLevel(tc.level)(h.b)
-			if tc.handedOff {
-				t.Setenv("TUNNELD_HANDOFF_PID", strconv.Itoa(os.Getppid()))
-			}
 			terminal, err := os.Create(filepath.Join(t.TempDir(), "terminal"))
 			if err != nil {
 				t.Fatal(err)
@@ -2891,13 +2907,12 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 			// being removed, and a run never released never closes it.
 			t.Cleanup(func() { _ = terminal.Close() })
 			released, printed := 0, -1
-			was := release
-			release = func(*os.File) (*os.File, error) {
-				released++
-				printed = h.stderr.Len() + h.stdout.Len()
-				return terminal, nil
-			}
-			t.Cleanup(func() { release = was })
+			v1.Apply(h.b, WithLogLevel(tc.level), WithPid(&fakePid{order: &h.order, handedOff: tc.handedOff,
+				onRelease: func() *os.File {
+					released++
+					printed = h.stderr.Len() + h.stdout.Len()
+					return terminal
+				}}))
 			ctx, cancel := context.WithCancel(t.Context())
 			h.cache.onSave = func() {
 				h.b.log.Logger().Info("after serving")
@@ -2932,7 +2947,7 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 func TestRunWaitsForItsHooks(t *testing.T) {
 	t.Run("started", func(t *testing.T) {
 		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
+		fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
 		ident := &signalIdentity{fakeIdentity: &fakeIdentity{token: "a-credential"}, asked: make(chan struct{}, 4)}
 		minted, routed := make(chan struct{}, 1), make(chan struct{})
 		var atMint string
@@ -2948,9 +2963,9 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		done := make(chan error, 1)
 		go func() { done <- h.run(t, ctx) }()
 
-		var l lifecycle.Lifecycle
+		var start hooks.Start
 		select {
-		case l = <-fake.handed:
+		case start = <-fake.handed:
 		case err := <-done:
 			t.Fatalf("run() = %v before handing its lifecycle over", err)
 		case <-time.After(5 * time.Second):
@@ -2958,8 +2973,10 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		}
 		select {
 		case <-routed:
-		default:
-			t.Error("the router was not up when the run waited")
+		case <-minted:
+			t.Fatal("minted before the router was up and Run")
+		case <-time.After(5 * time.Second):
+			t.Fatal("the router never came up while the run waited")
 		}
 		select {
 		case <-minted:
@@ -2969,7 +2986,7 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		case <-time.After(200 * time.Millisecond):
 		}
 		t.Setenv("LIBTUNNEL__TEST_RECORD_ID", "")
-		if err := l.Run(t.Context(), map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc"}); err != nil {
+		if err := start(t.Context(), map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc"}); err != nil {
 			t.Fatalf("Run = %v", err)
 		}
 		if err := <-done; err != nil {
@@ -2984,7 +3001,7 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 	})
 	t.Run("handed over before the origins", func(t *testing.T) {
 		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
+		fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
 		v1.Apply(h.b, WithHooks(fake), WithRun(sendingOrigins{run.New(), make(chan v1.Origins)}))
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
@@ -2999,7 +3016,7 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 	})
 	t.Run("stopped first", func(t *testing.T) {
 		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-		fake := &fakeHooks{handed: make(chan lifecycle.Lifecycle, 1)}
+		fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
 		v1.Apply(h.b, WithHooks(fake))
 		ctx, cancel := context.WithCancel(t.Context())
 		done := make(chan error, 1)
@@ -3463,7 +3480,7 @@ func TestEnterStopsKubectlDebug(t *testing.T) {
 	if ctx.Err() != nil {
 		t.Fatalf("run ended by the test's timeout, want by the line on stdin")
 	}
-	if got := h.stderr.String(); !strings.Contains(got, detachHint) || strings.Contains(got, stopHint) {
+	if got := h.stderr.String(); !strings.Contains(got, lifecycle.DetachHint) || strings.Contains(got, lifecycle.StopHint) {
 		t.Errorf("stderr = %q, want the Enter hint and not the Ctrl+C one", got)
 	}
 }
@@ -3729,7 +3746,7 @@ func TestOpenFalseShowsNothing(t *testing.T) {
 	if len(h.display.opened) != 0 {
 		t.Errorf("opened %q, want a run that shows nothing", h.display.opened)
 	}
-	if got := strings.Count(h.stderr.String(), stopHint); got != 1 {
+	if got := strings.Count(h.stderr.String(), lifecycle.StopHint); got != 1 {
 		t.Errorf("stop hint appears %d times on stderr, want 1:\n%s", got, h.stderr.String())
 	}
 }
@@ -3781,7 +3798,7 @@ func TestSilent(t *testing.T) {
 				t.Errorf("stdout = %q, want %q once, the second tunnel's included", got, tc.want)
 			}
 			stderr := h.stderr.String()
-			for _, chrome := range []string{"tunneld " + Version(), "  -> ", stopHint} {
+			for _, chrome := range []string{"tunneld " + Version(), "  -> ", lifecycle.StopHint} {
 				if strings.Contains(stderr, chrome) {
 					t.Errorf("stderr carries %q, want none of the run's chrome:\n%s", chrome, stderr)
 				}
@@ -3876,13 +3893,13 @@ func TestStopHintTellsAWaitingConsoleWhatToPress(t *testing.T) {
 	if err := h.run(t, ctx); err != nil {
 		t.Fatalf("run() = %v", err)
 	}
-	if got := strings.Count(h.stderr.String(), stopHint); got != 1 {
+	if got := strings.Count(h.stderr.String(), lifecycle.StopHint); got != 1 {
 		t.Errorf("stop hint appears %d times on stderr, want 1:\n%s", got, h.stderr.String())
 	}
 	if strings.Contains(h.stdout.String(), "Ctrl+C") {
 		t.Errorf("stdout carries the hint, want addresses alone: %q", h.stdout.String())
 	}
-	origin, hint := strings.Index(h.stderr.String(), "  -> "), strings.Index(h.stderr.String(), stopHint)
+	origin, hint := strings.Index(h.stderr.String(), "  -> "), strings.Index(h.stderr.String(), lifecycle.StopHint)
 	if origin < 0 || hint < origin {
 		t.Errorf("hint at %d, first origin at %d, want the hint after it:\n%s", hint, origin, h.stderr.String())
 	}

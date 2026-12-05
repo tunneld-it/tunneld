@@ -40,11 +40,8 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
@@ -88,18 +85,15 @@ type RunImpl struct {
 	console   console.Console
 	motd      motd.Motd
 	router    router.Router
-	pid       pid.Pid
-	logs      logs.Log
 
 	// qr prints the address as a code; open is a caller's decision about a
 	// tab, nil for none; spinner allows the one shown while the tunnel comes
-	// up; piped is somebody watching though no stream is a terminal; hint
-	// is what a console with nothing to draw is told.
+	// up; piped is somebody watching though no stream is a terminal, as its
+	// lifecycle says.
 	qr      bool
 	open    *bool
 	spinner bool
 	piped   bool
-	hint    string
 
 	// silent prints only the address on stdout, once for the whole call, and
 	// none of the run's own lines on stderr; said is whether it has.
@@ -114,13 +108,8 @@ type RunImpl struct {
 	auth auth.Auth
 	// readyOnConnect takes a tunnel as up at its first edge connection.
 	readyOnConnect bool
-	// hooks are a microVM's, driving lifecycle: the first mint waits for
-	// its Run.
-	hooks     hooks.Hooks
-	lifecycle *lifecycle.LifecycleImpl
-	// serving is called once, when the run is serving: waiting on its hooks'
-	// start, or with its tunnel up.
-	serving func()
+	// lifecycle is the run's stage: the first mint waits for its Started.
+	lifecycle lifecycle.Lifecycle
 }
 
 // New returns a RunImpl configured by opts: an anonymous mint, a logger that
@@ -156,23 +145,11 @@ func WithToken(token func(context.Context) string) Option {
 // anonymous is the credential of a mint that carries none.
 func anonymous(context.Context) string { return "" }
 
-// WithHooks hands the run a microVM's hooks, which drive its Lifecycle: the
-// first mint waits for their Run, at once for hooks never served, the
-// provider's run hook for hooks that are. Everything else the run stands
-// up, the router and MCP behind it, is serving while it waits. Nil mints at
-// once.
-func WithHooks(h hooks.Hooks) Option {
-	return func(r *RunImpl) {
-		if h != nil {
-			r.hooks = h
-		}
-	}
-}
-
-// WithServing is called once, when the run is serving: as it starts to
-// wait on its hooks' start, everything before the mint stood up, or once its
-// tunnel is up, before the addresses are said. Nil is nothing.
-func WithServing(fn func()) Option { return func(r *RunImpl) { r.serving = fn } }
+// WithLifecycle is the run's stage, told where the run is: its first mint
+// waits for Started, and everything else the run stands up, the router and
+// MCP behind it, is serving while it waits. Nil mints at once and hands
+// nothing over.
+func WithLifecycle(l lifecycle.Lifecycle) Option { return func(r *RunImpl) { r.lifecycle = l } }
 
 // WithUserAgent sets the User-Agent the mint says which tunneld is asking with.
 func WithUserAgent(ua string) Option { return func(r *RunImpl) { r.userAgent = ua } }
@@ -224,13 +201,6 @@ func WithMotd(m motd.Motd) Option { return func(r *RunImpl) { r.motd = m } }
 // WithRouter sets what the tunnel forwards to.
 func WithRouter(router router.Router) Option { return func(r *RunImpl) { r.router = router } }
 
-// WithPid sets what hands a detached run back to a launcher; nil for a run
-// that was not registered.
-func WithPid(p pid.Pid) Option { return func(r *RunImpl) { r.pid = p } }
-
-// WithLogs sets the run's log file.
-func WithLogs(l logs.Log) Option { return func(r *RunImpl) { r.logs = l } }
-
 // WithQR prints the address as a code for a phone.
 func WithQR(on bool) Option { return func(r *RunImpl) { r.qr = on } }
 
@@ -245,17 +215,10 @@ func WithSpinner(on bool) Option { return func(r *RunImpl) { r.spinner = on } }
 // its streams to the other, for the relay to deliver what it wrote before.
 const streamSettle = 100 * time.Millisecond
 
-// WithPiped says somebody is watching though none of the command's streams
-// is a terminal: a client relaying them onto one, as kubectl debug -i does.
-func WithPiped(on bool) Option { return func(r *RunImpl) { r.piped = on } }
-
 // WithSilent prints only the address on stdout, once for the whole call: the
 // one Open would be handed, when the first tunnel is up. No map, no hint, and
 // no frame or tab.
 func WithSilent(on bool) Option { return func(r *RunImpl) { r.silent = on } }
-
-// WithHint sets what a console with nothing left to draw is told.
-func WithHint(hint string) Option { return func(r *RunImpl) { r.hint = hint } }
 
 // WithAuth sets the tunnel's gate, read at every mint: the provider leaves
 // "publicly accessible" out of the messages for a tunnel that is not. Nil
@@ -277,10 +240,7 @@ func WithAuth(a auth.Auth) Option {
 func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 	run := *r
 	v1.Apply(&run, opts...)
-	if run.serving == nil {
-		run.serving = func() {}
-	}
-	run.serving = sync.OnceFunc(run.serving)
+	run.piped = run.lifecycle != nil && run.lifecycle.Piped()
 
 	// The router outlives the run while its tunnel drains — a request still
 	// in flight through the tunnel is still being answered by it — so it
@@ -299,11 +259,14 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		run.router.Cancel()
 	}()
 
-	// The hooks have the run's Lifecycle before anything waits, so a run hook
-	// is never kept waiting on the origins.
-	if run.hooks != nil {
-		run.lifecycle = lifecycle.New()
-		run.hooks.Handle(ctx, run.lifecycle)
+	// A microVM's hooks, on a listener of their own when one is named, for
+	// as long as the run: never the router's, which the tunnel reaches.
+	// Served once the router and MCP are up, and handed the run before
+	// anything waits, so a run hook is never kept waiting on the origins.
+	if run.lifecycle != nil {
+		if err := run.lifecycle.Serve(ctx); err != nil {
+			return err
+		}
 	}
 
 	// The first set with an origin in it, before the first mint; an empty one
@@ -335,7 +298,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		select {
 		case <-run.lifecycle.Started():
 		default:
-			run.serving()
+			run.lifecycle.Serving()
 			select {
 			case <-run.lifecycle.Started():
 			case <-ctx.Done():
@@ -507,7 +470,6 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	if r.lifecycle != nil {
 		r.lifecycle.TunnelUp()
 	}
-	r.serving()
 
 	// An attached container is served before the tunnel exists —
 	// the binding is what the tunnel is handed to proxy to — so
@@ -707,12 +669,6 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	}
 	attached.Start()
 
-	// A launcher waiting to hand the console back gets it now, after the
-	// save, so the file it reads to say what is running is there. Ctrl-C
-	// there will not reach this run, so it gets no hint saying so.
-	// Its stdout and stderr go to the run's log file, so what bypasses the
-	// logger — a panic's trace — is still somewhere; the logger itself stops
-	// showing lines there, since the file already keeps them.
 	// A silent run's one line goes where the stop hint would: once the spec
 	// is saved and the programs started, and before a detach takes stdout.
 	if r.silent && !r.said {
@@ -720,16 +676,16 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 		r.said = true
 	}
 
-	detached := r.pid != nil && r.pid.Detach(r.logs.File(), log)
-	if detached {
-		r.logs.Detach()
-	}
-	if screen == nil && !detached && !r.silent && r.hint != "" {
-		// Nothing is going to be drawn here. The addresses are up, the run
-		// blocks from now on, and the signal is the only thing left on this
-		// side of it. No hint, none: a run handed off from a command, whose
-		// Ctrl+C is the command's.
-		fmt.Fprintln(stderr, r.hint)
+	// Shown: a launcher waiting to hand the console back gets it now, after
+	// the save, so the file it reads to say what is running is there. Then
+	// what stops the run, when nothing is going to be drawn here: the
+	// addresses are up, the run blocks from now on, and the signal is the
+	// only thing left on this side of it.
+	if r.lifecycle != nil {
+		r.lifecycle.Shown(log)
+		if hint := r.lifecycle.Hint(); screen == nil && !r.silent && hint != "" {
+			fmt.Fprintln(stderr, hint)
+		}
 	}
 
 	return saved, nil

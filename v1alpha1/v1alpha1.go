@@ -27,6 +27,8 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/identity"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/identity/anthropic"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/identity/github"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/kubernetes"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
@@ -193,6 +195,15 @@ type Auth = auth.Auth
 // Hooks is hooks.Hooks.
 type Hooks = hooks.Hooks
 
+// Kubernetes is kubernetes.Kubernetes.
+type Kubernetes = kubernetes.Kubernetes
+
+// WithKubernetes replaces what tells a run about the pod it runs in. The
+// default is kubernetes.New().
+func WithKubernetes(k Kubernetes) Option {
+	return func(b *BuilderImpl) { b.kubernetes = k }
+}
+
 // WithHooks replaces what serves a microVM's hooks when v1.HooksAddrEnv
 // names an address. The default is hooks.New().
 func WithHooks(h Hooks) Option {
@@ -337,9 +348,10 @@ func New(opts ...Option) *BuilderImpl {
 		WithDisplay(display.New(display.WithMotd(board))),
 		WithRouter(router.New()),
 		WithHooks(hooks.New(hooks.WithLog(log.Logger()))),
+		WithKubernetes(kubernetes.New()),
 		WithConsole(console.New(
 			console.WithLogs(log),
-			console.WithHint(stopHint),
+			console.WithHint(lifecycle.StopHint),
 		)),
 		WithAttacher(attach.New(
 			attach.WithTargets(docker.New(), shell.New()),
@@ -403,9 +415,8 @@ type BuilderImpl struct {
 	// hooks serves a microVM's hooks when v1.HooksAddrEnv names an address.
 	hooks Hooks
 
-	// logOut is where shown log lines go instead of the command's stderr, or
-	// nil: a handed-off run's terminal, until the run is serving.
-	logOut io.Writer
+	// kubernetes is the pod the run is in, if any.
+	kubernetes Kubernetes
 
 	// pid is how the run is found and handed back from outside it, for the
 	// npm launcher; nil, the default, is neither. See WithPid.
