@@ -66,6 +66,39 @@ func TestCommandMarks(t *testing.T) {
 	}
 }
 
+// TestALatePromptEndsNothing pins a prompt mark that lands after the next
+// line is typed: the scanner hands D and the A behind it over one at a time,
+// and D wakes whoever waits on the command, who may type the next line before
+// A is handed over. That A ends nothing: the line typed still runs, at its
+// cursor, until a D after it, a C after it included.
+func TestALatePromptEndsNothing(t *testing.T) {
+	o := newOutput(outputSize)
+	o.osc133([]byte("D;0"))
+	o.osc133([]byte("A"))
+	first := o.typed(o.offset())
+	_, _ = o.Write([]byte("its output\r\n"))
+	o.osc133([]byte("D;7"))
+
+	next := o.typed(o.offset())
+	o.osc133([]byte("A"))
+	if busy, ok := o.running(); !ok || busy.CommandCursor != next {
+		t.Fatalf("running() with the last prompt's A after the line typed = %+v, %v; want %s running", busy, ok, next)
+	}
+	_, _ = o.Write([]byte("sleep 2\r\n"))
+	o.osc133([]byte("C"))
+	if busy, ok := o.running(); !ok || busy.CommandCursor != next {
+		t.Errorf("running() once it started = %+v, %v; want %s", busy, ok, next)
+	}
+	if c, _ := o.command(first); !c.Ended() || *c.ExitCode != 7 {
+		t.Errorf("command(%s) = %+v, want ended 7", first, c)
+	}
+	o.osc133([]byte("D;0"))
+	o.osc133([]byte("A"))
+	if _, busy := o.running(); busy {
+		t.Error("back at a prompt, running")
+	}
+}
+
 // TestMarksAreBounded pins how many marks a log keeps.
 func TestMarksAreBounded(t *testing.T) {
 	o := newOutput(outputSize)
