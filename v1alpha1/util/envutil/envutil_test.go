@@ -58,3 +58,26 @@ func TestHide(t *testing.T) {
 		t.Error("Hide unset the variable, want it kept for tunneld itself")
 	}
 }
+
+// TestHideUnlessSet pins a name hidden unless this process had it when asked:
+// set later, as libtunnel sets QuicWarningEnv, it stays out of Environ; set
+// already, by whoever started tunneld, it passes on.
+func TestHideUnlessSet(t *testing.T) {
+	t.Setenv("TUNNELD_TEST_LATE", "")
+	os.Unsetenv("TUNNELD_TEST_LATE")
+	hideUnlessSet("TUNNELD_TEST_LATE")
+	t.Setenv("TUNNELD_TEST_LATE", "true")
+	t.Setenv("TUNNELD_TEST_CALLERS", "true")
+	hideUnlessSet("TUNNELD_TEST_CALLERS")
+	env := strings.Join(Environ(), "\n")
+	if strings.Contains(env, "TUNNELD_TEST_LATE=") || !strings.Contains(env, "TUNNELD_TEST_CALLERS=true") {
+		t.Errorf("Environ() = %q, want the name set later hidden and the caller's passed on", env)
+	}
+	if _, hid := hidden.Load(QuicWarningEnv); !hid {
+		t.Skipf("%s was set when this test started", QuicWarningEnv)
+	}
+	t.Setenv(QuicWarningEnv, "true")
+	if strings.Contains(strings.Join(Environ(), "\n"), QuicWarningEnv+"=") {
+		t.Errorf("Environ() kept %s, set after start", QuicWarningEnv)
+	}
+}

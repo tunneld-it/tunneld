@@ -278,8 +278,10 @@ its `#!` line says what runs it. Each script gets:
   - **Set by tunneld:** `LIBTUNNEL__CLOUDFLARE_PROVIDER` (`TUNNELD_PROVIDER`'s
     value) and `TUNNELD_ENV` (the run's spec file, when it keeps one) from the
     start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, a
-    `run` payload's from `run`'s scripts on), `LIBTUNNEL_HOSTNAME` (the
-    hostname) and `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING=true`.
+    `run` payload's from `run`'s scripts on) and `LIBTUNNEL_HOSTNAME` (the
+    hostname). `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING`, which tunneld's
+    tunnel sets for itself, reaches a script only when tunneld was started
+    with it.
 - **`/` as its working directory.**
 - **the body on stdin,** whole, a copy for each script: `run`'s JSON, empty
   for the hooks that have none. A body over 1 MiB is a 413, and one still

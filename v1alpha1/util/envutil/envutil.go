@@ -29,6 +29,20 @@ func Environ() []string {
 // hidden is every name Hide was given.
 var hidden sync.Map
 
+// QuicWarningEnv is what quic-go reads to keep quiet about its receive
+// buffer. libtunnel sets it in this process when unset; one it set stays out
+// of Environ, and one this process was started with passes on.
+const QuicWarningEnv = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
+
+func init() { hideUnlessSet(QuicWarningEnv) }
+
+// hideUnlessSet hides name unless this process has it set now.
+func hideUnlessSet(name string) {
+	if _, set := os.LookupEnv(name); !set {
+		Hide(name)
+	}
+}
+
 // Hide keeps names out of Environ for the rest of the process: variables
 // set for tunneld itself, a run payload's LIBTUNNEL_ and TUNNELD_ among them,
 // that no program it starts should see.

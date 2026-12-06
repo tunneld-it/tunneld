@@ -152,6 +152,26 @@ func TestScriptsSeeTheHooksAddr(t *testing.T) {
 	}
 }
 
+// TestScriptsLeaveOutTheQuicWarning pins a script not seeing
+// envutil.QuicWarningEnv when it was set after tunneld started, as libtunnel
+// sets it.
+func TestScriptsLeaveOutTheQuicWarning(t *testing.T) {
+	needsSh(t)
+	if _, set := os.LookupEnv(envutil.QuicWarningEnv); set {
+		t.Skipf("%s was set when this test started", envutil.QuicWarningEnv)
+	}
+	t.Setenv(envutil.QuicWarningEnv, "true")
+	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "quic")
+	script(t, dir, "50-quic", `printf '%s' "${`+envutil.QuicWarningEnv+`-unset}" > `+out)
+	s := serve(t, WithHooksDir(dir))
+	if code, body := post(t, s, "ready", ""); code != http.StatusOK {
+		t.Fatalf("ready = %d %q", code, body)
+	}
+	if got, _ := os.ReadFile(out); string(got) != "unset" {
+		t.Errorf("the script saw %s = %q, want it unset", envutil.QuicWarningEnv, got)
+	}
+}
+
 // TestTimeouts pins the timeout variables: whole seconds or a duration, held
 // to the hook's ceiling with a warning, refused before anything listens when
 // under a second or no duration at all, a dashed hook's taken, and a

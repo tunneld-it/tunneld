@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 
 	"connectrpc.com/connect"
 	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // ran is what one Exec answered: its id, its pid, its output by stream, and
@@ -322,4 +324,18 @@ func TestExecTerminalEnds(t *testing.T) {
 	}
 	_ = syscall.Kill(job, syscall.SIGKILL)
 	t.Errorf("the job in a group of its own, pid %d, outlived the hang-up", job)
+}
+
+// TestExecLeavesOutTheQuicWarning pins a command Exec starts not seeing
+// envutil.QuicWarningEnv when it was set after tunneld started, as libtunnel
+// sets it.
+func TestExecLeavesOutTheQuicWarning(t *testing.T) {
+	if _, set := os.LookupEnv(envutil.QuicWarningEnv); set {
+		t.Skipf("%s was set when this test started", envutil.QuicWarningEnv)
+	}
+	t.Setenv(envutil.QuicWarningEnv, "true")
+	s := serve(t)
+	if r := run(t, s, &hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", `printf %s "${` + envutil.QuicWarningEnv + `-unset}"`}}); r.stdout != "unset" {
+		t.Errorf("the command saw %s = %q, want it unset", envutil.QuicWarningEnv, r.stdout)
+	}
 }
