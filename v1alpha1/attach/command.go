@@ -83,11 +83,15 @@ func (o *output) addMark(m mark) {
 }
 
 // typed records a command line typed at offset at, and answers its cursor.
+// Before the shell has marked a prompt there is nothing to follow it by, and
+// nothing is recorded.
 func (o *output) typed(at int64) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	cursor := o.cursor(at)
-	o.addMark(mark{kind: 'T', at: at, typed: cursor})
+	if o.prompted {
+		o.addMark(mark{kind: 'T', at: at, typed: cursor})
+	}
 	return cursor
 }
 
@@ -117,8 +121,10 @@ func (o *output) command(cursor string) (Command, bool) {
 }
 
 // running is the command the shell is running now, and whether one is: a
-// command started (C), or a line typed by Run, since the last prompt (A) and
-// with no end (D) after it. Never, for a shell that has not marked a prompt.
+// command started (C), or a line typed by Run, with no end (D) after it. A
+// prompt (A) ends nothing: the shell prints it right after a D, and it can be
+// handed over after the next line is typed. Never, for a shell that has not
+// marked a prompt.
 func (o *output) running() (Command, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
@@ -127,14 +133,14 @@ func (o *output) running() (Command, bool) {
 	}
 	for i := len(o.marks) - 1; i >= 0; i-- {
 		switch m := o.marks[i]; m.kind {
-		case 'D', 'A':
+		case 'D':
 			return Command{}, false
 		case 'T':
 			return Command{CommandCursor: m.typed, Running: yes()}, true
 		case 'C':
 			// The line Run typed that started it, when there was one.
 			for _, before := range slices.Backward(o.marks[:i]) {
-				if before.kind == 'A' || before.kind == 'D' {
+				if before.kind == 'D' {
 					break
 				}
 				if before.kind == 'T' {

@@ -4916,6 +4916,53 @@ func urlsOf(origins v1.Origins) []*url.URL {
 
 // connectingTunnel never passes the public address check: Ready never
 // delivers. once connects, or ends, as soon as it is given its origin.
+// TestPayloadOriginWins pins a run payload's HTTP_ORIGIN kept once the tunnel
+// is up, over the https://<hostname> tunneld would set, whether the run hook
+// waits for the tunnel or not; and tunneld's own when the payload has none.
+func TestPayloadOriginWins(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ready, payload, want string
+	}{
+		"payload, waiting":    {"true", "http://name.localhost:8787", "http://name.localhost:8787"},
+		"payload, not":        {"", "http://name.localhost:8787", "http://name.localhost:8787"},
+		"no payload, waiting": {"true", "", "https://name.localhost"},
+		"no payload, not":     {"", "", "https://name.localhost"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan libtunnel.TunnelV1, 1)}
+			var tun libtunnel.TunnelV1 = fake
+			if tc.ready == "true" {
+				c := connectingTunnel{fakeTunnel: fake}
+				c.once = func() { fake.listen(libtunnel.Event{Kind: libtunnel.EventHostnameReady}) }
+				tun = c
+			}
+			h := newRunHarness(t, fake, "http://localhost:3000")
+			t.Setenv(v1.ReadyOnConnectEnv, tc.ready)
+			t.Setenv(v1.HTTPOriginEnv, "")
+			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
+			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(string) libtunnel.TunnelV1 { return tun }))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			origin := ""
+			h.cache.onSave = func() { origin = os.Getenv(v1.HTTPOriginEnv); cancel() }
+			done := make(chan error, 1)
+			go func() { done <- h.run(t, ctx) }()
+			start := <-hk.handed
+			env := map[string]string{}
+			if tc.payload != "" {
+				env[v1.HTTPOriginEnv] = tc.payload
+			}
+			go func() { _ = start(t.Context(), env) }()
+			if err := <-done; err != nil {
+				t.Fatalf("run() = %v", err)
+			}
+			if origin != tc.want {
+				t.Errorf("%s once up = %q, want %q", v1.HTTPOriginEnv, origin, tc.want)
+			}
+		})
+	}
+}
+
 type connectingTunnel struct {
 	*fakeTunnel
 	once func()

@@ -69,6 +69,8 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 //     Started, or, started already, its tunnel is up. A handed-off run's log
 //     lines leave the command's terminal for its log.
 //   - Started: closed once Run has returned.
+//   - Origin: the run payload's HTTP_ORIGIN, "" for none; the run keeps it
+//     over the tunnel's own once the tunnel is up.
 //   - TunnelUp: its address answers, before anything is shown. Serving, if
 //     not said yet.
 //   - Shown: its addresses are out, its spec saved, its programs started. A
@@ -86,6 +88,7 @@ type Lifecycle interface {
 	Run(ctx context.Context, env map[string]string) error
 	Serving()
 	Started() <-chan struct{}
+	Origin() string
 	TunnelUp()
 	Shown(log v1.Logger) bool
 	Hint() string
@@ -148,6 +151,9 @@ type LifecycleImpl struct {
 	mcp            bool
 	kubernetes     kubernetes.Kubernetes
 	origins        v1.Origins
+
+	// origin is the run payload's HTTP_ORIGIN, "" for none.
+	origin string
 
 	// ctx is the run's, watched once New has begun. piped is the stdin of a
 	// piped run, a line on which stops it; nil for any other. stdin and
@@ -303,6 +309,9 @@ func (l *LifecycleImpl) Run(_ context.Context, env map[string]string) error {
 			if strings.HasPrefix(name, "LIBTUNNEL_") || strings.HasPrefix(name, "TUNNELD_") {
 				envutil.Hide(name)
 			}
+			if name == v1.HTTPOriginEnv {
+				l.origin = env[name]
+			}
 		}
 		close(l.started)
 	})
@@ -317,6 +326,9 @@ func (l *LifecycleImpl) Serving() {
 		}
 	})
 }
+
+// Origin implements Lifecycle.
+func (l *LifecycleImpl) Origin() string { return l.origin }
 
 // Started implements Lifecycle.
 func (l *LifecycleImpl) Started() <-chan struct{} { return l.started }

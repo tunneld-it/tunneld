@@ -266,6 +266,8 @@ func (w *waitingStage) Piped() bool { return false }
 
 func (w *waitingStage) Serve(context.Context) error { return nil }
 
+func (w *waitingStage) Origin() string { return "" }
+
 // cancelRouter is a router the run only ever cancels.
 type cancelRouter struct{ router.Router }
 

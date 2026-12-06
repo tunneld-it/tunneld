@@ -58,14 +58,22 @@ func TestRunSetsEnv(t *testing.T) {
 	for _, name := range []string{"LIBTUNNEL__TEST_RECORD_ID", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD", "APP_TEST_SECOND"} {
 		t.Setenv(name, "")
 	}
+	t.Setenv("HTTP_ORIGIN", "")
 	l := New()
+	if l.Origin() != "" {
+		t.Errorf("Origin before Run = %q, want none", l.Origin())
+	}
 	_ = l.Run(t.Context(), map[string]string{
 		"LIBTUNNEL__TEST_RECORD_ID": "abc",
 		"TUNNELD_TEST_PAYLOAD":      "t",
 		"APP_TEST_PAYLOAD":          "a",
 		"BAD=NAME":                  "x",
+		"HTTP_ORIGIN":               "http://name.localhost:8787",
 	})
-	_ = l.Run(t.Context(), map[string]string{"APP_TEST_SECOND": "x"})
+	_ = l.Run(t.Context(), map[string]string{"APP_TEST_SECOND": "x", "HTTP_ORIGIN": "https://second.example"})
+	if l.Origin() != "http://name.localhost:8787" {
+		t.Errorf("Origin = %q, want the first payload's", l.Origin())
+	}
 	for name, want := range map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a", "APP_TEST_SECOND": ""} {
 		if got := os.Getenv(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
