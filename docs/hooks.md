@@ -159,8 +159,8 @@ aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payl
 - **Base64,** so nothing needs escaping in the body's JSON, an environment
   variable or a shell. The provider's limit of 16,384 bytes is on the base64,
   which leaves about 12 KB of JSON.
-- **Every name in `env`** is set, as it is. Other keys in the JSON are left
-  alone.
+- **Every name in `env`** is set, as it is, before the `run` hook's scripts
+  start, so they see it. Other keys in the JSON are left alone.
 - **Names starting `LIBTUNNEL_` or `TUNNELD_`** are tunneld's own: they're
   kept from the programs it starts (origins, `Exec`, hooks.d scripts). Any
   other name in `env` reaches them.

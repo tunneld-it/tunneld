@@ -14,6 +14,8 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
@@ -22,6 +24,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/kubernetes"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/stdioutil"
 )
 
@@ -56,14 +59,15 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 //     the hooks, so a provider's run hook calls it, beside the scripts in
 //     hooks.d, and answers once it has returned; hooks never served call it
 //     at once. env is what the provider handed this microVM for tunneld (its
-//     run payload's env), set in the run's environment before the first
-//     mint, so the mint is made with it rather than made and thrown away;
-//     nil for none.
+//     run payload's env), set in this process's environment before Run
+//     returns: the first mint is made with it rather than made and thrown
+//     away, and the run hook's scripts see it. Names starting LIBTUNNEL_ or
+//     TUNNELD_ are kept from the programs it starts (envutil.Hide); a name
+//     the environment won't take is skipped, and said. nil for none.
 //   - Serving: everything before the mint is up and the run waits on
 //     Started, or, started already, its tunnel is up. A handed-off run's log
 //     lines leave the command's terminal for its log.
-//   - Started, then Env: closed once Run has been called, and what it was
-//     handed.
+//   - Started: closed once Run has returned.
 //   - TunnelUp: its address answers, before anything is shown. Serving, if
 //     not said yet.
 //   - Shown: its addresses are out, its spec saved, its programs started. A
@@ -81,7 +85,6 @@ type Lifecycle interface {
 	Run(ctx context.Context, env map[string]string) error
 	Serving()
 	Started() <-chan struct{}
-	Env() map[string]string
 	TunnelUp()
 	Shown(log v1.Logger) bool
 	Hint() string
@@ -130,8 +133,6 @@ func WithKubernetes(k kubernetes.Kubernetes) Option {
 type LifecycleImpl struct {
 	started, up                    chan struct{}
 	startOnce, upOnce, servingOnce sync.Once
-	// env is what the first Run was handed, read once started is closed.
-	env map[string]string
 
 	hooks      hooks.Hooks
 	logs       logs.Log
@@ -255,11 +256,24 @@ func (l *LifecycleImpl) Serve(ctx context.Context) error {
 	return nil
 }
 
-// Run implements Lifecycle: the first mint may go ahead, once however often
-// it is called. It returns once it may, not once the tunnel is up.
+// Run implements Lifecycle: env set and the first mint let go ahead, once
+// however often it is called. It returns once it may, not once the tunnel is
+// up.
 func (l *LifecycleImpl) Run(_ context.Context, env map[string]string) error {
 	l.startOnce.Do(func() {
-		l.env = maps.Clone(env)
+		var log v1.Logger = discard
+		if l.logs != nil {
+			log = l.logs.Logger()
+		}
+		for _, name := range slices.Sorted(maps.Keys(env)) {
+			if err := os.Setenv(name, env[name]); err != nil {
+				log.Warn("a run payload's variable was not set", "name", name, "error", err)
+				continue
+			}
+			if strings.HasPrefix(name, "LIBTUNNEL_") || strings.HasPrefix(name, "TUNNELD_") {
+				envutil.Hide(name)
+			}
+		}
 		close(l.started)
 	})
 	return nil
@@ -272,17 +286,6 @@ func (l *LifecycleImpl) Serving() {
 			l.logs.Detach()
 		}
 	})
-}
-
-// Env implements Lifecycle: what the first Run was handed; nil before
-// Started is closed.
-func (l *LifecycleImpl) Env() map[string]string {
-	select {
-	case <-l.started:
-		return l.env
-	default:
-		return nil
-	}
 }
 
 // Started implements Lifecycle.
