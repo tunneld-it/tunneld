@@ -23,6 +23,7 @@ import (
 	"time"
 
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // script puts an executable sh script named name in dir.
@@ -75,8 +76,8 @@ func TestUpperSnake(t *testing.T) {
 	}
 }
 
-// TestHookEnviron pins a script's environment: tunneld's without its secrets,
-// the hooks' address or any TUNNELD_HOOK* of its own; TUNNELD_HOOK; and each
+// TestHookEnviron pins a script's environment: tunneld's without its secrets
+// or any TUNNELD_HOOK* of its own, with the hooks' address; TUNNELD_HOOK; and each
 // string field of a JSON object body as TUNNELD_HOOK_<FIELD>, never one that
 // isn't a string, won't convert, holds a NUL, or is longer than the
 // environment takes, which it names.
@@ -99,7 +100,7 @@ func TestHookEnviron(t *testing.T) {
 	if len(dropped) != 1 || dropped[0] != "big" {
 		t.Errorf("dropped = %v, want big, too long for the environment", dropped)
 	}
-	want := map[string]string{"TUNNELD_HOOK": "run", "TUNNELD_HOOK_MICROVM_ID": "mvm-1", "TUNNELD_HOOK_RUN_HOOK_PAYLOAD": "t=1", v1.HooksDirEnv: "/etc/tunneld/hooks.d"}
+	want := map[string]string{"TUNNELD_HOOK": "run", "TUNNELD_HOOK_MICROVM_ID": "mvm-1", "TUNNELD_HOOK_RUN_HOOK_PAYLOAD": "t=1", v1.HooksDirEnv: "/etc/tunneld/hooks.d", v1.HooksAddrEnv: ":32768"}
 	if len(got) != len(want) {
 		t.Errorf("run's environment = %v, want %v", got, want)
 	}
@@ -109,9 +110,45 @@ func TestHookEnviron(t *testing.T) {
 		}
 	}
 	for _, body := range []string{"", "not json", `["a"]`, `"s"`, "null"} {
-		if env, _ := hookEnviron("suspend", []byte(body)); len(mine(env)) != 2 || mine(env)["TUNNELD_HOOK"] != "suspend" {
-			t.Errorf("suspend with body %q = %v, want TUNNELD_HOOK alone beside the directory", body, mine(env))
+		if env, _ := hookEnviron("suspend", []byte(body)); len(mine(env)) != 3 || mine(env)["TUNNELD_HOOK"] != "suspend" {
+			t.Errorf("suspend with body %q = %v, want TUNNELD_HOOK alone beside the directory and the address", body, mine(env))
 		}
+	}
+	if strings.Contains(strings.Join(envutil.Environ(), "\n"), v1.HooksAddrEnv+"=") {
+		t.Errorf("a program tunneld starts sees %s, want it kept from it", v1.HooksAddrEnv)
+	}
+
+	// The record a run payload set, hidden from every other program, reaches
+	// a script; another payload name stays hidden from it too.
+	t.Setenv("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "rec-1")
+	t.Setenv("LIBTUNNEL__TEST_OTHER", "x")
+	envutil.Hide("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "LIBTUNNEL__TEST_OTHER")
+	env, _ = hookEnviron("run", nil)
+	script := strings.Join(env, "\n")
+	if !strings.Contains(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID=rec-1") || strings.Contains(script, "LIBTUNNEL__TEST_OTHER=") {
+		t.Errorf("a script's environment = %q, want the record and not the other payload name", script)
+	}
+	if strings.Count(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID=") != 1 {
+		t.Errorf("the record appears %d times, want once", strings.Count(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID="))
+	}
+	if strings.Contains(strings.Join(envutil.Environ(), "\n"), "LIBTUNNEL__CLOUDFLARE_RECORD_ID=") {
+		t.Error("a program tunneld starts sees the record, want it kept from it")
+	}
+}
+
+// TestScriptsSeeTheHooksAddr pins a script reaching the hooks' listener: it
+// sees v1.HooksAddrEnv as tunneld got it.
+func TestScriptsSeeTheHooksAddr(t *testing.T) {
+	needsSh(t)
+	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "addr")
+	script(t, dir, "50-addr", `printf '%s' "$TUNNELD_HOOKS_ADDR" > `+out)
+	s := serve(t, WithHooksDir(dir))
+	t.Setenv(v1.HooksAddrEnv, "0.0.0.0:32768")
+	if code, body := post(t, s, "ready", ""); code != http.StatusOK {
+		t.Fatalf("ready = %d %q", code, body)
+	}
+	if got, _ := os.ReadFile(out); string(got) != "0.0.0.0:32768" {
+		t.Errorf("the script saw %s = %q, want 0.0.0.0:32768", v1.HooksAddrEnv, got)
 	}
 }
 

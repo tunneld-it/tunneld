@@ -32,10 +32,15 @@ import (
 // before Serve waits in the listener's queue, answered once Serve serves,
 // rather than refused; a bind that failed is Serve's error. Close lets go of
 // a listener not yet served, for a process that hands the run to another.
+//
+// Hold, before Serve, sends the hooks' own lines (each hook's and the
+// listener's to log, its scripts' output to out) in place of where New's
+// options sent them; Exec's records stay where they were.
 type Hooks interface {
 	Serve(ctx context.Context) (net.Addr, error)
 	Handle(ctx context.Context, start Start)
 	Close() error
+	Hold(log v1.Logger, out io.Writer)
 }
 
 // Start starts a run's tunnel, with env set before its first mint (a run
@@ -56,6 +61,8 @@ type HooksImpl struct {
 	// beside tunneld's own lines, leaving stdout to a run's addresses.
 	out   io.Writer
 	outMu sync.Mutex
+	// lines is where the scripts' output goes, out when nil.
+	lines io.Writer
 	log   v1.Logger
 	// grace is how long a command a hang-up ended has between SIGTERM and
 	// SIGKILL, and a script its hook's limit or a closed request ended.
@@ -117,6 +124,13 @@ func WithListener(l net.Listener) Option {
 		}
 		h.listener, h.listenErr = l, nil
 	}
+}
+
+// Hold implements Hooks.
+func (h *HooksImpl) Hold(log v1.Logger, out io.Writer) {
+	h.outMu.Lock()
+	defer h.outMu.Unlock()
+	h.log, h.lines = log, out
 }
 
 // Close implements Hooks.

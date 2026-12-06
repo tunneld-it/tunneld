@@ -53,9 +53,9 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 //
 // The run and the builder say the rest, in order:
 //   - Serve: once the router and MCP are up, a microVM's hooks served at
-//     their address, none without one, and Run handed to them, its run hook
-//     answered once the tunnel is up so its scripts see HTTP_ORIGIN; a run
-//     with no hooks is started at once.
+//     their address, none without one, and Run handed to them; with
+//     WithReadyOnConnect, a run hook answered once the tunnel is up, so its
+//     scripts see HTTP_ORIGIN. A run with no hooks is started at once.
 //   - Run: the run's tunnel may be minted. It is the hooks.Start Serve hands
 //     the hooks, so a provider's run hook calls it, beside the scripts in
 //     hooks.d, and answers once it has returned; hooks never served call it
@@ -100,6 +100,11 @@ type Option = v1.Option[*LifecycleImpl]
 // context.Background().
 func WithContext(ctx context.Context) Option { return func(i *LifecycleImpl) { i.ctx = ctx } }
 
+// WithReadyOnConnect is v1.ReadyOnConnectEnv: the tunnel counts as up at its
+// first edge connection, and a provider's run hook waits for that before its
+// scripts start.
+func WithReadyOnConnect(on bool) Option { return func(i *LifecycleImpl) { i.readyOnConnect = on } }
+
 // WithHooks are a microVM's hooks, which Serve serves and hands Run. Nil
 // starts the run at Serve.
 func WithHooks(h hooks.Hooks) Option { return func(i *LifecycleImpl) { i.hooks = h } }
@@ -135,13 +140,14 @@ type LifecycleImpl struct {
 	started, up                    chan struct{}
 	startOnce, upOnce, servingOnce sync.Once
 
-	hooks      hooks.Hooks
-	logs       logs.Log
-	pid        pid.Pid
-	cmd        *cobra.Command
-	mcp        bool
-	kubernetes kubernetes.Kubernetes
-	origins    v1.Origins
+	hooks          hooks.Hooks
+	readyOnConnect bool
+	logs           logs.Log
+	pid            pid.Pid
+	cmd            *cobra.Command
+	mcp            bool
+	kubernetes     kubernetes.Kubernetes
+	origins        v1.Origins
 
 	// ctx is the run's, watched once New has begun. piped is the stdin of a
 	// piped run, a line on which stops it; nil for any other. stdin and
@@ -242,6 +248,9 @@ func (l *LifecycleImpl) begin() {
 	l.terminal = terminal
 	if l.logs != nil {
 		l.logs.Hold(terminal)
+		if l.hooks != nil {
+			l.hooks.Hold(l.logs.Also(terminal), terminal)
+		}
 	}
 }
 
@@ -254,7 +263,7 @@ func (l *LifecycleImpl) Serve(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if addr == nil {
+	if addr == nil || !l.readyOnConnect {
 		l.hooks.Handle(ctx, l.Run)
 		return nil
 	}

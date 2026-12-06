@@ -22,6 +22,7 @@ import (
 	"sync"
 	"time"
 
+	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
@@ -425,15 +426,25 @@ func lsbsysinit(name string) bool {
 	return slices.ContainsFunc(scriptNames, func(re *regexp.Regexp) bool { return re.MatchString(name) })
 }
 
+// scriptEnv are the names a script sees that no other program tunneld starts
+// does: the hooks' address, so a script can reach the hooks' listener, and
+// the tunnel's record, a run payload's included.
+var scriptEnv = []string{v1.HooksAddrEnv, ltv1.CloudflareRecordIDEnv}
+
 // hookEnviron is a script's environment: tunneld's for a program it starts,
-// without any TUNNELD_HOOK* of its own, then TUNNELD_HOOK, and
-// TUNNELD_HOOK_<FIELD> for each string field of a JSON object body up to
+// without any TUNNELD_HOOK* of its own, with scriptEnv; then TUNNELD_HOOK,
+// and TUNNELD_HOOK_<FIELD> for each string field of a JSON object body up to
 // maxField long; the fields dropped for their length it answers by name.
 func hookEnviron(hook string, body []byte) (env, dropped []string) {
 	env = slices.DeleteFunc(envutil.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		return name == hookEnv || strings.HasPrefix(name, hookEnv+"_")
+		return name == hookEnv || strings.HasPrefix(name, hookEnv+"_") || slices.Contains(scriptEnv, name)
 	})
+	for _, name := range scriptEnv {
+		if value, set := os.LookupEnv(name); set {
+			env = append(env, name+"="+value)
+		}
+	}
 	env = append(env, hookEnv+"="+hook)
 	var fields map[string]json.RawMessage
 	if json.Unmarshal(body, &fields) != nil {
@@ -493,7 +504,11 @@ func (o outcome) failed(code int, err error) outcome {
 func (h *HooksImpl) line(label, text string) {
 	h.outMu.Lock()
 	defer h.outMu.Unlock()
-	_, _ = fmt.Fprintf(h.out, "%s: %s\n", label, text)
+	w := h.out
+	if h.lines != nil {
+		w = h.lines
+	}
+	_, _ = fmt.Fprintf(w, "%s: %s\n", label, text)
 }
 
 // lineWriter passes what is written to it on a line at a time, behind its

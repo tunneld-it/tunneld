@@ -131,14 +131,22 @@ builds. tunneld's own part is the `run` hook, which starts its tunnel (see
 above) before that hook's scripts run, so the mint and the scripts go on
 together. On every other hook it runs the scripts and answers for them.
 
-**`run` starts the tunnel, waits for it to be up, then runs its scripts,**
-and answers once they're done. Its scripts, and those of every hook after it,
-see `HTTP_ORIGIN=https://<hostname>`.
+**`run` starts the tunnel, then runs its scripts,** and answers once they're
+done. Whether its scripts see `HTTP_ORIGIN=https://<hostname>`:
+- **With `TUNNELD_READY_ON_CONNECT=true`,** where the tunnel counts as up at
+  its first edge connection, `run` waits for that before its scripts start,
+  so they see it.
+- **Otherwise** `run` doesn't wait for the tunnel. Its scripts see
+  `HTTP_ORIGIN` if the `run` payload's `env` carries it, which a provider that
+  knows the hostname can put there; tunneld sets the real one once the tunnel
+  is up, saying so in its log if it differs. Every hook after `run` sees it.
+
+And:
 - A `run` that comes before tunneld is ready to start its tunnel waits for it,
   holding no other hook up.
-- If tunneld is still not ready, or the tunnel not up, at the hook's limit,
-  or the tunnel can't be started, the answer is a `500` (`tunneld run: …`)
-  and no script runs.
+- If tunneld is still not ready, or, waiting, the tunnel not up, at the
+  hook's limit, or the tunnel can't be started, the answer is a `500`
+  (`tunneld run: …`) and no script runs.
 - A second `run` runs its scripts again at once and leaves the tunnel as it
   is.
 - A `run` that comes after the run has stopped answers `500`
@@ -166,8 +174,9 @@ aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payl
 - **Every name in `env`** is set, as it is, before the `run` hook's scripts
   start, so they see it. Other keys in the JSON are left alone.
 - **Names starting `LIBTUNNEL_` or `TUNNELD_`** are tunneld's own: they're
-  kept from the programs it starts (origins, `Exec`, hooks.d scripts). Any
-  other name in `env` reaches them.
+  kept from the programs it starts (origins, `Exec`, hooks.d scripts), but for
+  `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, which hooks.d scripts see. Any other name
+  in `env` reaches them.
 - **Only the first `run` counts.** A second one's `env` is ignored, since the
   tunnel already exists.
 - **A payload that won't decode, isn't such JSON, or has no `env`,** sets
@@ -244,8 +253,7 @@ to do.
 `/etc/tunneld/hooks.d/50-app suspend`, executed directly, no shell between;
 its `#!` line says what runs it. Each script gets:
 
-- **its environment:** tunneld's for a program it starts, without the
-  tunnel's secrets or `TUNNELD_HOOKS_ADDR`, plus:
+- **its environment:** tunneld's for a program it starts, plus:
   - `TUNNELD_HOOK`, the hook's name;
   - `TUNNELD_HOOK_<FIELD>` for each string field of a JSON object body, its
     name from `camelCase` to `UPPER_SNAKE`. On `run`, that's
@@ -253,7 +261,25 @@ its `#!` line says what runs it. Each script gets:
     microVM's id, and the string passed to
     `run-microvm --run-hook-payload`. A field that isn't a string sets
     nothing, and one over 64 KiB arrives on stdin only, since Linux takes no
-    longer string in an environment; tunneld's log warns which.
+    longer string in an environment; tunneld's log warns which;
+  - `TUNNELD_HOOKS_ADDR`, so a script can reach the hooks' listener, and
+    `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, the tunnel's record, the `run`
+    payload's included. No other program tunneld starts sees either. The
+    record ID finds the tunnel: whoever holds it can resume it, so a script
+    shouldn't log it where others can read it.
+
+  What else it has:
+  - **Kept from it:** the tunnel's password (`TUNNELD_WWW_AUTHENTICATE`), the
+    mint credential (`LIBTUNNEL_TOKEN`) and the tunnel's spec
+    (`LIBTUNNEL_SPEC`), and any other `LIBTUNNEL_` or `TUNNELD_` name the
+    `run` payload set.
+  - **The image's environment** as it is, `TUNNELD_*` and `LIBTUNNEL_*`
+    included, and the `run` payload's other names, from `run`'s scripts on.
+  - **Set by tunneld:** `LIBTUNNEL__CLOUDFLARE_PROVIDER` (`TUNNELD_PROVIDER`'s
+    value) and `TUNNELD_ENV` (the run's spec file, when it keeps one) from the
+    start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, a
+    `run` payload's from `run`'s scripts on), `LIBTUNNEL_HOSTNAME` (the
+    hostname) and `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING=true`.
 - **`/` as its working directory.**
 - **the body on stdin,** whole, a copy for each script: `run`'s JSON, empty
   for the hooks that have none. A body over 1 MiB is a 413, and one still
@@ -262,7 +288,10 @@ its `#!` line says what runs it. Each script gets:
 - **a session of its own,** so ending it ends what it started.
 
 Its stdout and stderr go to tunneld's stderr, the VM's log, a line at a time
-behind its name and the hook: `hooks.d/50-app suspend: flushed 12 rows`.
+behind its name and the hook: `hooks.d/50-app suspend: flushed 12 rows`. On a
+hand-off (`tunneld -- <cmd>`), they and each hook's own line stay on the
+command's terminal for as long as the run lasts, after the rest of tunneld's
+lines have gone to its log.
 
 ### The answer
 

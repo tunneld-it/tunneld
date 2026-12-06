@@ -72,6 +72,7 @@ type Log interface {
 	Lines() []string
 	Mute(muted bool)
 	Hold(w io.Writer)
+	Also(w io.Writer) *slog.Logger
 	Detach()
 	Open(origins v1.Origins)
 	File() *os.File
@@ -177,6 +178,42 @@ func (l *LogImpl) Hold(w io.Writer) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.held = Handler(w, &l.shown)
+}
+
+// Also is the run's logger with w beside it once Detach has taken stderr's
+// lines away: shown there at the level To set, and only when To set
+// somewhere. For lines a handed-off run keeps on the command's terminal for
+// as long as it runs.
+func (l *LogImpl) Also(w io.Writer) *slog.Logger {
+	return slog.New(slog.NewMultiHandler(l.logger.Handler(), &detached{l: l, h: Handler(w, &l.shown)}))
+}
+
+// detached shows records on h once l is detached.
+type detached struct {
+	l *LogImpl
+	h slog.Handler
+}
+
+func (d *detached) Enabled(ctx context.Context, level slog.Level) bool {
+	d.l.mu.Lock()
+	on := d.l.stderr != nil && d.l.detached
+	d.l.mu.Unlock()
+	return on && d.h.Enabled(ctx, level)
+}
+
+func (d *detached) Handle(ctx context.Context, rec slog.Record) error {
+	if !d.Enabled(ctx, rec.Level) {
+		return nil
+	}
+	return d.h.Handle(ctx, rec)
+}
+
+func (d *detached) WithAttrs(attrs []slog.Attr) slog.Handler {
+	return &detached{l: d.l, h: d.h.WithAttrs(attrs)}
+}
+
+func (d *detached) WithGroup(name string) slog.Handler {
+	return &detached{l: d.l, h: d.h.WithGroup(name)}
 }
 
 // Handler shows records at level and above on w: Pretty on a terminal, text
