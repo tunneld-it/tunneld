@@ -102,6 +102,40 @@ func TestMuteAndDetach(t *testing.T) {
 	}
 }
 
+// TestAlso pins a logger with a writer beside it: its lines go where the
+// run's go, and on w too once Detach has taken stderr's away, at the level To
+// set; nothing on w while stderr still shows them, or when To set nowhere.
+func TestAlso(t *testing.T) {
+	var stderr, w bytes.Buffer
+	l := New(WithDir(""))
+	l.To(text(&stderr, slog.LevelInfo), slog.LevelInfo)
+	also := l.Also(&w)
+
+	also.Info("before")
+	l.Detach()
+	also.Info("after")
+	also.Debug("too quiet")
+
+	if s := stderr.String(); !strings.Contains(s, "before") || strings.Contains(s, "after") {
+		t.Errorf("stderr = %q, want the line before the detach alone", s)
+	}
+	if s := w.String(); strings.Contains(s, "before") || !strings.Contains(s, "after") || strings.Contains(s, "too quiet") {
+		t.Errorf("w = %q, want the line after the detach alone, at the level shown", s)
+	}
+	if !contains(l.Lines(), "before") || !contains(l.Lines(), "after") {
+		t.Error("the run's lines lack one of Also's")
+	}
+
+	var silent bytes.Buffer
+	off := New(WithDir(""))
+	off.To(nil, 0)
+	off.Detach()
+	off.Also(&silent).Info("nowhere")
+	if silent.Len() != 0 {
+		t.Errorf("with To set nowhere, w = %q, want nothing", silent.String())
+	}
+}
+
 // TestDerivedLoggersFollowTo pins the one-logger property: a logger narrowed
 // with With before To was called still shows on what To set, attributes and
 // groups included, the way slog renders them.

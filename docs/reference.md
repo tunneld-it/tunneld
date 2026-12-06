@@ -1218,7 +1218,9 @@ Two exceptions:
   as its log until the run is serving: waiting on a microVM's `run` hook,
   with the hooks served and the origins routed, or with its tunnel up. So a
   start that hangs or fails shows where the command's output is, a
-  microVM's console included. From then on, only the log has them.
+  microVM's console included. From then on, only the log has them, but a
+  microVM's hooks: each hook's line, its scripts' output and, at debug, what
+  reaches the hooks' listener stay on the terminal for the whole run.
 - **A run that ends in an error.** It leaves one line on the command's
   terminal, and so in `docker logs`, so a tunnel that never came up doesn't
   go unnoticed:

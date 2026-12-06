@@ -611,6 +611,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		lifecycle.WithMcp(b.mcp),
 		lifecycle.WithKubernetes(b.kubernetes),
 		lifecycle.WithHooks(b.hooks),
+		lifecycle.WithReadyOnConnect(os.Getenv(v1.ReadyOnConnectEnv) == "true"),
 		lifecycle.WithLogs(b.log),
 		lifecycle.WithPid(b.pid),
 		lifecycle.WithOrigins(origins),

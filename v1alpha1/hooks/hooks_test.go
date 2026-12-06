@@ -128,9 +128,10 @@ func (f *fakeStart) count() int {
 	return f.runs
 }
 
-// TestHandle pins where the run's Lifecycle goes: hooks never served start
-// it at once, and so do hooks served where scripts aren't run; hooks served
-// keep it for the provider's run hook, starting nothing.
+// TestHandle pins where the run's start goes: hooks never served start it at
+// once, and hooks served where scripts aren't run start it beside the
+// caller; hooks served keep it for the provider's run hook, starting
+// nothing.
 func TestHandle(t *testing.T) {
 	l := &fakeStart{}
 	New().Handle(t.Context(), l.Run)
@@ -142,6 +143,9 @@ func TestHandle(t *testing.T) {
 	want := 0
 	if runtime.GOOS == "windows" {
 		want = 1
+	}
+	for deadline := time.Now().Add(5 * time.Second); l.count() != want && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
 	}
 	if l.count() != want {
 		t.Errorf("hooks served ran it %d times, want %d", l.count(), want)
@@ -289,4 +293,50 @@ func listen(t *testing.T) net.Listener {
 	}
 	t.Cleanup(func() { _ = l.Close() })
 	return l
+}
+
+// TestHold pins where the hooks' own lines go once held, before Serve: a
+// hook's line on the logger handed over, its scripts' output on the writer;
+// Exec's records where they were.
+func TestHold(t *testing.T) {
+	needsSh(t)
+	dir := t.TempDir()
+	script(t, dir, "50-say", `echo "said $1"`)
+	records, logged, out := &lockedBuffer{}, &lockedBuffer{}, &lockedBuffer{}
+	h := New(WithDir(t.TempDir()), WithRecordsTo(records), WithHooksDir(dir), WithListener(listen(t)))
+	h.Hold(slog.New(slog.NewTextHandler(logged, nil)), out)
+	addr, err := h.Serve(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.Handle(t.Context(), (&fakeStart{}).Run)
+	res, err := http.Post("http://"+addr.String()+LifecyclePaths["aws.microvm"]+"ready", "text/plain", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if res.StatusCode != http.StatusOK {
+		t.Fatalf("ready = %d", res.StatusCode)
+	}
+	if !strings.Contains(out.String(), "hooks.d/50-say ready: said ready") || strings.Contains(records.String(), "said ready") {
+		t.Errorf("out = %q, records = %q; want the script's line on out alone", out.String(), records.String())
+	}
+	if !strings.Contains(logged.String(), "msg=hook hook=ready status=200") {
+		t.Errorf("logged = %q, want the hook's line", logged.String())
+	}
+
+	h2 := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: &http.Transport{Protocols: func() *http.Protocols { p := new(http.Protocols); p.SetUnencryptedHTTP2(true); return p }()}}, "http://"+addr.String()+"/_tunneld")
+	stream := h2.Exec(t.Context())
+	if err := stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", "echo from-exec"}}}}); err != nil {
+		t.Fatal(err)
+	}
+	_ = stream.CloseRequest()
+	for {
+		if _, err := stream.Receive(); err != nil {
+			break
+		}
+	}
+	if !strings.Contains(records.String(), "tunneld.exec") || strings.Contains(out.String(), "tunneld.exec") {
+		t.Errorf("records = %q, out = %q; want Exec's records where they were, none on out", records.String(), out.String())
+	}
 }

@@ -3,12 +3,17 @@ package lifecycle
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"net"
+	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -19,6 +24,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // TestLifecycleImpl pins the start: Run lets the first mint go ahead, once
@@ -44,24 +50,181 @@ func TestLifecycleImpl(t *testing.T) {
 	}
 }
 
-// TestLifecycleImplEnv pins the env Run is handed: nothing before it, the
-// first Run's after, a copy of it, and a later Run's never.
-func TestLifecycleImplEnv(t *testing.T) {
-	l := New()
-	if got := l.Env(); got != nil {
-		t.Errorf("Env before Run = %v, want nil", got)
+// TestRunSetsEnv pins the env Run is handed: set in this process's
+// environment before Run returns, those named LIBTUNNEL_ or TUNNELD_ hidden
+// from the programs it starts and the rest passed on, a name the environment
+// won't take skipped; and a later Run's never.
+func TestRunSetsEnv(t *testing.T) {
+	for _, name := range []string{"LIBTUNNEL__TEST_RECORD_ID", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD", "APP_TEST_SECOND"} {
+		t.Setenv(name, "")
 	}
-	env := map[string]string{"LIBTUNNEL__CLOUDFLARE_RECORD_ID": "abc"}
-	_ = l.Run(t.Context(), env)
-	env["LIBTUNNEL__CLOUDFLARE_RECORD_ID"] = "changed"
-	_ = l.Run(t.Context(), map[string]string{"SECOND": "x"})
-	if got := l.Env(); len(got) != 1 || got["LIBTUNNEL__CLOUDFLARE_RECORD_ID"] != "abc" {
-		t.Errorf("Env = %v, want the first Run's, as it was handed", got)
+	l := New()
+	_ = l.Run(t.Context(), map[string]string{
+		"LIBTUNNEL__TEST_RECORD_ID": "abc",
+		"TUNNELD_TEST_PAYLOAD":      "t",
+		"APP_TEST_PAYLOAD":          "a",
+		"BAD=NAME":                  "x",
+	})
+	_ = l.Run(t.Context(), map[string]string{"APP_TEST_SECOND": "x"})
+	for name, want := range map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a", "APP_TEST_SECOND": ""} {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	env := strings.Join(envutil.Environ(), "\n")
+	if strings.Contains(env, "LIBTUNNEL__TEST_RECORD_ID=") || strings.Contains(env, "TUNNELD_TEST_PAYLOAD=") || !strings.Contains(env, "APP_TEST_PAYLOAD=a") {
+		t.Errorf("programs' environment = %q, want LIBTUNNEL_ and TUNNELD_ hidden, the rest passed on", env)
+	}
+
+	// All of it set by the time Run returns, the last of many included.
+	bulk := map[string]string{}
+	for i := range 5000 {
+		name := fmt.Sprintf("APP_TEST_BULK_%04d", i)
+		t.Setenv(name, "")
+		bulk[name] = "set"
+	}
+	_ = New().Run(t.Context(), bulk)
+	if got := os.Getenv("APP_TEST_BULK_4999"); got != "set" {
+		t.Errorf("APP_TEST_BULK_4999 = %q as Run returned, want it set", got)
+	}
+}
+
+// TestRunHookScriptsSeeThePayload pins a provider's run hook: its payload's
+// env is set, and the tunnel up with HTTP_ORIGIN, before the hook's scripts
+// start, so a script sees both, LIBTUNNEL_ and TUNNELD_ names kept from it.
+func TestRunHookScriptsSeeThePayload(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no hooks.d scripts on Windows")
+	}
+	t.Setenv("APP_TEST_RUN_PAYLOAD", "")
+	t.Setenv("TUNNELD_TEST_RUN_PAYLOAD", "")
+	t.Setenv("HTTP_ORIGIN", "")
+	t.Setenv("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "")
+	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	script := "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$APP_TEST_RUN_PAYLOAD\" \"$TUNNELD_TEST_RUN_PAYLOAD\" \"$HTTP_ORIGIN\" \"$LIBTUNNEL__CLOUDFLARE_RECORD_ID\" > " + out + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "50-seen"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := New(WithReadyOnConnect(true), WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithHooksDir(dir), hooks.WithListener(l))))
+	if err := stage.Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	// The run: once started, its tunnel comes up, its origin set first.
+	go func() {
+		<-stage.Started()
+		time.Sleep(100 * time.Millisecond)
+		os.Setenv("HTTP_ORIGIN", "https://foo.tunneld.domain")
+		stage.TunnelUp()
+	}()
+	payload := base64.StdEncoding.EncodeToString([]byte(`{"env":{"APP_TEST_RUN_PAYLOAD":"abc","TUNNELD_TEST_RUN_PAYLOAD":"hidden","LIBTUNNEL__CLOUDFLARE_RECORD_ID":"rec-1"}}`))
+	body := `{"microvmId":"vm-1","runHookPayload":"` + payload + `"}`
+	res, err := http.Post("http://"+l.Addr().String()+hooks.LifecyclePaths["aws.microvm"]+"run", "application/json", strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	seen, _ := os.ReadFile(out)
+	if res.StatusCode != http.StatusOK || string(seen) != "abc||https://foo.tunneld.domain|rec-1" {
+		t.Errorf("run = %d, the script saw %q; want 200, the payload's name, the TUNNELD_ one kept from it, HTTP_ORIGIN, and the record", res.StatusCode, seen)
+	}
+}
+
+// TestRunHookWaitsForTheTunnel pins Run as served hooks are handed it with
+// WithReadyOnConnect: it returns once the tunnel is up, at once when it
+// already is, and with an error when the hook's limit comes first; without
+// it, or for hooks never served, Run itself, which never waits.
+func TestRunHookWaitsForTheTunnel(t *testing.T) {
+	h := &fakeHooks{addr: &net.TCPAddr{}}
+	l := New(WithHooks(h), WithReadyOnConnect(true))
+	if err := l.Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := h.start(ctx, nil); err == nil || !strings.Contains(err.Error(), "did not come up") {
+		t.Errorf("run hook with no tunnel = %v, want it out of time", err)
+	}
+	if !closed(l.Started()) {
+		t.Error("not started by the run hook")
+	}
+	returned := make(chan error, 1)
+	go func() { returned <- h.start(t.Context(), nil) }()
+	select {
+	case err := <-returned:
+		t.Fatalf("run hook returned %v before the tunnel was up", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	l.TunnelUp()
+	select {
+	case err := <-returned:
+		if err != nil {
+			t.Errorf("run hook once up = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run hook never returned once the tunnel was up")
+	}
+	if err := h.start(t.Context(), nil); err != nil {
+		t.Errorf("a later run hook = %v, want nil at once", err)
+	}
+
+	never := &fakeHooks{}
+	if err := New(WithHooks(never), WithReadyOnConnect(true)).Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := never.start(t.Context(), nil); err != nil {
+		t.Errorf("hooks never served: Run = %v, want nil at once", err)
+	}
+
+	served := &fakeHooks{addr: &net.TCPAddr{}}
+	if err := New(WithHooks(served)).Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	quick, cancel := context.WithTimeout(t.Context(), time.Second)
+	defer cancel()
+	if err := served.start(quick, nil); err != nil {
+		t.Errorf("served without WithReadyOnConnect: Run = %v, want nil at once", err)
+	}
+}
+
+// TestRunHookScriptsSeeAPayloadOrigin pins a run hook that doesn't wait for
+// the tunnel: HTTP_ORIGIN in its payload's env is set before its scripts
+// start, so a script sees it.
+func TestRunHookScriptsSeeAPayloadOrigin(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no hooks.d scripts on Windows")
+	}
+	t.Setenv("HTTP_ORIGIN", "")
+	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
+	script := "#!/bin/sh\nprintf '%s' \"$HTTP_ORIGIN\" > " + out + "\n"
+	if err := os.WriteFile(filepath.Join(dir, "50-seen"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	stage := New(WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithHooksDir(dir), hooks.WithListener(l))))
+	if err := stage.Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	payload := base64.StdEncoding.EncodeToString([]byte(`{"env":{"HTTP_ORIGIN":"https://foo.tunneld.domain"}}`))
+	res, err := http.Post("http://"+l.Addr().String()+hooks.LifecyclePaths["aws.microvm"]+"run", "application/json", strings.NewReader(`{"microvmId":"vm-1","runHookPayload":"`+payload+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = res.Body.Close()
+	if seen, _ := os.ReadFile(out); res.StatusCode != http.StatusOK || string(seen) != "https://foo.tunneld.domain" {
+		t.Errorf("run = %d, the script saw HTTP_ORIGIN %q; want 200 and the payload's", res.StatusCode, seen)
 	}
 }
 
 // TestNew pins what New begins: the log file opened for the run's origins; a
-// handed-off run's terminal let go of, its log lines held there; one that
+// handed-off run's terminal let go of, its log lines held there and its
+// hooks' lines kept there; one that
 // cannot let go of it detached instead; and any other run's streams left as
 // they are. Context is the run's, watched by its pid.
 func TestNew(t *testing.T) {
@@ -80,7 +243,11 @@ func TestNew(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			lg := &fakeLogs{file: file}
-			l := New(WithContext(ctx), WithLogs(lg), WithPid(tc.pid), WithOrigins(set))
+			h := &fakeHooks{}
+			l := New(WithContext(ctx), WithLogs(lg), WithPid(tc.pid), WithOrigins(set), WithHooks(h))
+			if h.heldOut != tc.held {
+				t.Errorf("hooks held on %v, want %v", h.heldOut, tc.held)
+			}
 			if lg.opened != set {
 				t.Errorf("opened the log for %v, want the run's origins", lg.opened)
 			}
@@ -169,9 +336,10 @@ func TestServe(t *testing.T) {
 	if closed(l.Started()) {
 		t.Error("started before the hooks called Run")
 	}
+	t.Setenv("A", "")
 	_ = h.start(t.Context(), map[string]string{"A": "b"})
-	if !closed(l.Started()) || l.Env()["A"] != "b" {
-		t.Errorf("after the hooks' Run: started %v, env %v", closed(l.Started()), l.Env())
+	if !closed(l.Started()) || os.Getenv("A") != "b" {
+		t.Errorf("after the hooks' Run: started %v, A %q", closed(l.Started()), os.Getenv("A"))
 	}
 
 	refused := &fakeHooks{err: errors.New("in use")}
@@ -311,22 +479,26 @@ func tempFile(t *testing.T, name string) *os.File {
 
 type ctxKey struct{}
 
-// fakeHooks counts Serve and keeps what Handle was handed, refusing to serve
-// with err.
+// fakeHooks counts Serve, answering addr, served, or nil, never served, and
+// keeps what Handle was handed, refusing to serve with err.
 type fakeHooks struct {
 	hooks.Hooks
-	err    error
-	served int
-	ctx    context.Context
-	start  hooks.Start
+	err     error
+	addr    net.Addr
+	served  int
+	heldOut io.Writer
+	ctx     context.Context
+	start   hooks.Start
 }
 
 func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {
 	f.served++
-	return nil, f.err
+	return f.addr, f.err
 }
 
 func (f *fakeHooks) Handle(ctx context.Context, start hooks.Start) { f.ctx, f.start = ctx, start }
+
+func (f *fakeHooks) Hold(_ v1.Logger, out io.Writer) { f.heldOut = out }
 
 // fakePid says whether the run was handed off, lets go of terminal (none
 // refuses), and hands back a launched one at Detach, keeping what it was
@@ -384,3 +556,5 @@ type fakeKubernetes struct {
 }
 
 func (f fakeKubernetes) Piped(io.Reader) bool { return f.piped }
+
+func (f *fakeLogs) Also(io.Writer) *slog.Logger { return f.Logger() }

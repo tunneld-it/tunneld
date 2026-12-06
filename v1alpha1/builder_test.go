@@ -2872,8 +2872,13 @@ type fakeHooks struct {
 	calls []string
 }
 
+// Serve answers an address, served, only for hooks that keep the run's start
+// (handed); any other starts it at once, as hooks never served do.
 func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {
 	f.calls = append(f.calls, "serve")
+	if f.handed == nil {
+		return nil, f.err
+	}
 	return &net.TCPAddr{}, f.err
 }
 
@@ -2881,6 +2886,8 @@ func (f *fakeHooks) Close() error {
 	f.calls = append(f.calls, "close")
 	return nil
 }
+
+func (f *fakeHooks) Hold(v1.Logger, io.Writer) { f.calls = append(f.calls, "hold") }
 
 func (f *fakeHooks) Handle(ctx context.Context, start hooks.Start) {
 	if f.handed != nil {
@@ -3028,6 +3035,32 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		}
 		if len(minted) != 1 || len(ident.asked) != 1 || h.tunnels[0].token != "a-credential" {
 			t.Errorf("after Run: minted %d, credential asked %d, token %q; want one mint with it", len(minted), len(ident.asked), h.tunnels[0].token)
+		}
+	})
+	t.Run("its run hook waits for the tunnel only on ready on connect", func(t *testing.T) {
+		for _, ready := range []string{"true", ""} {
+			h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
+			t.Setenv(v1.ReadyOnConnectEnv, ready)
+			fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
+			v1.Apply(h.b, WithHooks(fake))
+			ctx, cancel := context.WithCancel(t.Context())
+			h.cache.onSave = cancel
+			done := make(chan error, 1)
+			go func() { done <- h.run(t, ctx) }()
+			var start hooks.Start
+			select {
+			case start = <-fake.handed:
+			case <-time.After(5 * time.Second):
+				t.Fatal("the run never handed its start over")
+			}
+			expired, stop := context.WithTimeout(t.Context(), 0)
+			err := start(expired, nil)
+			stop()
+			if waited := err != nil; waited != (ready == "true") {
+				t.Errorf("%s=%q: run hook = %v, want it to wait for the tunnel %v", v1.ReadyOnConnectEnv, ready, err, ready == "true")
+			}
+			cancel()
+			<-done
 		}
 	})
 	t.Run("handed over before the origins", func(t *testing.T) {
@@ -4932,11 +4965,16 @@ func TestReadyOnConnect(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			saved := false
-			h.cache.onSave = func() { saved = true; cancel() }
+			t.Setenv(v1.HTTPOriginEnv, "")
+			origin := ""
+			h.cache.onSave = func() { saved, origin = true, os.Getenv(v1.HTTPOriginEnv); cancel() }
 
 			err := h.run(t, ctx)
 			if connects && (err != nil || !saved) {
 				t.Fatalf("run() = %v, saved %v; want a run that came up", err, saved)
+			}
+			if connects && origin != "https://name.localhost" {
+				t.Errorf("%s at the save = %q, want the tunnel's origin, set as it came up", v1.HTTPOriginEnv, origin)
 			}
 			if !connects && (!errors.Is(err, refused) || saved) {
 				t.Fatalf("run() = %v, saved %v; want %v", err, saved, refused)

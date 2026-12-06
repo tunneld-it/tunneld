@@ -43,7 +43,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // Option configures a RunImpl, at construction or for one call to Run.
@@ -305,8 +304,6 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 				return nil
 			}
 		}
-		// What the provider handed this microVM, applied before the mint.
-		run.setEnv(run.lifecycle.Env())
 	}
 
 	spec := run.spec
@@ -463,6 +460,19 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	}
 	if public == nil {
 		return "", cmp.Or(tun.Err(), ctx.Err(), v1.ErrNotReady)
+	}
+
+	// The tunnel's origin, in the environment of everything started from
+	// here on, before the lifecycle hears the tunnel is up: what a hook's
+	// scripts are started with once it has. Programs already running keep
+	// the one they started with.
+	origin := public.Scheme + "://" + public.Host
+	if was := os.Getenv(v1.HTTPOriginEnv); was != origin {
+		if was != "" {
+			log.Warn("the tunnel's origin changed; programs already running keep the old "+v1.HTTPOriginEnv+" until restarted",
+				"was", was, "now", origin)
+		}
+		_ = os.Setenv(v1.HTTPOriginEnv, origin)
 	}
 
 	// The lifecycle hears the tunnel is up the moment its address answers,
@@ -656,17 +666,8 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	)
 
 	// The programs the run starts, which waited for this: a cached run
-	// started them already, with the hostname its file named, and one that
-	// came up elsewhere leaves them holding the old origin until restarted.
-	// After the save, so the file TUNNELD_ENV names is there when they start.
-	origin := public.Scheme + "://" + public.Host
-	if was := os.Getenv(v1.HTTPOriginEnv); was != origin {
-		if was != "" {
-			log.Warn("the tunnel's origin changed; programs already running keep the old "+v1.HTTPOriginEnv+" until restarted",
-				"was", was, "now", origin)
-		}
-		_ = os.Setenv(v1.HTTPOriginEnv, origin)
-	}
+	// started them already, with the hostname its file named. After the
+	// save, so the file TUNNELD_ENV names is there when they start.
 	attached.Start()
 
 	// A silent run's one line goes where the stop hint would: once the spec
@@ -929,20 +930,4 @@ func hostHeader() (key, value string) {
 // started by an agent host that says so.
 func agentHeader() (key, value string) {
 	return v1.AgentHeader, os.Getenv("AI_AGENT")
-}
-
-// setEnv sets each of env in this process's environment before the first
-// mint, which reads libtunnel's own, hiding those named LIBTUNNEL_ or
-// TUNNELD_ from the programs it starts (envutil.Hide). A name the
-// environment won't take is skipped, and said.
-func (r *RunImpl) setEnv(env map[string]string) {
-	for _, name := range slices.Sorted(maps.Keys(env)) {
-		if err := os.Setenv(name, env[name]); err != nil {
-			r.log.Warn("a run payload's variable was not set", "name", name, "error", err)
-			continue
-		}
-		if strings.HasPrefix(name, "LIBTUNNEL_") || strings.HasPrefix(name, "TUNNELD_") {
-			envutil.Hide(name)
-		}
-	}
 }
