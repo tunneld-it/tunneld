@@ -19,6 +19,7 @@ import (
 
 	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // runnable names a file the host will actually agree to run. Unix reads the
@@ -145,6 +146,35 @@ func TestAttachRunsTheProgram(t *testing.T) {
 	}
 	if got := out.String(); !strings.Contains(got, "TUNNELD_FIXTURE_OK") {
 		t.Errorf("attach wrote %q, want the program's own output", got)
+	}
+}
+
+// TestAttachLeavesOutTheQuicWarning pins a program served as an origin not
+// seeing envutil.QuicWarningEnv when it was set after tunneld started, as
+// libtunnel sets it.
+func TestAttachLeavesOutTheQuicWarning(t *testing.T) {
+	needsPTY(t)
+	if _, set := os.LookupEnv(envutil.QuicWarningEnv); set {
+		t.Skipf("%s was set when this test started", envutil.QuicWarningEnv)
+	}
+	t.Setenv(envutil.QuicWarningEnv, "true")
+	path := filepath.Join(t.TempDir(), "quic")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'quic=%s' \"${"+envutil.QuicWarningEnv+"-unset}\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Open() = %v", err)
+	}
+	defer func() { _ = target.Close() }()
+	out := &sink{}
+	resize := make(chan remotecommand.TerminalSize)
+	close(resize)
+	if err := target.AttachContainer(t.Context(), "", "", "", strings.NewReader(""), out, &sink{}, true, resize); err != nil {
+		t.Fatalf("AttachContainer() = %v", err)
+	}
+	if got := out.String(); !strings.Contains(got, "quic=unset") {
+		t.Errorf("the program wrote %q, want %s unset", got, envutil.QuicWarningEnv)
 	}
 }
 
