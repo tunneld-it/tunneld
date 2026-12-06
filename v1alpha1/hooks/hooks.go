@@ -192,15 +192,24 @@ func (h *HooksImpl) Serve(ctx context.Context) (net.Addr, error) {
 	return l.Addr(), nil
 }
 
-// Handle implements Hooks: for hooks never served, or served where scripts
-// aren't run, start at once; for hooks that are, start kept for the
-// provider's run hook while ctx, the run's, lasts. Each run's replaces the
-// one before.
+// Handle implements Hooks: for hooks never served, start at once; for hooks
+// served where scripts aren't run, start at once beside the caller, since a
+// served start may wait for what the caller has yet to do; for hooks that
+// are, start kept for the provider's run hook while ctx, the run's, lasts.
+// Each run's replaces the one before.
 func (h *HooksImpl) Handle(ctx context.Context, start Start) {
-	if !h.serving || !runsScripts {
+	switch {
+	case !h.serving:
 		if err := start(ctx, nil); err != nil {
 			h.log.Warn("the run did not start", "err", err)
 		}
+		return
+	case !runsScripts:
+		go func() {
+			if err := start(ctx, nil); err != nil {
+				h.log.Warn("the run did not start", "err", err)
+			}
+		}()
 		return
 	}
 	l := &start

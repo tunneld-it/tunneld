@@ -2872,8 +2872,13 @@ type fakeHooks struct {
 	calls []string
 }
 
+// Serve answers an address, served, only for hooks that keep the run's start
+// (handed); any other starts it at once, as hooks never served do.
 func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {
 	f.calls = append(f.calls, "serve")
+	if f.handed == nil {
+		return nil, f.err
+	}
 	return &net.TCPAddr{}, f.err
 }
 
@@ -3017,8 +3022,12 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		case <-time.After(200 * time.Millisecond):
 		}
 		t.Setenv("LIBTUNNEL__TEST_RECORD_ID", "")
+		t.Setenv(v1.HTTPOriginEnv, "")
 		if err := start(t.Context(), map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc"}); err != nil {
 			t.Fatalf("Run = %v", err)
+		}
+		if got := os.Getenv(v1.HTTPOriginEnv); got != "https://foo.tunneld.domain" {
+			t.Errorf("as the run hook returned, %s = %q, want the tunnel's origin", v1.HTTPOriginEnv, got)
 		}
 		if err := <-done; err != nil {
 			t.Fatalf("run() = %v", err)

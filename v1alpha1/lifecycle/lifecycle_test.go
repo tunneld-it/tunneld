@@ -90,16 +90,17 @@ func TestRunSetsEnv(t *testing.T) {
 }
 
 // TestRunHookScriptsSeeThePayload pins a provider's run hook: its payload's
-// env is set before the hook's scripts start, so a script sees its names,
-// LIBTUNNEL_ and TUNNELD_ ones kept from it.
+// env is set, and the tunnel up with HTTP_ORIGIN, before the hook's scripts
+// start, so a script sees both, LIBTUNNEL_ and TUNNELD_ names kept from it.
 func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no hooks.d scripts on Windows")
 	}
 	t.Setenv("APP_TEST_RUN_PAYLOAD", "")
 	t.Setenv("TUNNELD_TEST_RUN_PAYLOAD", "")
+	t.Setenv("HTTP_ORIGIN", "")
 	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
-	script := "#!/bin/sh\nprintf '%s|%s' \"$APP_TEST_RUN_PAYLOAD\" \"$TUNNELD_TEST_RUN_PAYLOAD\" > " + out + "\n"
+	script := "#!/bin/sh\nprintf '%s|%s|%s' \"$APP_TEST_RUN_PAYLOAD\" \"$TUNNELD_TEST_RUN_PAYLOAD\" \"$HTTP_ORIGIN\" > " + out + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "50-seen"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +112,13 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	if err := stage.Serve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	// The run: once started, its tunnel comes up, its origin set first.
+	go func() {
+		<-stage.Started()
+		time.Sleep(100 * time.Millisecond)
+		os.Setenv("HTTP_ORIGIN", "https://foo.tunneld.domain")
+		stage.TunnelUp()
+	}()
 	payload := base64.StdEncoding.EncodeToString([]byte(`{"env":{"APP_TEST_RUN_PAYLOAD":"abc","TUNNELD_TEST_RUN_PAYLOAD":"hidden"}}`))
 	body := `{"microvmId":"vm-1","runHookPayload":"` + payload + `"}`
 	res, err := http.Post("http://"+l.Addr().String()+hooks.LifecyclePaths["aws.microvm"]+"run", "application/json", strings.NewReader(body))
@@ -119,8 +127,55 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	}
 	_ = res.Body.Close()
 	seen, _ := os.ReadFile(out)
-	if res.StatusCode != http.StatusOK || string(seen) != "abc|" {
-		t.Errorf("run = %d, the script saw %q; want 200 and the payload's name, the TUNNELD_ one kept from it", res.StatusCode, seen)
+	if res.StatusCode != http.StatusOK || string(seen) != "abc||https://foo.tunneld.domain" {
+		t.Errorf("run = %d, the script saw %q; want 200, the payload's name, the TUNNELD_ one kept from it, and HTTP_ORIGIN", res.StatusCode, seen)
+	}
+}
+
+// TestRunHookWaitsForTheTunnel pins Run as served hooks are handed it: it
+// returns once the tunnel is up, at once when it already is, and with an
+// error when the hook's limit comes first; hooks never served get Run
+// itself, which never waits.
+func TestRunHookWaitsForTheTunnel(t *testing.T) {
+	h := &fakeHooks{addr: &net.TCPAddr{}}
+	l := New(WithHooks(h))
+	if err := l.Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 100*time.Millisecond)
+	defer cancel()
+	if err := h.start(ctx, nil); err == nil || !strings.Contains(err.Error(), "did not come up") {
+		t.Errorf("run hook with no tunnel = %v, want it out of time", err)
+	}
+	if !closed(l.Started()) {
+		t.Error("not started by the run hook")
+	}
+	returned := make(chan error, 1)
+	go func() { returned <- h.start(t.Context(), nil) }()
+	select {
+	case err := <-returned:
+		t.Fatalf("run hook returned %v before the tunnel was up", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	l.TunnelUp()
+	select {
+	case err := <-returned:
+		if err != nil {
+			t.Errorf("run hook once up = %v, want nil", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run hook never returned once the tunnel was up")
+	}
+	if err := h.start(t.Context(), nil); err != nil {
+		t.Errorf("a later run hook = %v, want nil at once", err)
+	}
+
+	never := &fakeHooks{}
+	if err := New(WithHooks(never)).Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := never.start(t.Context(), nil); err != nil {
+		t.Errorf("hooks never served: Run = %v, want nil at once", err)
 	}
 }
 
@@ -376,11 +431,12 @@ func tempFile(t *testing.T, name string) *os.File {
 
 type ctxKey struct{}
 
-// fakeHooks counts Serve and keeps what Handle was handed, refusing to serve
-// with err.
+// fakeHooks counts Serve, answering addr, served, or nil, never served, and
+// keeps what Handle was handed, refusing to serve with err.
 type fakeHooks struct {
 	hooks.Hooks
 	err    error
+	addr   net.Addr
 	served int
 	ctx    context.Context
 	start  hooks.Start
@@ -388,7 +444,7 @@ type fakeHooks struct {
 
 func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {
 	f.served++
-	return nil, f.err
+	return f.addr, f.err
 }
 
 func (f *fakeHooks) Handle(ctx context.Context, start hooks.Start) { f.ctx, f.start = ctx, start }

@@ -131,12 +131,16 @@ builds. tunneld's own part is the `run` hook, which starts its tunnel (see
 above) before that hook's scripts run, so the mint and the scripts go on
 together. On every other hook it runs the scripts and answers for them.
 
-**`run` answers when its scripts are done,** not when the tunnel is up.
+**`run` starts the tunnel, waits for it to be up, then runs its scripts,**
+and answers once they're done. Its scripts, and those of every hook after it,
+see `HTTP_ORIGIN=https://<hostname>`.
 - A `run` that comes before tunneld is ready to start its tunnel waits for it,
   holding no other hook up.
-- If tunneld is still not ready at the hook's limit, or the tunnel can't be
-  started, the answer is a `500` (`tunneld run: …`) and no script runs.
-- A second `run` runs its scripts again and leaves the tunnel as it is.
+- If tunneld is still not ready, or the tunnel not up, at the hook's limit,
+  or the tunnel can't be started, the answer is a `500` (`tunneld run: …`)
+  and no script runs.
+- A second `run` runs its scripts again at once and leaves the tunnel as it
+  is.
 - A `run` that comes after the run has stopped answers `500`
   (`tunneld run: the run has ended`).
 

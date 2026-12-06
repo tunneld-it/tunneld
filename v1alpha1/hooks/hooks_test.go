@@ -128,9 +128,10 @@ func (f *fakeStart) count() int {
 	return f.runs
 }
 
-// TestHandle pins where the run's Lifecycle goes: hooks never served start
-// it at once, and so do hooks served where scripts aren't run; hooks served
-// keep it for the provider's run hook, starting nothing.
+// TestHandle pins where the run's start goes: hooks never served start it at
+// once, and hooks served where scripts aren't run start it beside the
+// caller; hooks served keep it for the provider's run hook, starting
+// nothing.
 func TestHandle(t *testing.T) {
 	l := &fakeStart{}
 	New().Handle(t.Context(), l.Run)
@@ -142,6 +143,9 @@ func TestHandle(t *testing.T) {
 	want := 0
 	if runtime.GOOS == "windows" {
 		want = 1
+	}
+	for deadline := time.Now().Add(5 * time.Second); l.count() != want && time.Now().Before(deadline); {
+		time.Sleep(10 * time.Millisecond)
 	}
 	if l.count() != want {
 		t.Errorf("hooks served ran it %d times, want %d", l.count(), want)

@@ -53,8 +53,9 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 //
 // The run and the builder say the rest, in order:
 //   - Serve: once the router and MCP are up, a microVM's hooks served at
-//     their address, none without one, and Run handed to them; a run with no
-//     hooks is started at once.
+//     their address, none without one, and Run handed to them, its run hook
+//     answered once the tunnel is up so its scripts see HTTP_ORIGIN; a run
+//     with no hooks is started at once.
 //   - Run: the run's tunnel may be minted. It is the hooks.Start Serve hands
 //     the hooks, so a provider's run hook calls it, beside the scripts in
 //     hooks.d, and answers once it has returned; hooks never served call it
@@ -249,11 +250,31 @@ func (l *LifecycleImpl) Serve(ctx context.Context) error {
 	if l.hooks == nil {
 		return l.Run(ctx, nil)
 	}
-	if _, err := l.hooks.Serve(ctx); err != nil {
+	addr, err := l.hooks.Serve(ctx)
+	if err != nil {
 		return err
 	}
-	l.hooks.Handle(ctx, l.Run)
+	if addr == nil {
+		l.hooks.Handle(ctx, l.Run)
+		return nil
+	}
+	l.hooks.Handle(ctx, l.runHook)
 	return nil
+}
+
+// runHook is Run for a provider's run hook, which returns once the tunnel is
+// up, so the hook's scripts are started with its origin: within ctx, the
+// hook's limit, or an error.
+func (l *LifecycleImpl) runHook(ctx context.Context, env map[string]string) error {
+	if err := l.Run(ctx, env); err != nil {
+		return err
+	}
+	select {
+	case <-l.up:
+		return nil
+	case <-ctx.Done():
+		return fmt.Errorf("the tunnel did not come up within the run hook's limit: %w", ctx.Err())
+	}
 }
 
 // Run implements Lifecycle: env set and the first mint let go ahead, once

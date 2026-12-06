@@ -462,6 +462,19 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 		return "", cmp.Or(tun.Err(), ctx.Err(), v1.ErrNotReady)
 	}
 
+	// The tunnel's origin, in the environment of everything started from
+	// here on, before the lifecycle hears the tunnel is up: what a hook's
+	// scripts are started with once it has. Programs already running keep
+	// the one they started with.
+	origin := public.Scheme + "://" + public.Host
+	if was := os.Getenv(v1.HTTPOriginEnv); was != origin {
+		if was != "" {
+			log.Warn("the tunnel's origin changed; programs already running keep the old "+v1.HTTPOriginEnv+" until restarted",
+				"was", was, "now", origin)
+		}
+		_ = os.Setenv(v1.HTTPOriginEnv, origin)
+	}
+
 	// The lifecycle hears the tunnel is up the moment its address answers,
 	// before anything below is shown or saved.
 	if r.lifecycle != nil {
@@ -653,17 +666,8 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	)
 
 	// The programs the run starts, which waited for this: a cached run
-	// started them already, with the hostname its file named, and one that
-	// came up elsewhere leaves them holding the old origin until restarted.
-	// After the save, so the file TUNNELD_ENV names is there when they start.
-	origin := public.Scheme + "://" + public.Host
-	if was := os.Getenv(v1.HTTPOriginEnv); was != origin {
-		if was != "" {
-			log.Warn("the tunnel's origin changed; programs already running keep the old "+v1.HTTPOriginEnv+" until restarted",
-				"was", was, "now", origin)
-		}
-		_ = os.Setenv(v1.HTTPOriginEnv, origin)
-	}
+	// started them already, with the hostname its file named. After the
+	// save, so the file TUNNELD_ENV names is there when they start.
 	attached.Start()
 
 	// A silent run's one line goes where the stop hint would: once the spec
