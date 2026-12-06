@@ -99,6 +99,28 @@ func TestALatePromptEndsNothing(t *testing.T) {
 	}
 }
 
+// TestARestartEndsWhatRan pins the program starting again: a line typed
+// before it that never ended (exec, a shell that went away) is gone with it,
+// so the new shell's first prompt is not busy with it, and its cursor is
+// unknown.
+func TestARestartEndsWhatRan(t *testing.T) {
+	o := newOutput(outputSize)
+	o.osc133([]byte("D;0"))
+	o.osc133([]byte("A"))
+	stale := o.typed(o.offset())
+	_, _ = o.Write([]byte("exec bash\r\n"))
+
+	o.reset()
+	o.osc133([]byte("D;0"))
+	o.osc133([]byte("A"))
+	if busy, ok := o.running(); ok {
+		t.Errorf("running() at the restarted shell's first prompt = %+v, want nothing", busy)
+	}
+	if c, ok := o.command(stale); ok {
+		t.Errorf("command(%s) from before the restart = %+v, want unknown", stale, c)
+	}
+}
+
 // TestMarksAreBounded pins how many marks a log keeps.
 func TestMarksAreBounded(t *testing.T) {
 	o := newOutput(outputSize)

@@ -489,6 +489,8 @@ func (o *output) reset() {
 	o.buf = o.buf[:0]
 	o.logged, o.held, o.line = nil, "", ""
 	o.prompted = false
+	// The commands the program that went away ran, an unended one included.
+	o.marks = o.marks[:0]
 	o.notify()
 }
 
