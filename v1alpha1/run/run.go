@@ -98,6 +98,9 @@ type RunImpl struct {
 	// none of the run's own lines on stderr; said is whether it has.
 	silent bool
 	said   bool
+	// originSaid is whether a run payload's HTTP_ORIGIN kept over the
+	// tunnel's has been said.
+	originSaid bool
 
 	// screen is the console a frame was drawn on for an earlier tunnel of
 	// this call, nil when none was: that frame is still up, showing the same
@@ -465,9 +468,21 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	// The tunnel's origin, in the environment of everything started from
 	// here on, before the lifecycle hears the tunnel is up: what a hook's
 	// scripts are started with once it has. Programs already running keep
-	// the one they started with.
+	// the one they started with. A run payload's is kept over it: the
+	// provider knows the address its sandboxes answer on.
 	origin := public.Scheme + "://" + public.Host
-	if was := os.Getenv(v1.HTTPOriginEnv); was != origin {
+	payload := ""
+	if r.lifecycle != nil {
+		payload = r.lifecycle.Origin()
+	}
+	switch was := os.Getenv(v1.HTTPOriginEnv); {
+	case payload != "":
+		if payload != origin && !r.originSaid {
+			log.Info("keeping the run payload's "+v1.HTTPOriginEnv+" over the tunnel's", "payload", payload, "tunnel", origin)
+			r.originSaid = true
+		}
+		_ = os.Setenv(v1.HTTPOriginEnv, payload)
+	case was != origin:
 		if was != "" {
 			log.Warn("the tunnel's origin changed; programs already running keep the old "+v1.HTTPOriginEnv+" until restarted",
 				"was", was, "now", origin)

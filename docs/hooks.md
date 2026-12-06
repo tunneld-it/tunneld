@@ -138,8 +138,12 @@ done. Whether its scripts see `HTTP_ORIGIN=https://<hostname>`:
   so they see it.
 - **Otherwise** `run` doesn't wait for the tunnel. Its scripts see
   `HTTP_ORIGIN` if the `run` payload's `env` carries it, which a provider that
-  knows the hostname can put there; tunneld sets the real one once the tunnel
-  is up, saying so in its log if it differs. Every hook after `run` sees it.
+  knows the hostname can put there. Every hook after `run` sees it.
+- **A `run` payload's `HTTP_ORIGIN` wins** over the `https://<hostname>`
+  tunneld would set once the tunnel is up: the provider knows the address its
+  sandboxes answer on, a local one's `http://<name>.localhost:<port>` among
+  them. Scripts, origins, `Exec` and the served shell all get the payload's;
+  tunneld's log says so once, at info, when the two differ.
 
 And:
 - A `run` that comes before tunneld is ready to start its tunnel waits for it,
@@ -277,8 +281,8 @@ its `#!` line says what runs it. Each script gets:
     included, and the `run` payload's other names, from `run`'s scripts on.
   - **Set by tunneld:** `LIBTUNNEL__CLOUDFLARE_PROVIDER` (`TUNNELD_PROVIDER`'s
     value) and `TUNNELD_ENV` (the run's spec file, when it keeps one) from the
-    start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, a
-    `run` payload's from `run`'s scripts on) and `LIBTUNNEL_HOSTNAME` (the
+    start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, or a
+    `run` payload's, from `run`'s scripts on) and `LIBTUNNEL_HOSTNAME` (the
     hostname). `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING`, which tunneld's
     tunnel sets for itself, reaches a script only when tunneld was started
     with it.
