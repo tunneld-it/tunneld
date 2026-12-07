@@ -1867,8 +1867,9 @@ microVM: `HooksService`, which runs commands, reads their output, and reads
 and writes files, and the provider's lifecycle hooks, which the scripts in
 `/etc/tunneld/hooks.d/` answer. The router's own listener, which the tunnel
 reaches, serves `HooksService` too, behind the tunnel's secret, and never the
-lifecycle hooks; `Run` is how a command runs there, since a two-way stream
-can't cross the tunnel. All of it is in [A microVM's hooks](./hooks.md).
+lifecycle hooks; the tunnel sends it over HTTP/2 without TLS, so `Exec`'s
+two-way stream crosses, and `Run` serves a caller that can't stream its
+request. All of it is in [A microVM's hooks](./hooks.md).
 
 ## Running in a container
 
