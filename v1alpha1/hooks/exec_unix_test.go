@@ -264,8 +264,22 @@ func TestRun(t *testing.T) {
 	}
 	if r := read(&hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", "sleep 0.3; echo later"}, Detached: true}); strings.Join(r.order, " ") != "id started" {
 		t.Errorf("a detached Run = %+v, want its id and start, then its end", r)
-	} else if out := output(t, s, r.id, nil, 5000); out.ExitCode == nil || *out.ExitCode != 0 {
-		t.Errorf("a detached Run's Output = %+v, want it run to exit 0", out)
+	} else {
+		// Read on from each cursor, as a caller does, until the exit: a wait
+		// answers as soon as output comes, which may be before the exit.
+		var text string
+		var cursor *string
+		var out *hooksv1.OutputResponse
+		for range 10 {
+			out = output(t, s, r.id, cursor, 5000)
+			text, cursor = text+string(out.Text), &out.Cursor
+			if out.ExitCode != nil {
+				break
+			}
+		}
+		if text != "later\n" || out.ExitCode == nil || *out.ExitCode != 0 {
+			t.Errorf("a detached Run's Output = %q, exit %v; want later, exit 0", text, out.ExitCode)
+		}
 	}
 
 	ctx, cancel := context.WithCancel(t.Context())
