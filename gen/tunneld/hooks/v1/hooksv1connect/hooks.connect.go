@@ -59,7 +59,7 @@ type HooksServiceClient interface {
 	// Exec for a caller with nothing to send after the spec: the command's
 	// stdin is empty, and the same events come back. A caller that can't
 	// stream its request, fetch for one, runs a command this way.
-	Run(context.Context, *connect.Request[v1.RunRequest]) (*connect.ServerStreamForClient[v1.ExecResponse], error)
+	Run(context.Context, *connect.Request[v1.ExecSpec]) (*connect.ServerStreamForClient[v1.ExecResponse], error)
 	// What a command printed from cursor on, for a reader that wasn't
 	// attached.
 	Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error)
@@ -90,7 +90,7 @@ func NewHooksServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			connect.WithSchema(hooksServiceMethods.ByName("Exec")),
 			connect.WithClientOptions(opts...),
 		),
-		run: connect.NewClient[v1.RunRequest, v1.ExecResponse](
+		run: connect.NewClient[v1.ExecSpec, v1.ExecResponse](
 			httpClient,
 			baseURL+HooksServiceRunProcedure,
 			connect.WithSchema(hooksServiceMethods.ByName("Run")),
@@ -126,7 +126,7 @@ func NewHooksServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 // hooksServiceClient implements HooksServiceClient.
 type hooksServiceClient struct {
 	exec      *connect.Client[v1.ExecRequest, v1.ExecResponse]
-	run       *connect.Client[v1.RunRequest, v1.ExecResponse]
+	run       *connect.Client[v1.ExecSpec, v1.ExecResponse]
 	output    *connect.Client[v1.OutputRequest, v1.OutputResponse]
 	readFile  *connect.Client[v1.ReadFileRequest, v1.ReadFileResponse]
 	writeFile *connect.Client[v1.WriteFileRequest, v1.WriteFileResponse]
@@ -139,7 +139,7 @@ func (c *hooksServiceClient) Exec(ctx context.Context) *connect.BidiStreamForCli
 }
 
 // Run calls tunneld.hooks.v1.HooksService.Run.
-func (c *hooksServiceClient) Run(ctx context.Context, req *connect.Request[v1.RunRequest]) (*connect.ServerStreamForClient[v1.ExecResponse], error) {
+func (c *hooksServiceClient) Run(ctx context.Context, req *connect.Request[v1.ExecSpec]) (*connect.ServerStreamForClient[v1.ExecResponse], error) {
 	return c.run.CallServerStream(ctx, req)
 }
 
@@ -175,7 +175,7 @@ type HooksServiceHandler interface {
 	// Exec for a caller with nothing to send after the spec: the command's
 	// stdin is empty, and the same events come back. A caller that can't
 	// stream its request, fetch for one, runs a command this way.
-	Run(context.Context, *connect.Request[v1.RunRequest], *connect.ServerStream[v1.ExecResponse]) error
+	Run(context.Context, *connect.Request[v1.ExecSpec], *connect.ServerStream[v1.ExecResponse]) error
 	// What a command printed from cursor on, for a reader that wasn't
 	// attached.
 	Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error)
@@ -259,7 +259,7 @@ func (UnimplementedHooksServiceHandler) Exec(context.Context, *connect.BidiStrea
 	return connect.NewError(connect.CodeUnimplemented, errors.New("tunneld.hooks.v1.HooksService.Exec is not implemented"))
 }
 
-func (UnimplementedHooksServiceHandler) Run(context.Context, *connect.Request[v1.RunRequest], *connect.ServerStream[v1.ExecResponse]) error {
+func (UnimplementedHooksServiceHandler) Run(context.Context, *connect.Request[v1.ExecSpec], *connect.ServerStream[v1.ExecResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("tunneld.hooks.v1.HooksService.Run is not implemented"))
 }
 

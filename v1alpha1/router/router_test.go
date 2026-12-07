@@ -2059,7 +2059,7 @@ func TestWithHooks(t *testing.T) {
 		waiting := &hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", `echo hi; while [ ! -e "$GATE" ]; do sleep 0.05; done; echo bye`}, Env: map[string]string{"GATE": gate}}
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		stream, err := client(tokenOf(secret)).Run(ctx, connect.NewRequest(&hooksv1.RunRequest{Spec: waiting}))
+		stream, err := client(tokenOf(secret)).Run(ctx, connect.NewRequest(waiting))
 		if err != nil {
 			t.Fatalf("Run: %v", err)
 		}

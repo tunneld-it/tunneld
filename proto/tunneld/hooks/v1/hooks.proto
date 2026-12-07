@@ -19,7 +19,7 @@ service HooksService {
   // Exec for a caller with nothing to send after the spec: the command's
   // stdin is empty, and the same events come back. A caller that can't
   // stream its request, fetch for one, runs a command this way.
-  rpc Run(RunRequest) returns (stream ExecResponse);
+  rpc Run(ExecSpec) returns (stream ExecResponse);
   // What a command printed from cursor on, for a reader that wasn't
   // attached.
   rpc Output(OutputRequest) returns (OutputResponse);
@@ -40,11 +40,6 @@ message ExecRequest {
     bytes stdin = 2;
     Size resize = 3;
   }
-}
-
-// What Run runs: the spec Exec's first message carries.
-message RunRequest {
-  ExecSpec spec = 1;
 }
 
 // What to run, where, with what environment, and a terminal, if the caller

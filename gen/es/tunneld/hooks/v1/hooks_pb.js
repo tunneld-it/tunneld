@@ -8,7 +8,7 @@ import { enumDesc, fileDesc, messageDesc, serviceDesc, tsEnum } from "@bufbuild/
  * Describes the file tunneld/hooks/v1/hooks.proto.
  */
 export const file_tunneld_hooks_v1_hooks = /*@__PURE__*/
-  fileDesc("Chx0dW5uZWxkL2hvb2tzL3YxL2hvb2tzLnByb3RvEhB0dW5uZWxkLmhvb2tzLnYxIn0KC0V4ZWNSZXF1ZXN0EioKBHNwZWMYASABKAsyGi50dW5uZWxkLmhvb2tzLnYxLkV4ZWNTcGVjSAASDwoFc3RkaW4YAiABKAxIABIoCgZyZXNpemUYAyABKAsyFi50dW5uZWxkLmhvb2tzLnYxLlNpemVIAEIHCgVldmVudCI2CgpSdW5SZXF1ZXN0EigKBHNwZWMYASABKAsyGi50dW5uZWxkLmhvb2tzLnYxLkV4ZWNTcGVjIv0BCghFeGVjU3BlYxILCgNjbWQYASABKAkSDAoEYXJncxgCIAMoCRIQCgNjd2QYAyABKAlIAIgBARIwCgNlbnYYBCADKAsyIy50dW5uZWxkLmhvb2tzLnYxLkV4ZWNTcGVjLkVudkVudHJ5EhAKCGRldGFjaGVkGAUgASgIEigKA3R0eRgGIAEoCzIWLnR1bm5lbGQuaG9va3MudjEuU2l6ZUgBiAEBEhEKBHRlcm0YByABKAlIAogBARoqCghFbnZFbnRyeRILCgNrZXkYASABKAkSDQoFdmFsdWUYAiABKAk6AjgBQgYKBF9jd2RCBgoEX3R0eUIHCgVfdGVybSIiCgRTaXplEgwKBHJvd3MYASABKA0SDAoEY29scxgCIAEoDSKhAwoMRXhlY1Jlc3BvbnNlEhAKBmNtZF9pZBgBIAEoCUgAEjkKB3N0YXJ0ZWQYAiABKAsyJi50dW5uZWxkLmhvb2tzLnYxLkV4ZWNSZXNwb25zZS5TdGFydGVkSAASNwoGb3V0cHV0GAMgASgLMiUudHVubmVsZC5ob29rcy52MS5FeGVjUmVzcG9uc2UuT3V0cHV0SAASNwoGZXhpdGVkGAQgASgLMiUudHVubmVsZC5ob29rcy52MS5FeGVjUmVzcG9uc2UuRXhpdGVkSAAaKgoHU3RhcnRlZBILCgNwaWQYASABKAMSEgoKYXRfdW5peF9tcxgCIAEoAxpDCgZPdXRwdXQSKAoGc3RyZWFtGAEgASgOMhgudHVubmVsZC5ob29rcy52MS5TdHJlYW0SDwoHcGF5bG9hZBgCIAEoDBpYCgZFeGl0ZWQSDAoEY29kZRgBIAEoBRITCgZzaWduYWwYAiABKAlIAIgBARIUCgdtZXNzYWdlGAMgASgJSAGIAQFCCQoHX3NpZ25hbEIKCghfbWVzc2FnZUIHCgVldmVudCKRAQoNT3V0cHV0UmVxdWVzdBIOCgZjbWRfaWQYASABKAkSEwoGY3Vyc29yGAIgASgJSACIAQESKAoGc3RyZWFtGAMgASgOMhgudHVubmVsZC5ob29rcy52MS5TdHJlYW0SFwoKdGltZW91dF9tcxgEIAEoDUgBiAEBQgkKB19jdXJzb3JCDQoLX3RpbWVvdXRfbXMiZQoOT3V0cHV0UmVzcG9uc2USDAoEdGV4dBgBIAEoDBIOCgZjdXJzb3IYAiABKAkSFgoJZXhpdF9jb2RlGAMgASgFSACIAQESDwoHZHJvcHBlZBgEIAEoCEIMCgpfZXhpdF9jb2RlImkKCkV4ZWNSZWNvcmQSDgoGY21kX2lkGAEgASgJEgsKA3NlcRgCIAEoBBItCgVldmVudBgDIAEoCzIeLnR1bm5lbGQuaG9va3MudjEuRXhlY1Jlc3BvbnNlEg8KB2Ryb3BwZWQYBCABKAgiXwoPUmVhZEZpbGVSZXF1ZXN0EgwKBHBhdGgYASABKAkSEwoGb2Zmc2V0GAIgASgESACIAQESEwoGbGVuZ3RoGAMgASgESAGIAQFCCQoHX29mZnNldEIJCgdfbGVuZ3RoIiMKEFJlYWRGaWxlUmVzcG9uc2USDwoHY29udGVudBgBIAEoDCJNChBXcml0ZUZpbGVSZXF1ZXN0EgwKBHBhdGgYASABKAkSDwoHY29udGVudBgCIAEoDBIRCgRtb2RlGAMgASgNSACIAQFCBwoFX21vZGUiLwoRV3JpdGVGaWxlUmVzcG9uc2USDAoEcGF0aBgBIAEoCRIMCgRtb2RlGAIgASgNIjgKDE1rRGlyUmVxdWVzdBIMCgRwYXRoGAEgASgJEhEKBG1vZGUYAiABKA1IAIgBAUIHCgVfbW9kZSIrCg1Na0RpclJlc3BvbnNlEgwKBHBhdGgYASABKAkSDAoEbW9kZRgCIAEoDSpGCgZTdHJlYW0SFgoSU1RSRUFNX1VOU1BFQ0lGSUVEEAASEQoNU1RSRUFNX1NURE9VVBABEhEKDVNUUkVBTV9TVERFUlIQAjLgAwoMSG9va3NTZXJ2aWNlEkkKBEV4ZWMSHS50dW5uZWxkLmhvb2tzLnYxLkV4ZWNSZXF1ZXN0Gh4udHVubmVsZC5ob29rcy52MS5FeGVjUmVzcG9uc2UoATABEkUKA1J1bhIcLnR1bm5lbGQuaG9va3MudjEuUnVuUmVxdWVzdBoeLnR1bm5lbGQuaG9va3MudjEuRXhlY1Jlc3BvbnNlMAESSwoGT3V0cHV0Eh8udHVubmVsZC5ob29rcy52MS5PdXRwdXRSZXF1ZXN0GiAudHVubmVsZC5ob29rcy52MS5PdXRwdXRSZXNwb25zZRJRCghSZWFkRmlsZRIhLnR1bm5lbGQuaG9va3MudjEuUmVhZEZpbGVSZXF1ZXN0GiIudHVubmVsZC5ob29rcy52MS5SZWFkRmlsZVJlc3BvbnNlElQKCVdyaXRlRmlsZRIiLnR1bm5lbGQuaG9va3MudjEuV3JpdGVGaWxlUmVxdWVzdBojLnR1bm5lbGQuaG9va3MudjEuV3JpdGVGaWxlUmVzcG9uc2USSAoFTWtEaXISHi50dW5uZWxkLmhvb2tzLnYxLk1rRGlyUmVxdWVzdBofLnR1bm5lbGQuaG9va3MudjEuTWtEaXJSZXNwb25zZUI+WjxnaXRodWIuY29tL3R1bm5lbC1waXp6YS90dW5uZWxkL2dlbi90dW5uZWxkL2hvb2tzL3YxO2hvb2tzdjFiBnByb3RvMw");
+  fileDesc("Chx0dW5uZWxkL2hvb2tzL3YxL2hvb2tzLnByb3RvEhB0dW5uZWxkLmhvb2tzLnYxIn0KC0V4ZWNSZXF1ZXN0EioKBHNwZWMYASABKAsyGi50dW5uZWxkLmhvb2tzLnYxLkV4ZWNTcGVjSAASDwoFc3RkaW4YAiABKAxIABIoCgZyZXNpemUYAyABKAsyFi50dW5uZWxkLmhvb2tzLnYxLlNpemVIAEIHCgVldmVudCL9AQoIRXhlY1NwZWMSCwoDY21kGAEgASgJEgwKBGFyZ3MYAiADKAkSEAoDY3dkGAMgASgJSACIAQESMAoDZW52GAQgAygLMiMudHVubmVsZC5ob29rcy52MS5FeGVjU3BlYy5FbnZFbnRyeRIQCghkZXRhY2hlZBgFIAEoCBIoCgN0dHkYBiABKAsyFi50dW5uZWxkLmhvb2tzLnYxLlNpemVIAYgBARIRCgR0ZXJtGAcgASgJSAKIAQEaKgoIRW52RW50cnkSCwoDa2V5GAEgASgJEg0KBXZhbHVlGAIgASgJOgI4AUIGCgRfY3dkQgYKBF90dHlCBwoFX3Rlcm0iIgoEU2l6ZRIMCgRyb3dzGAEgASgNEgwKBGNvbHMYAiABKA0ioQMKDEV4ZWNSZXNwb25zZRIQCgZjbWRfaWQYASABKAlIABI5CgdzdGFydGVkGAIgASgLMiYudHVubmVsZC5ob29rcy52MS5FeGVjUmVzcG9uc2UuU3RhcnRlZEgAEjcKBm91dHB1dBgDIAEoCzIlLnR1bm5lbGQuaG9va3MudjEuRXhlY1Jlc3BvbnNlLk91dHB1dEgAEjcKBmV4aXRlZBgEIAEoCzIlLnR1bm5lbGQuaG9va3MudjEuRXhlY1Jlc3BvbnNlLkV4aXRlZEgAGioKB1N0YXJ0ZWQSCwoDcGlkGAEgASgDEhIKCmF0X3VuaXhfbXMYAiABKAMaQwoGT3V0cHV0EigKBnN0cmVhbRgBIAEoDjIYLnR1bm5lbGQuaG9va3MudjEuU3RyZWFtEg8KB3BheWxvYWQYAiABKAwaWAoGRXhpdGVkEgwKBGNvZGUYASABKAUSEwoGc2lnbmFsGAIgASgJSACIAQESFAoHbWVzc2FnZRgDIAEoCUgBiAEBQgkKB19zaWduYWxCCgoIX21lc3NhZ2VCBwoFZXZlbnQikQEKDU91dHB1dFJlcXVlc3QSDgoGY21kX2lkGAEgASgJEhMKBmN1cnNvchgCIAEoCUgAiAEBEigKBnN0cmVhbRgDIAEoDjIYLnR1bm5lbGQuaG9va3MudjEuU3RyZWFtEhcKCnRpbWVvdXRfbXMYBCABKA1IAYgBAUIJCgdfY3Vyc29yQg0KC190aW1lb3V0X21zImUKDk91dHB1dFJlc3BvbnNlEgwKBHRleHQYASABKAwSDgoGY3Vyc29yGAIgASgJEhYKCWV4aXRfY29kZRgDIAEoBUgAiAEBEg8KB2Ryb3BwZWQYBCABKAhCDAoKX2V4aXRfY29kZSJpCgpFeGVjUmVjb3JkEg4KBmNtZF9pZBgBIAEoCRILCgNzZXEYAiABKAQSLQoFZXZlbnQYAyABKAsyHi50dW5uZWxkLmhvb2tzLnYxLkV4ZWNSZXNwb25zZRIPCgdkcm9wcGVkGAQgASgIIl8KD1JlYWRGaWxlUmVxdWVzdBIMCgRwYXRoGAEgASgJEhMKBm9mZnNldBgCIAEoBEgAiAEBEhMKBmxlbmd0aBgDIAEoBEgBiAEBQgkKB19vZmZzZXRCCQoHX2xlbmd0aCIjChBSZWFkRmlsZVJlc3BvbnNlEg8KB2NvbnRlbnQYASABKAwiTQoQV3JpdGVGaWxlUmVxdWVzdBIMCgRwYXRoGAEgASgJEg8KB2NvbnRlbnQYAiABKAwSEQoEbW9kZRgDIAEoDUgAiAEBQgcKBV9tb2RlIi8KEVdyaXRlRmlsZVJlc3BvbnNlEgwKBHBhdGgYASABKAkSDAoEbW9kZRgCIAEoDSI4CgxNa0RpclJlcXVlc3QSDAoEcGF0aBgBIAEoCRIRCgRtb2RlGAIgASgNSACIAQFCBwoFX21vZGUiKwoNTWtEaXJSZXNwb25zZRIMCgRwYXRoGAEgASgJEgwKBG1vZGUYAiABKA0qRgoGU3RyZWFtEhYKElNUUkVBTV9VTlNQRUNJRklFRBAAEhEKDVNUUkVBTV9TVERPVVQQARIRCg1TVFJFQU1fU1RERVJSEAIy3gMKDEhvb2tzU2VydmljZRJJCgRFeGVjEh0udHVubmVsZC5ob29rcy52MS5FeGVjUmVxdWVzdBoeLnR1bm5lbGQuaG9va3MudjEuRXhlY1Jlc3BvbnNlKAEwARJDCgNSdW4SGi50dW5uZWxkLmhvb2tzLnYxLkV4ZWNTcGVjGh4udHVubmVsZC5ob29rcy52MS5FeGVjUmVzcG9uc2UwARJLCgZPdXRwdXQSHy50dW5uZWxkLmhvb2tzLnYxLk91dHB1dFJlcXVlc3QaIC50dW5uZWxkLmhvb2tzLnYxLk91dHB1dFJlc3BvbnNlElEKCFJlYWRGaWxlEiEudHVubmVsZC5ob29rcy52MS5SZWFkRmlsZVJlcXVlc3QaIi50dW5uZWxkLmhvb2tzLnYxLlJlYWRGaWxlUmVzcG9uc2USVAoJV3JpdGVGaWxlEiIudHVubmVsZC5ob29rcy52MS5Xcml0ZUZpbGVSZXF1ZXN0GiMudHVubmVsZC5ob29rcy52MS5Xcml0ZUZpbGVSZXNwb25zZRJICgVNa0RpchIeLnR1bm5lbGQuaG9va3MudjEuTWtEaXJSZXF1ZXN0Gh8udHVubmVsZC5ob29rcy52MS5Na0RpclJlc3BvbnNlQj5aPGdpdGh1Yi5jb20vdHVubmVsLXBpenphL3R1bm5lbGQvZ2VuL3R1bm5lbGQvaG9va3MvdjE7aG9va3N2MWIGcHJvdG8z");
 
 /**
  * Describes the message tunneld.hooks.v1.ExecRequest.
@@ -18,116 +18,109 @@ export const ExecRequestSchema = /*@__PURE__*/
   messageDesc(file_tunneld_hooks_v1_hooks, 0);
 
 /**
- * Describes the message tunneld.hooks.v1.RunRequest.
- * Use `create(RunRequestSchema)` to create a new message.
- */
-export const RunRequestSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 1);
-
-/**
  * Describes the message tunneld.hooks.v1.ExecSpec.
  * Use `create(ExecSpecSchema)` to create a new message.
  */
 export const ExecSpecSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 2);
+  messageDesc(file_tunneld_hooks_v1_hooks, 1);
 
 /**
  * Describes the message tunneld.hooks.v1.Size.
  * Use `create(SizeSchema)` to create a new message.
  */
 export const SizeSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 3);
+  messageDesc(file_tunneld_hooks_v1_hooks, 2);
 
 /**
  * Describes the message tunneld.hooks.v1.ExecResponse.
  * Use `create(ExecResponseSchema)` to create a new message.
  */
 export const ExecResponseSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 4);
+  messageDesc(file_tunneld_hooks_v1_hooks, 3);
 
 /**
  * Describes the message tunneld.hooks.v1.ExecResponse.Started.
  * Use `create(ExecResponse_StartedSchema)` to create a new message.
  */
 export const ExecResponse_StartedSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 4, 0);
+  messageDesc(file_tunneld_hooks_v1_hooks, 3, 0);
 
 /**
  * Describes the message tunneld.hooks.v1.ExecResponse.Output.
  * Use `create(ExecResponse_OutputSchema)` to create a new message.
  */
 export const ExecResponse_OutputSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 4, 1);
+  messageDesc(file_tunneld_hooks_v1_hooks, 3, 1);
 
 /**
  * Describes the message tunneld.hooks.v1.ExecResponse.Exited.
  * Use `create(ExecResponse_ExitedSchema)` to create a new message.
  */
 export const ExecResponse_ExitedSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 4, 2);
+  messageDesc(file_tunneld_hooks_v1_hooks, 3, 2);
 
 /**
  * Describes the message tunneld.hooks.v1.OutputRequest.
  * Use `create(OutputRequestSchema)` to create a new message.
  */
 export const OutputRequestSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 5);
+  messageDesc(file_tunneld_hooks_v1_hooks, 4);
 
 /**
  * Describes the message tunneld.hooks.v1.OutputResponse.
  * Use `create(OutputResponseSchema)` to create a new message.
  */
 export const OutputResponseSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 6);
+  messageDesc(file_tunneld_hooks_v1_hooks, 5);
 
 /**
  * Describes the message tunneld.hooks.v1.ExecRecord.
  * Use `create(ExecRecordSchema)` to create a new message.
  */
 export const ExecRecordSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 7);
+  messageDesc(file_tunneld_hooks_v1_hooks, 6);
 
 /**
  * Describes the message tunneld.hooks.v1.ReadFileRequest.
  * Use `create(ReadFileRequestSchema)` to create a new message.
  */
 export const ReadFileRequestSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 8);
+  messageDesc(file_tunneld_hooks_v1_hooks, 7);
 
 /**
  * Describes the message tunneld.hooks.v1.ReadFileResponse.
  * Use `create(ReadFileResponseSchema)` to create a new message.
  */
 export const ReadFileResponseSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 9);
+  messageDesc(file_tunneld_hooks_v1_hooks, 8);
 
 /**
  * Describes the message tunneld.hooks.v1.WriteFileRequest.
  * Use `create(WriteFileRequestSchema)` to create a new message.
  */
 export const WriteFileRequestSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 10);
+  messageDesc(file_tunneld_hooks_v1_hooks, 9);
 
 /**
  * Describes the message tunneld.hooks.v1.WriteFileResponse.
  * Use `create(WriteFileResponseSchema)` to create a new message.
  */
 export const WriteFileResponseSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 11);
+  messageDesc(file_tunneld_hooks_v1_hooks, 10);
 
 /**
  * Describes the message tunneld.hooks.v1.MkDirRequest.
  * Use `create(MkDirRequestSchema)` to create a new message.
  */
 export const MkDirRequestSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 12);
+  messageDesc(file_tunneld_hooks_v1_hooks, 11);
 
 /**
  * Describes the message tunneld.hooks.v1.MkDirResponse.
  * Use `create(MkDirResponseSchema)` to create a new message.
  */
 export const MkDirResponseSchema = /*@__PURE__*/
-  messageDesc(file_tunneld_hooks_v1_hooks, 13);
+  messageDesc(file_tunneld_hooks_v1_hooks, 12);
 
 /**
  * Describes the enum tunneld.hooks.v1.Stream.

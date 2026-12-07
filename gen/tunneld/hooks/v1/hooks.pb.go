@@ -171,51 +171,6 @@ func (*ExecRequest_Stdin) isExecRequest_Event() {}
 
 func (*ExecRequest_Resize) isExecRequest_Event() {}
 
-// What Run runs: the spec Exec's first message carries.
-type RunRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Spec          *ExecSpec              `protobuf:"bytes,1,opt,name=spec,proto3" json:"spec,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
-}
-
-func (x *RunRequest) Reset() {
-	*x = RunRequest{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[1]
-	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-	ms.StoreMessageInfo(mi)
-}
-
-func (x *RunRequest) String() string {
-	return protoimpl.X.MessageStringOf(x)
-}
-
-func (*RunRequest) ProtoMessage() {}
-
-func (x *RunRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[1]
-	if x != nil {
-		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
-		if ms.LoadMessageInfo() == nil {
-			ms.StoreMessageInfo(mi)
-		}
-		return ms
-	}
-	return mi.MessageOf(x)
-}
-
-// Deprecated: Use RunRequest.ProtoReflect.Descriptor instead.
-func (*RunRequest) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{1}
-}
-
-func (x *RunRequest) GetSpec() *ExecSpec {
-	if x != nil {
-		return x.Spec
-	}
-	return nil
-}
-
 // What to run, where, with what environment, and a terminal, if the caller
 // wants one.
 type ExecSpec struct {
@@ -235,7 +190,7 @@ type ExecSpec struct {
 
 func (x *ExecSpec) Reset() {
 	*x = ExecSpec{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[2]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[1]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -247,7 +202,7 @@ func (x *ExecSpec) String() string {
 func (*ExecSpec) ProtoMessage() {}
 
 func (x *ExecSpec) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[2]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[1]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -260,7 +215,7 @@ func (x *ExecSpec) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecSpec.ProtoReflect.Descriptor instead.
 func (*ExecSpec) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{2}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{1}
 }
 
 func (x *ExecSpec) GetCmd() string {
@@ -322,7 +277,7 @@ type Size struct {
 
 func (x *Size) Reset() {
 	*x = Size{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[3]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[2]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -334,7 +289,7 @@ func (x *Size) String() string {
 func (*Size) ProtoMessage() {}
 
 func (x *Size) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[3]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[2]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -347,7 +302,7 @@ func (x *Size) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use Size.ProtoReflect.Descriptor instead.
 func (*Size) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{3}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{2}
 }
 
 func (x *Size) GetRows() uint32 {
@@ -381,7 +336,7 @@ type ExecResponse struct {
 
 func (x *ExecResponse) Reset() {
 	*x = ExecResponse{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[4]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[3]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -393,7 +348,7 @@ func (x *ExecResponse) String() string {
 func (*ExecResponse) ProtoMessage() {}
 
 func (x *ExecResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[4]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[3]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -406,7 +361,7 @@ func (x *ExecResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecResponse.ProtoReflect.Descriptor instead.
 func (*ExecResponse) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{4}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{3}
 }
 
 func (x *ExecResponse) GetEvent() isExecResponse_Event {
@@ -497,7 +452,7 @@ type OutputRequest struct {
 
 func (x *OutputRequest) Reset() {
 	*x = OutputRequest{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[5]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[4]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -509,7 +464,7 @@ func (x *OutputRequest) String() string {
 func (*OutputRequest) ProtoMessage() {}
 
 func (x *OutputRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[5]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[4]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -522,7 +477,7 @@ func (x *OutputRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputRequest.ProtoReflect.Descriptor instead.
 func (*OutputRequest) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{5}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{4}
 }
 
 func (x *OutputRequest) GetCmdId() string {
@@ -567,7 +522,7 @@ type OutputResponse struct {
 
 func (x *OutputResponse) Reset() {
 	*x = OutputResponse{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[6]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -579,7 +534,7 @@ func (x *OutputResponse) String() string {
 func (*OutputResponse) ProtoMessage() {}
 
 func (x *OutputResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[6]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -592,7 +547,7 @@ func (x *OutputResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use OutputResponse.ProtoReflect.Descriptor instead.
 func (*OutputResponse) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{6}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{5}
 }
 
 func (x *OutputResponse) GetText() []byte {
@@ -641,7 +596,7 @@ type ExecRecord struct {
 
 func (x *ExecRecord) Reset() {
 	*x = ExecRecord{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[7]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[6]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -653,7 +608,7 @@ func (x *ExecRecord) String() string {
 func (*ExecRecord) ProtoMessage() {}
 
 func (x *ExecRecord) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[7]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[6]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -666,7 +621,7 @@ func (x *ExecRecord) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecRecord.ProtoReflect.Descriptor instead.
 func (*ExecRecord) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{7}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{6}
 }
 
 func (x *ExecRecord) GetCmdId() string {
@@ -710,7 +665,7 @@ type ReadFileRequest struct {
 
 func (x *ReadFileRequest) Reset() {
 	*x = ReadFileRequest{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[8]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[7]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -722,7 +677,7 @@ func (x *ReadFileRequest) String() string {
 func (*ReadFileRequest) ProtoMessage() {}
 
 func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[8]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[7]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -735,7 +690,7 @@ func (x *ReadFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileRequest.ProtoReflect.Descriptor instead.
 func (*ReadFileRequest) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{8}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{7}
 }
 
 func (x *ReadFileRequest) GetPath() string {
@@ -768,7 +723,7 @@ type ReadFileResponse struct {
 
 func (x *ReadFileResponse) Reset() {
 	*x = ReadFileResponse{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[9]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -780,7 +735,7 @@ func (x *ReadFileResponse) String() string {
 func (*ReadFileResponse) ProtoMessage() {}
 
 func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[9]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -793,7 +748,7 @@ func (x *ReadFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadFileResponse.ProtoReflect.Descriptor instead.
 func (*ReadFileResponse) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{9}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ReadFileResponse) GetContent() []byte {
@@ -816,7 +771,7 @@ type WriteFileRequest struct {
 
 func (x *WriteFileRequest) Reset() {
 	*x = WriteFileRequest{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[10]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -828,7 +783,7 @@ func (x *WriteFileRequest) String() string {
 func (*WriteFileRequest) ProtoMessage() {}
 
 func (x *WriteFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[10]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -841,7 +796,7 @@ func (x *WriteFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileRequest.ProtoReflect.Descriptor instead.
 func (*WriteFileRequest) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{10}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *WriteFileRequest) GetPath() string {
@@ -877,7 +832,7 @@ type WriteFileResponse struct {
 
 func (x *WriteFileResponse) Reset() {
 	*x = WriteFileResponse{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[11]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -889,7 +844,7 @@ func (x *WriteFileResponse) String() string {
 func (*WriteFileResponse) ProtoMessage() {}
 
 func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[11]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -902,7 +857,7 @@ func (x *WriteFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WriteFileResponse.ProtoReflect.Descriptor instead.
 func (*WriteFileResponse) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{11}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *WriteFileResponse) GetPath() string {
@@ -930,7 +885,7 @@ type MkDirRequest struct {
 
 func (x *MkDirRequest) Reset() {
 	*x = MkDirRequest{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[12]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[11]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -942,7 +897,7 @@ func (x *MkDirRequest) String() string {
 func (*MkDirRequest) ProtoMessage() {}
 
 func (x *MkDirRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[12]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[11]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -955,7 +910,7 @@ func (x *MkDirRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MkDirRequest.ProtoReflect.Descriptor instead.
 func (*MkDirRequest) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{12}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{11}
 }
 
 func (x *MkDirRequest) GetPath() string {
@@ -984,7 +939,7 @@ type MkDirResponse struct {
 
 func (x *MkDirResponse) Reset() {
 	*x = MkDirResponse{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[13]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -996,7 +951,7 @@ func (x *MkDirResponse) String() string {
 func (*MkDirResponse) ProtoMessage() {}
 
 func (x *MkDirResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[13]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1009,7 +964,7 @@ func (x *MkDirResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MkDirResponse.ProtoReflect.Descriptor instead.
 func (*MkDirResponse) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{13}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *MkDirResponse) GetPath() string {
@@ -1037,7 +992,7 @@ type ExecResponse_Started struct {
 
 func (x *ExecResponse_Started) Reset() {
 	*x = ExecResponse_Started{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[15]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1049,7 +1004,7 @@ func (x *ExecResponse_Started) String() string {
 func (*ExecResponse_Started) ProtoMessage() {}
 
 func (x *ExecResponse_Started) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[15]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1062,7 +1017,7 @@ func (x *ExecResponse_Started) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecResponse_Started.ProtoReflect.Descriptor instead.
 func (*ExecResponse_Started) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{4, 0}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{3, 0}
 }
 
 func (x *ExecResponse_Started) GetPid() int64 {
@@ -1089,7 +1044,7 @@ type ExecResponse_Output struct {
 
 func (x *ExecResponse_Output) Reset() {
 	*x = ExecResponse_Output{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[16]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1101,7 +1056,7 @@ func (x *ExecResponse_Output) String() string {
 func (*ExecResponse_Output) ProtoMessage() {}
 
 func (x *ExecResponse_Output) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[16]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1114,7 +1069,7 @@ func (x *ExecResponse_Output) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecResponse_Output.ProtoReflect.Descriptor instead.
 func (*ExecResponse_Output) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{4, 1}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{3, 1}
 }
 
 func (x *ExecResponse_Output) GetStream() Stream {
@@ -1144,7 +1099,7 @@ type ExecResponse_Exited struct {
 
 func (x *ExecResponse_Exited) Reset() {
 	*x = ExecResponse_Exited{}
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[17]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1156,7 +1111,7 @@ func (x *ExecResponse_Exited) String() string {
 func (*ExecResponse_Exited) ProtoMessage() {}
 
 func (x *ExecResponse_Exited) ProtoReflect() protoreflect.Message {
-	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[17]
+	mi := &file_tunneld_hooks_v1_hooks_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1169,7 +1124,7 @@ func (x *ExecResponse_Exited) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecResponse_Exited.ProtoReflect.Descriptor instead.
 func (*ExecResponse_Exited) Descriptor() ([]byte, []int) {
-	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{4, 2}
+	return file_tunneld_hooks_v1_hooks_proto_rawDescGZIP(), []int{3, 2}
 }
 
 func (x *ExecResponse_Exited) GetCode() int32 {
@@ -1202,10 +1157,7 @@ const file_tunneld_hooks_v1_hooks_proto_rawDesc = "" +
 	"\x04spec\x18\x01 \x01(\v2\x1a.tunneld.hooks.v1.ExecSpecH\x00R\x04spec\x12\x16\n" +
 	"\x05stdin\x18\x02 \x01(\fH\x00R\x05stdin\x120\n" +
 	"\x06resize\x18\x03 \x01(\v2\x16.tunneld.hooks.v1.SizeH\x00R\x06resizeB\a\n" +
-	"\x05event\"<\n" +
-	"\n" +
-	"RunRequest\x12.\n" +
-	"\x04spec\x18\x01 \x01(\v2\x1a.tunneld.hooks.v1.ExecSpecR\x04spec\"\xb3\x02\n" +
+	"\x05event\"\xb3\x02\n" +
 	"\bExecSpec\x12\x10\n" +
 	"\x03cmd\x18\x01 \x01(\tR\x03cmd\x12\x12\n" +
 	"\x04args\x18\x02 \x03(\tR\x04args\x12\x15\n" +
@@ -1290,10 +1242,10 @@ const file_tunneld_hooks_v1_hooks_proto_rawDesc = "" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
-	"\rSTREAM_STDERR\x10\x022\xe0\x03\n" +
+	"\rSTREAM_STDERR\x10\x022\xde\x03\n" +
 	"\fHooksService\x12I\n" +
-	"\x04Exec\x12\x1d.tunneld.hooks.v1.ExecRequest\x1a\x1e.tunneld.hooks.v1.ExecResponse(\x010\x01\x12E\n" +
-	"\x03Run\x12\x1c.tunneld.hooks.v1.RunRequest\x1a\x1e.tunneld.hooks.v1.ExecResponse0\x01\x12K\n" +
+	"\x04Exec\x12\x1d.tunneld.hooks.v1.ExecRequest\x1a\x1e.tunneld.hooks.v1.ExecResponse(\x010\x01\x12C\n" +
+	"\x03Run\x12\x1a.tunneld.hooks.v1.ExecSpec\x1a\x1e.tunneld.hooks.v1.ExecResponse0\x01\x12K\n" +
 	"\x06Output\x12\x1f.tunneld.hooks.v1.OutputRequest\x1a .tunneld.hooks.v1.OutputResponse\x12Q\n" +
 	"\bReadFile\x12!.tunneld.hooks.v1.ReadFileRequest\x1a\".tunneld.hooks.v1.ReadFileResponse\x12T\n" +
 	"\tWriteFile\x12\".tunneld.hooks.v1.WriteFileRequest\x1a#.tunneld.hooks.v1.WriteFileResponse\x12H\n" +
@@ -1312,57 +1264,55 @@ func file_tunneld_hooks_v1_hooks_proto_rawDescGZIP() []byte {
 }
 
 var file_tunneld_hooks_v1_hooks_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_tunneld_hooks_v1_hooks_proto_msgTypes = make([]protoimpl.MessageInfo, 18)
+var file_tunneld_hooks_v1_hooks_proto_msgTypes = make([]protoimpl.MessageInfo, 17)
 var file_tunneld_hooks_v1_hooks_proto_goTypes = []any{
 	(Stream)(0),                  // 0: tunneld.hooks.v1.Stream
 	(*ExecRequest)(nil),          // 1: tunneld.hooks.v1.ExecRequest
-	(*RunRequest)(nil),           // 2: tunneld.hooks.v1.RunRequest
-	(*ExecSpec)(nil),             // 3: tunneld.hooks.v1.ExecSpec
-	(*Size)(nil),                 // 4: tunneld.hooks.v1.Size
-	(*ExecResponse)(nil),         // 5: tunneld.hooks.v1.ExecResponse
-	(*OutputRequest)(nil),        // 6: tunneld.hooks.v1.OutputRequest
-	(*OutputResponse)(nil),       // 7: tunneld.hooks.v1.OutputResponse
-	(*ExecRecord)(nil),           // 8: tunneld.hooks.v1.ExecRecord
-	(*ReadFileRequest)(nil),      // 9: tunneld.hooks.v1.ReadFileRequest
-	(*ReadFileResponse)(nil),     // 10: tunneld.hooks.v1.ReadFileResponse
-	(*WriteFileRequest)(nil),     // 11: tunneld.hooks.v1.WriteFileRequest
-	(*WriteFileResponse)(nil),    // 12: tunneld.hooks.v1.WriteFileResponse
-	(*MkDirRequest)(nil),         // 13: tunneld.hooks.v1.MkDirRequest
-	(*MkDirResponse)(nil),        // 14: tunneld.hooks.v1.MkDirResponse
-	nil,                          // 15: tunneld.hooks.v1.ExecSpec.EnvEntry
-	(*ExecResponse_Started)(nil), // 16: tunneld.hooks.v1.ExecResponse.Started
-	(*ExecResponse_Output)(nil),  // 17: tunneld.hooks.v1.ExecResponse.Output
-	(*ExecResponse_Exited)(nil),  // 18: tunneld.hooks.v1.ExecResponse.Exited
+	(*ExecSpec)(nil),             // 2: tunneld.hooks.v1.ExecSpec
+	(*Size)(nil),                 // 3: tunneld.hooks.v1.Size
+	(*ExecResponse)(nil),         // 4: tunneld.hooks.v1.ExecResponse
+	(*OutputRequest)(nil),        // 5: tunneld.hooks.v1.OutputRequest
+	(*OutputResponse)(nil),       // 6: tunneld.hooks.v1.OutputResponse
+	(*ExecRecord)(nil),           // 7: tunneld.hooks.v1.ExecRecord
+	(*ReadFileRequest)(nil),      // 8: tunneld.hooks.v1.ReadFileRequest
+	(*ReadFileResponse)(nil),     // 9: tunneld.hooks.v1.ReadFileResponse
+	(*WriteFileRequest)(nil),     // 10: tunneld.hooks.v1.WriteFileRequest
+	(*WriteFileResponse)(nil),    // 11: tunneld.hooks.v1.WriteFileResponse
+	(*MkDirRequest)(nil),         // 12: tunneld.hooks.v1.MkDirRequest
+	(*MkDirResponse)(nil),        // 13: tunneld.hooks.v1.MkDirResponse
+	nil,                          // 14: tunneld.hooks.v1.ExecSpec.EnvEntry
+	(*ExecResponse_Started)(nil), // 15: tunneld.hooks.v1.ExecResponse.Started
+	(*ExecResponse_Output)(nil),  // 16: tunneld.hooks.v1.ExecResponse.Output
+	(*ExecResponse_Exited)(nil),  // 17: tunneld.hooks.v1.ExecResponse.Exited
 }
 var file_tunneld_hooks_v1_hooks_proto_depIdxs = []int32{
-	3,  // 0: tunneld.hooks.v1.ExecRequest.spec:type_name -> tunneld.hooks.v1.ExecSpec
-	4,  // 1: tunneld.hooks.v1.ExecRequest.resize:type_name -> tunneld.hooks.v1.Size
-	3,  // 2: tunneld.hooks.v1.RunRequest.spec:type_name -> tunneld.hooks.v1.ExecSpec
-	15, // 3: tunneld.hooks.v1.ExecSpec.env:type_name -> tunneld.hooks.v1.ExecSpec.EnvEntry
-	4,  // 4: tunneld.hooks.v1.ExecSpec.tty:type_name -> tunneld.hooks.v1.Size
-	16, // 5: tunneld.hooks.v1.ExecResponse.started:type_name -> tunneld.hooks.v1.ExecResponse.Started
-	17, // 6: tunneld.hooks.v1.ExecResponse.output:type_name -> tunneld.hooks.v1.ExecResponse.Output
-	18, // 7: tunneld.hooks.v1.ExecResponse.exited:type_name -> tunneld.hooks.v1.ExecResponse.Exited
-	0,  // 8: tunneld.hooks.v1.OutputRequest.stream:type_name -> tunneld.hooks.v1.Stream
-	5,  // 9: tunneld.hooks.v1.ExecRecord.event:type_name -> tunneld.hooks.v1.ExecResponse
-	0,  // 10: tunneld.hooks.v1.ExecResponse.Output.stream:type_name -> tunneld.hooks.v1.Stream
-	1,  // 11: tunneld.hooks.v1.HooksService.Exec:input_type -> tunneld.hooks.v1.ExecRequest
-	2,  // 12: tunneld.hooks.v1.HooksService.Run:input_type -> tunneld.hooks.v1.RunRequest
-	6,  // 13: tunneld.hooks.v1.HooksService.Output:input_type -> tunneld.hooks.v1.OutputRequest
-	9,  // 14: tunneld.hooks.v1.HooksService.ReadFile:input_type -> tunneld.hooks.v1.ReadFileRequest
-	11, // 15: tunneld.hooks.v1.HooksService.WriteFile:input_type -> tunneld.hooks.v1.WriteFileRequest
-	13, // 16: tunneld.hooks.v1.HooksService.MkDir:input_type -> tunneld.hooks.v1.MkDirRequest
-	5,  // 17: tunneld.hooks.v1.HooksService.Exec:output_type -> tunneld.hooks.v1.ExecResponse
-	5,  // 18: tunneld.hooks.v1.HooksService.Run:output_type -> tunneld.hooks.v1.ExecResponse
-	7,  // 19: tunneld.hooks.v1.HooksService.Output:output_type -> tunneld.hooks.v1.OutputResponse
-	10, // 20: tunneld.hooks.v1.HooksService.ReadFile:output_type -> tunneld.hooks.v1.ReadFileResponse
-	12, // 21: tunneld.hooks.v1.HooksService.WriteFile:output_type -> tunneld.hooks.v1.WriteFileResponse
-	14, // 22: tunneld.hooks.v1.HooksService.MkDir:output_type -> tunneld.hooks.v1.MkDirResponse
-	17, // [17:23] is the sub-list for method output_type
-	11, // [11:17] is the sub-list for method input_type
-	11, // [11:11] is the sub-list for extension type_name
-	11, // [11:11] is the sub-list for extension extendee
-	0,  // [0:11] is the sub-list for field type_name
+	2,  // 0: tunneld.hooks.v1.ExecRequest.spec:type_name -> tunneld.hooks.v1.ExecSpec
+	3,  // 1: tunneld.hooks.v1.ExecRequest.resize:type_name -> tunneld.hooks.v1.Size
+	14, // 2: tunneld.hooks.v1.ExecSpec.env:type_name -> tunneld.hooks.v1.ExecSpec.EnvEntry
+	3,  // 3: tunneld.hooks.v1.ExecSpec.tty:type_name -> tunneld.hooks.v1.Size
+	15, // 4: tunneld.hooks.v1.ExecResponse.started:type_name -> tunneld.hooks.v1.ExecResponse.Started
+	16, // 5: tunneld.hooks.v1.ExecResponse.output:type_name -> tunneld.hooks.v1.ExecResponse.Output
+	17, // 6: tunneld.hooks.v1.ExecResponse.exited:type_name -> tunneld.hooks.v1.ExecResponse.Exited
+	0,  // 7: tunneld.hooks.v1.OutputRequest.stream:type_name -> tunneld.hooks.v1.Stream
+	4,  // 8: tunneld.hooks.v1.ExecRecord.event:type_name -> tunneld.hooks.v1.ExecResponse
+	0,  // 9: tunneld.hooks.v1.ExecResponse.Output.stream:type_name -> tunneld.hooks.v1.Stream
+	1,  // 10: tunneld.hooks.v1.HooksService.Exec:input_type -> tunneld.hooks.v1.ExecRequest
+	2,  // 11: tunneld.hooks.v1.HooksService.Run:input_type -> tunneld.hooks.v1.ExecSpec
+	5,  // 12: tunneld.hooks.v1.HooksService.Output:input_type -> tunneld.hooks.v1.OutputRequest
+	8,  // 13: tunneld.hooks.v1.HooksService.ReadFile:input_type -> tunneld.hooks.v1.ReadFileRequest
+	10, // 14: tunneld.hooks.v1.HooksService.WriteFile:input_type -> tunneld.hooks.v1.WriteFileRequest
+	12, // 15: tunneld.hooks.v1.HooksService.MkDir:input_type -> tunneld.hooks.v1.MkDirRequest
+	4,  // 16: tunneld.hooks.v1.HooksService.Exec:output_type -> tunneld.hooks.v1.ExecResponse
+	4,  // 17: tunneld.hooks.v1.HooksService.Run:output_type -> tunneld.hooks.v1.ExecResponse
+	6,  // 18: tunneld.hooks.v1.HooksService.Output:output_type -> tunneld.hooks.v1.OutputResponse
+	9,  // 19: tunneld.hooks.v1.HooksService.ReadFile:output_type -> tunneld.hooks.v1.ReadFileResponse
+	11, // 20: tunneld.hooks.v1.HooksService.WriteFile:output_type -> tunneld.hooks.v1.WriteFileResponse
+	13, // 21: tunneld.hooks.v1.HooksService.MkDir:output_type -> tunneld.hooks.v1.MkDirResponse
+	16, // [16:22] is the sub-list for method output_type
+	10, // [10:16] is the sub-list for method input_type
+	10, // [10:10] is the sub-list for extension type_name
+	10, // [10:10] is the sub-list for extension extendee
+	0,  // [0:10] is the sub-list for field type_name
 }
 
 func init() { file_tunneld_hooks_v1_hooks_proto_init() }
@@ -1375,26 +1325,26 @@ func file_tunneld_hooks_v1_hooks_proto_init() {
 		(*ExecRequest_Stdin)(nil),
 		(*ExecRequest_Resize)(nil),
 	}
-	file_tunneld_hooks_v1_hooks_proto_msgTypes[2].OneofWrappers = []any{}
-	file_tunneld_hooks_v1_hooks_proto_msgTypes[4].OneofWrappers = []any{
+	file_tunneld_hooks_v1_hooks_proto_msgTypes[1].OneofWrappers = []any{}
+	file_tunneld_hooks_v1_hooks_proto_msgTypes[3].OneofWrappers = []any{
 		(*ExecResponse_CmdId)(nil),
 		(*ExecResponse_Started_)(nil),
 		(*ExecResponse_Output_)(nil),
 		(*ExecResponse_Exited_)(nil),
 	}
+	file_tunneld_hooks_v1_hooks_proto_msgTypes[4].OneofWrappers = []any{}
 	file_tunneld_hooks_v1_hooks_proto_msgTypes[5].OneofWrappers = []any{}
-	file_tunneld_hooks_v1_hooks_proto_msgTypes[6].OneofWrappers = []any{}
-	file_tunneld_hooks_v1_hooks_proto_msgTypes[8].OneofWrappers = []any{}
-	file_tunneld_hooks_v1_hooks_proto_msgTypes[10].OneofWrappers = []any{}
-	file_tunneld_hooks_v1_hooks_proto_msgTypes[12].OneofWrappers = []any{}
-	file_tunneld_hooks_v1_hooks_proto_msgTypes[17].OneofWrappers = []any{}
+	file_tunneld_hooks_v1_hooks_proto_msgTypes[7].OneofWrappers = []any{}
+	file_tunneld_hooks_v1_hooks_proto_msgTypes[9].OneofWrappers = []any{}
+	file_tunneld_hooks_v1_hooks_proto_msgTypes[11].OneofWrappers = []any{}
+	file_tunneld_hooks_v1_hooks_proto_msgTypes[16].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_tunneld_hooks_v1_hooks_proto_rawDesc), len(file_tunneld_hooks_v1_hooks_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   18,
+			NumMessages:   17,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -62,8 +62,8 @@ func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1
 // nothing to send after it. The command's stdin is empty, the same events
 // come back, and a detached one's stream ends once it has started; the
 // request ending is a hang-up, as Exec's is.
-func (h *HooksImpl) Run(ctx context.Context, req *connect.Request[hooksv1.RunRequest], stream *connect.ServerStream[hooksv1.ExecResponse]) error {
-	return h.exec(ctx, req.Msg.GetSpec(), func() (*hooksv1.ExecRequest, error) { return nil, io.EOF }, stream.Send)
+func (h *HooksImpl) Run(ctx context.Context, req *connect.Request[hooksv1.ExecSpec], stream *connect.ServerStream[hooksv1.ExecResponse]) error {
+	return h.exec(ctx, req.Msg, func() (*hooksv1.ExecRequest, error) { return nil, io.EOF }, stream.Send)
 }
 
 // exec is Exec's and Run's command: spec run, what receive answers after it

@@ -84,7 +84,7 @@ is the same command for a caller that can't stream its request.
    instead, and the command runs on.
 
 **`Run`** is `Exec` for a caller with nothing to send after the spec, a
-fetch-only one such as a Worker: it takes the spec alone, as `{"spec": {...}}`,
+fetch-only one such as a Worker: it takes the spec alone as its request,
 and answers the same events. It is one server stream, so it works over
 HTTP/1.1, Connect's fetch transport, and gRPC-Web. The command's stdin is
 empty, a `detached` command's stream ends once it has started, and the
@@ -148,7 +148,7 @@ each:
 curl -sN https://<hostname>/_tunneld/tunneld.hooks.v1.HooksService/Run \
   -H "Authorization: token $SECRET" \
   -H 'Content-Type: application/connect+json' \
-  --data-binary @<(printf '\0\0\0\0\x2e{"spec":{"cmd":"sh","args":["-c","uname -a"]}}')
+  --data-binary @<(printf '\0\0\0\0\x25{"cmd":"sh","args":["-c","uname -a"]}')
 ```
 
 The body is one Connect envelope: a flags byte, the message's length in four
@@ -157,7 +157,7 @@ bytes, then the JSON. `buf curl` writes it for you:
 ```sh
 buf curl --protocol connect --schema proto \
   -H "Authorization: token $SECRET" \
-  -d '{"spec":{"cmd":"sh","args":["-c","uname -a"]}}' \
+  -d '{"cmd":"sh","args":["-c","uname -a"]}' \
   https://<hostname>/_tunneld/tunneld.hooks.v1.HooksService/Run
 ```
 
@@ -177,7 +177,7 @@ const client = createClient(HooksService, createConnectTransport({
     return next(req);
   }],
 }));
-for await (const ev of client.run({ spec: { cmd: "sh", args: ["-c", "uname -a"] } })) {
+for await (const ev of client.run({ cmd: "sh", args: ["-c", "uname -a"] })) {
   // ev.event.case is "cmdId", "started", "output" or "exited"
 }
 ```

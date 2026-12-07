@@ -228,12 +228,15 @@ func TestExecHangUp(t *testing.T) {
 // TestRun pins Run, Exec for a caller that can't stream its request, over
 // HTTP/1.1 as a fetch-only caller reaches it: the same events in the same
 // order, an empty stdin, a detached command's stream ending at its start,
-// the request ending as a hang-up, and a spec that names nothing refused.
+// the request ending as a hang-up, and a spec with no cmd refused.
 func TestRun(t *testing.T) {
 	s := serve(t)
 	s.h.grace = time.Second
 	runs := func(ctx context.Context, spec *hooksv1.ExecSpec) (*connect.ServerStreamForClient[hooksv1.ExecResponse], error) {
-		return s.h1.Run(ctx, connect.NewRequest(&hooksv1.RunRequest{Spec: spec}))
+		if spec == nil {
+			spec = &hooksv1.ExecSpec{}
+		}
+		return s.h1.Run(ctx, connect.NewRequest(spec))
 	}
 	receive := func(stream *connect.ServerStreamForClient[hooksv1.ExecResponse]) func() (*hooksv1.ExecResponse, error) {
 		return func() (*hooksv1.ExecResponse, error) {
@@ -303,7 +306,7 @@ func TestRun(t *testing.T) {
 		_, err = receive(stream)()
 	}
 	if connect.CodeOf(err) != connect.CodeInvalidArgument {
-		t.Errorf("Run with no spec = %v, want InvalidArgument", err)
+		t.Errorf("Run with no cmd = %v, want InvalidArgument", err)
 	}
 }
 

@@ -47,24 +47,6 @@ export declare type ExecRequest = Message<"tunneld.hooks.v1.ExecRequest"> & {
 export declare const ExecRequestSchema: GenMessage<ExecRequest>;
 
 /**
- * What Run runs: the spec Exec's first message carries.
- *
- * @generated from message tunneld.hooks.v1.RunRequest
- */
-export declare type RunRequest = Message<"tunneld.hooks.v1.RunRequest"> & {
-  /**
-   * @generated from field: tunneld.hooks.v1.ExecSpec spec = 1;
-   */
-  spec?: ExecSpec | undefined;
-};
-
-/**
- * Describes the message tunneld.hooks.v1.RunRequest.
- * Use `create(RunRequestSchema)` to create a new message.
- */
-export declare const RunRequestSchema: GenMessage<RunRequest>;
-
-/**
  * What to run, where, with what environment, and a terminal, if the caller
  * wants one.
  *
@@ -573,7 +555,7 @@ export declare const HooksService: GenService<{
    */
   run: {
     methodKind: "server_streaming";
-    input: typeof RunRequestSchema;
+    input: typeof ExecSpecSchema;
     output: typeof ExecResponseSchema;
   },
   /**
