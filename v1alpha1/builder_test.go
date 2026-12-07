@@ -1938,10 +1938,16 @@ func TestRun(t *testing.T) {
 	t.Run("the run's hooks are mounted on the control path", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000")
 		v1.Apply(h.b, WithHooks(&fakeHooks{}))
+		t.Setenv(ltv1.CloudflareH2CPathEnv, "")
 		ctx, cancel := context.WithCancel(t.Context())
 		h.cache.onSave = cancel
 		if err := h.run(t, ctx); err != nil {
 			t.Fatalf("run() = %v", err)
+		}
+		// The tunnel sends them over HTTP/2 without TLS, everything else over
+		// HTTP/1.1.
+		if got := os.Getenv(ltv1.CloudflareH2CPathEnv); got != hooks.ServicePath {
+			t.Errorf("%s = %q, want %q", ltv1.CloudflareH2CPathEnv, got, hooks.ServicePath)
 		}
 		// The fake's handler answers 418, behind the run's secret.
 		origin := httptest.NewServer(http.NotFoundHandler())

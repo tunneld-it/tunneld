@@ -31,6 +31,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
@@ -711,6 +712,11 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	if b.provider != "" {
 		_ = os.Setenv(ltv1.CloudflareProviderEnv, b.provider)
 	}
+
+	// HooksService reaches the router over HTTP/2 without TLS, which Exec's
+	// two-way stream needs; every other request stays HTTP/1.1. By
+	// environment too, for the same reason.
+	_ = os.Setenv(ltv1.CloudflareH2CPathEnv, hooks.ServicePath)
 
 	// The credential the mint request carries, looked for at the first mint,
 	// not here: a run that waits for its start must not carry one from

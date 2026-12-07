@@ -29,6 +29,12 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/cloudflare/cloudflared/connection"
+	"github.com/cloudflare/cloudflared/tunnelrpc"
+	"github.com/cloudflare/cloudflared/tunnelrpc/pogs"
+	"github.com/cnuss/libtunnel"
+	ltv1 "github.com/cnuss/libtunnel/v1"
+	"github.com/google/uuid"
 	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
@@ -37,6 +43,8 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"golang.org/x/net/http2"
+	"golang.org/x/net/websocket"
 )
 
 // The contract this implements is asserted in v1alpha1, which imports this
@@ -1981,22 +1989,31 @@ func TestWithMcp(t *testing.T) {
 }
 
 // authorized is a transport that sends every request with auth as its
-// Authorization, over HTTP/1.1, the protocol the tunnel reaches the router
-// by.
-type authorized struct{ auth string }
+// Authorization: over HTTP/1.1, or with h2c over HTTP/2 without TLS, as the
+// tunnel sends HooksService.
+type authorized struct {
+	auth string
+	h2c  bool
+}
 
 func (a authorized) RoundTrip(r *http.Request) (*http.Response, error) {
 	r = r.Clone(r.Context())
 	if a.auth != "" {
 		r.Header.Set("Authorization", a.auth)
 	}
+	if a.h2c {
+		protocols := new(http.Protocols)
+		protocols.SetUnencryptedHTTP2(true)
+		return (&http.Transport{Protocols: protocols}).RoundTrip(r)
+	}
 	return http.DefaultTransport.RoundTrip(r)
 }
 
 // TestWithHooks pins HooksService on the router: behind the secret alone,
-// refused as Connect's unauthenticated without it; and over HTTP/1.1, the
-// tunnel's protocol to the router, Run answered with the command's events
-// through its exit, where Exec, a two-way stream, is refused outright.
+// refused as Connect's unauthenticated without it; over HTTP/1.1, Run
+// answered with the command's events through its exit, where Exec, a
+// two-way stream, is refused outright; and over HTTP/2 without TLS, as the
+// tunnel sends it, Exec both ways at once.
 func TestWithHooks(t *testing.T) {
 	secret := []byte("s3cr3t")
 	r := New(WithCache(cacheOf{secret: secret, key: runKey}), WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithRecordsTo(io.Discard))))
@@ -2007,7 +2024,7 @@ func TestWithHooks(t *testing.T) {
 	t.Cleanup(r.Cancel)
 	base := strings.TrimSuffix(u.String(), "/") + strings.TrimSuffix(ControlPath, "/")
 	client := func(auth string) hooksv1connect.HooksServiceClient {
-		return hooksv1connect.NewHooksServiceClient(&http.Client{Transport: authorized{auth}}, base)
+		return hooksv1connect.NewHooksServiceClient(&http.Client{Transport: authorized{auth: auth}}, base)
 	}
 
 	for name, tc := range map[string]struct {
@@ -2077,6 +2094,35 @@ func TestWithHooks(t *testing.T) {
 			t.Errorf("Run = %q, exited %v %d; want both lines, as they came, and 0", out, exited, code)
 		}
 	})
+	t.Run("Exec over HTTP/2", func(t *testing.T) {
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		h2 := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: authorized{auth: tokenOf(secret), h2c: true}}, base)
+		stream := h2.Exec(ctx)
+		if err := stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "cat"}}}); err != nil {
+			t.Fatalf("send the spec: %v", err)
+		}
+		if err := stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Stdin{Stdin: []byte("both ways\n")}}); err != nil {
+			t.Fatalf("send stdin: %v", err)
+		}
+		// Its echo comes back while the caller's side is still open.
+		var echoed string
+		for echoed != "both ways\n" {
+			ev, err := stream.Receive()
+			if err != nil {
+				t.Fatalf("before closing, Receive: %v (echoed %q)", err, echoed)
+			}
+			echoed += string(ev.GetOutput().GetPayload())
+		}
+		if err := stream.CloseRequest(); err != nil {
+			t.Fatal(err)
+		}
+		_, code, exited := events(t, stream.Receive)
+		_ = stream.CloseResponse()
+		if !exited || code != 0 {
+			t.Errorf("cat after its stdin closed: exited %v %d, want 0", exited, code)
+		}
+	})
 	t.Run("Exec over HTTP/1.1", func(t *testing.T) {
 		stream := client(tokenOf(secret)).Exec(t.Context())
 		_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: spec}})
@@ -2087,6 +2133,169 @@ func TestWithHooks(t *testing.T) {
 			t.Errorf("Exec over HTTP/1.1 = %v, want refused with 505", err)
 		}
 	})
+}
+
+// relayRegistrar answers one relay connection's registerConnection, handing
+// its HTTP/2 client on once registered.
+type relayRegistrar struct {
+	cc         *http2.ClientConn
+	registered chan<- *http2.ClientConn
+}
+
+func (r *relayRegistrar) RegisterConnection(context.Context, pogs.TunnelAuth, uuid.UUID, byte, *pogs.ConnectionOptions) (*pogs.ConnectionDetails, error) {
+	r.registered <- r.cc
+	return &pogs.ConnectionDetails{UUID: uuid.New(), Location: "relay"}, nil
+}
+
+func (r *relayRegistrar) UnregisterConnection(context.Context) {}
+
+func (r *relayRegistrar) UpdateLocalConfiguration(context.Context, []byte) error { return nil }
+
+// relayEdge is a provider serving its tunnels from a relay of its own, as
+// tunneld.it does: a mint answering a tunnel with X-Tunnel-Relay, and the
+// relay, each WebSocket plain HTTP/2 with the edge its client, registering
+// on the control stream. It returns each registered connection's client:
+// what the edge sends a request through.
+func relayEdge(t *testing.T) <-chan *http2.ClientConn {
+	t.Helper()
+	registered := make(chan *http2.ClientConn, 16)
+	relay := httptest.NewServer(websocket.Server{
+		Handshake: func(*websocket.Config, *http.Request) error { return nil },
+		Handler: func(ws *websocket.Conn) {
+			defer ws.Close()
+			ws.PayloadType = websocket.BinaryFrame
+			cc, err := (&http2.Transport{}).NewClientConn(ws)
+			if err != nil {
+				return
+			}
+			defer cc.Close()
+			body, toConnector := io.Pipe()
+			defer toConnector.Close()
+			req, _ := http.NewRequestWithContext(ws.Request().Context(), http.MethodGet, "http://edge/", body)
+			req.Header.Set(connection.InternalUpgradeHeader, connection.ControlStreamUpgrade)
+			resp, err := cc.RoundTrip(req)
+			if err != nil {
+				return
+			}
+			defer resp.Body.Close()
+			stream := struct {
+				io.Reader
+				io.Writer
+				io.Closer
+			}{resp.Body, toConnector, toConnector}
+			_ = tunnelrpc.NewRegistrationServer(&relayRegistrar{cc: cc, registered: registered}).Serve(ws.Request().Context(), stream)
+		},
+	})
+	t.Cleanup(relay.Close)
+	spec := fmt.Sprintf(`{"success":true,"result":{"id":%q,"name":"relay","hostname":"relay.test","account_tag":"tag","secret":"c2VjcmV0"}}`, uuid.New())
+	mint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("X-Tunnel-Relay", "ws://"+relay.Listener.Addr().String()+"/relay")
+		fmt.Fprint(w, spec)
+	}))
+	t.Cleanup(mint.Close)
+	t.Setenv(ltv1.CloudflareProviderEnv, mint.URL)
+	t.Setenv(ltv1.CloudflareMintWaitEnv, "0")
+	t.Setenv(ltv1.CloudflareRelayEnv, "")
+	return registered
+}
+
+// edgeRoundTrip sends requests through an edge's connection, with auth as
+// their Authorization, and gives back the origin's response headers, which
+// cloudflared packs into one for the edge to unpack.
+type edgeRoundTrip struct {
+	cc   *http2.ClientConn
+	auth string
+}
+
+func (e edgeRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	if e.auth != "" {
+		r.Header.Set("Authorization", e.auth)
+	}
+	resp, err := e.cc.RoundTrip(r)
+	if err != nil {
+		return nil, err
+	}
+	packed := resp.Header.Get(connection.CanonicalResponseUserHeaders)
+	headers, err := connection.DeserializeHeaders(packed)
+	if err != nil {
+		resp.Body.Close()
+		return nil, err
+	}
+	resp.Header = http.Header{}
+	for _, h := range headers {
+		resp.Header.Add(h.Name, h.Value)
+	}
+	return resp, nil
+}
+
+// TestHooksCrossTheTunnel pins Exec end to end over the tunnel: a libtunnel
+// tunnel to the router, its HooksService path sent over HTTP/2 without TLS
+// as the run sets it, and from the edge's side of the tunnel Exec both ways
+// at once, stdin echoed while the caller's side is open, behind the secret.
+func TestHooksCrossTheTunnel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("exec is not offered on Windows")
+	}
+	registered := relayEdge(t)
+	t.Setenv(ltv1.CloudflareH2CPathEnv, hooks.ServicePath)
+	secret := []byte("s3cr3t")
+	r := New(WithCache(cacheOf{secret: secret, key: runKey}), WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithRecordsTo(io.Discard))))
+	local, err := r.Route(t.Context(), WithOrigins(listOf(t, echo(t, "solo"))))
+	if err != nil {
+		t.Fatalf("Route: %v", err)
+	}
+	t.Cleanup(r.Cancel)
+
+	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+	defer cancel()
+	tun := libtunnel.New(libtunnel.Cloudflare()).WithContext(ctx).WithLocalURL(local)
+	_ = tun.Ready()
+	var cc *http2.ClientConn
+	select {
+	case cc = <-registered:
+	case <-ctx.Done():
+		t.Fatalf("the tunnel never registered: %v", tun.Err())
+	}
+	base := "http://relay.test" + strings.TrimSuffix(ControlPath, "/")
+
+	refused := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: edgeRoundTrip{cc: cc}}, base)
+	if _, err := refused.MkDir(ctx, connect.NewRequest(&hooksv1.MkDirRequest{Path: filepath.Join(t.TempDir(), "x")})); connect.CodeOf(err) != connect.CodeUnauthenticated {
+		t.Errorf("over the tunnel without the secret, MkDir = %v, want unauthenticated", err)
+	}
+
+	stream := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: edgeRoundTrip{cc: cc, auth: tokenOf(secret)}}, base).Exec(ctx)
+	if err := stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "cat"}}}); err != nil {
+		t.Fatalf("send the spec: %v", err)
+	}
+	if err := stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Stdin{Stdin: []byte("over the tunnel\n")}}); err != nil {
+		t.Fatalf("send stdin: %v", err)
+	}
+	var echoed string
+	for echoed != "over the tunnel\n" {
+		ev, err := stream.Receive()
+		if err != nil {
+			t.Fatalf("before closing, Receive: %v (echoed %q)", err, echoed)
+		}
+		echoed += string(ev.GetOutput().GetPayload())
+	}
+	if err := stream.CloseRequest(); err != nil {
+		t.Fatal(err)
+	}
+	var code int32 = -1
+	for {
+		ev, err := stream.Receive()
+		if err != nil {
+			break
+		}
+		if ev.GetExited() != nil {
+			code = ev.GetExited().GetCode()
+		}
+	}
+	_ = stream.CloseResponse()
+	if code != 0 {
+		t.Errorf("cat over the tunnel after its stdin closed exited %d, want 0", code)
+	}
 }
 
 // TestAuthorizeRefusesThroughTheAuth pins who answers a refusal under the

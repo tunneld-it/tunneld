@@ -139,10 +139,11 @@ tunnel's secret base64-encoded, the same token `/_tunneld/mcp` takes; a
 request without it is refused with a 401, Connect's `unauthenticated`. The
 lifecycle hooks are never on it.
 
-The tunnel reaches the router over HTTP/1.1, so a two-way stream can't cross
-it: `Exec` there is refused with a 505. `Run` is how a command runs over the
-tunnel, and `Output`, `ReadFile`, `WriteFile` and `MkDir` are one request
-each:
+The tunnel sends this path to the router over HTTP/2 without TLS, and every
+other request over HTTP/1.1, so `Exec`'s two-way stream crosses it, for a
+caller whose client streams both ways over HTTP/2. A caller that can't stream
+its request, fetch for one, runs a command with `Run`; `Output`, `ReadFile`,
+`WriteFile` and `MkDir` are one request each:
 
 ```sh
 curl -sN https://<hostname>/_tunneld/tunneld.hooks.v1.HooksService/Run \
