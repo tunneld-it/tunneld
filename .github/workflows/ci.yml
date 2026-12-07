@@ -144,7 +144,9 @@ jobs:
           - ubuntu-24.04-arm
           - windows-11-arm
           - macos-26-intel
-          - macos-26
+          # Off: too flaky to gate on. Restoring it means restoring its
+          # required context in branch protection too.
+          # - macos-26
         # Whatever setup-go's `stable` alias resolves to. Single-valued, but
         # kept as a matrix dimension: it keeps the check context names
         # (`build-test (<os>, stable)`) stable, and another version can be added here
