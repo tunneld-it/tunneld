@@ -5,9 +5,11 @@ package router
 // plain HTTP to its listener — no tunnel, no edge.
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -17,6 +19,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -25,9 +28,13 @@ import (
 	"testing"
 	"time"
 
+	"connectrpc.com/connect"
+	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
+	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 )
@@ -1971,6 +1978,115 @@ func TestWithMcp(t *testing.T) {
 			}
 		})
 	}
+}
+
+// authorized is a transport that sends every request with auth as its
+// Authorization, over HTTP/1.1, the protocol the tunnel reaches the router
+// by.
+type authorized struct{ auth string }
+
+func (a authorized) RoundTrip(r *http.Request) (*http.Response, error) {
+	r = r.Clone(r.Context())
+	if a.auth != "" {
+		r.Header.Set("Authorization", a.auth)
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestWithHooks pins HooksService on the router: behind the secret alone,
+// refused as Connect's unauthenticated without it; and over HTTP/1.1, the
+// tunnel's protocol to the router, Run answered with the command's events
+// through its exit, where Exec, a two-way stream, is refused outright.
+func TestWithHooks(t *testing.T) {
+	secret := []byte("s3cr3t")
+	r := New(WithCache(cacheOf{secret: secret, key: runKey}), WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithRecordsTo(io.Discard))))
+	u, err := r.Route(t.Context(), WithOrigins(listOf(t, echo(t, "solo"))))
+	if err != nil {
+		t.Fatalf("Route: %v", err)
+	}
+	t.Cleanup(r.Cancel)
+	base := strings.TrimSuffix(u.String(), "/") + strings.TrimSuffix(ControlPath, "/")
+	client := func(auth string) hooksv1connect.HooksServiceClient {
+		return hooksv1connect.NewHooksServiceClient(&http.Client{Transport: authorized{auth}}, base)
+	}
+
+	for name, tc := range map[string]struct {
+		auth string
+		code connect.Code
+	}{
+		"without the secret": {"", connect.CodeUnauthenticated},
+		"with another":       {tokenOf([]byte("guess")), connect.CodeUnauthenticated},
+		"with the secret":    {tokenOf(secret), 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := filepath.Join(t.TempDir(), "made")
+			_, err := client(tc.auth).MkDir(t.Context(), connect.NewRequest(&hooksv1.MkDirRequest{Path: dir}))
+			if connect.CodeOf(err) != tc.code && !(tc.code == 0 && err == nil) {
+				t.Fatalf("MkDir = %v (%v), want code %v", err, connect.CodeOf(err), tc.code)
+			}
+			if _, statErr := os.Stat(dir); (statErr == nil) != (tc.code == 0) {
+				t.Errorf("made %s: %v, want %v", dir, statErr == nil, tc.code == 0)
+			}
+		})
+	}
+
+	if runtime.GOOS == "windows" {
+		return
+	}
+	spec := &hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", "echo hi; sleep 0.2; echo bye"}}
+	events := func(t *testing.T, receive func() (*hooksv1.ExecResponse, error)) (out string, code int32, exited bool) {
+		t.Helper()
+		for {
+			ev, err := receive()
+			if err != nil {
+				if !errors.Is(err, io.EOF) {
+					t.Errorf("stream: %v", err)
+				}
+				return
+			}
+			switch {
+			case ev.GetOutput() != nil:
+				out += string(ev.GetOutput().GetPayload())
+			case ev.GetExited() != nil:
+				code, exited = ev.GetExited().GetCode(), true
+			}
+		}
+	}
+	t.Run("Run", func(t *testing.T) {
+		// The command waits on a file made only once its first line has
+		// come back: a stream held until the end would never get there.
+		gate := filepath.Join(t.TempDir(), "gate")
+		waiting := &hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", `echo hi; while [ ! -e "$GATE" ]; do sleep 0.05; done; echo bye`}, Env: map[string]string{"GATE": gate}}
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
+		stream, err := client(tokenOf(secret)).Run(ctx, connect.NewRequest(waiting))
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		defer stream.Close()
+		out, code, exited := events(t, func() (*hooksv1.ExecResponse, error) {
+			if !stream.Receive() {
+				return nil, cmp.Or(stream.Err(), io.EOF)
+			}
+			if stream.Msg().GetOutput() != nil {
+				_ = os.WriteFile(gate, nil, 0o600)
+			}
+			return stream.Msg(), nil
+		})
+		if out != "hi\nbye\n" || !exited || code != 0 {
+			t.Errorf("Run = %q, exited %v %d; want both lines, as they came, and 0", out, exited, code)
+		}
+	})
+	t.Run("Exec over HTTP/1.1", func(t *testing.T) {
+		stream := client(tokenOf(secret)).Exec(t.Context())
+		_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: spec}})
+		_ = stream.CloseRequest()
+		_, err := stream.Receive()
+		_ = stream.CloseResponse()
+		if err == nil || !strings.Contains(err.Error(), "505") {
+			t.Errorf("Exec over HTTP/1.1 = %v, want refused with 505", err)
+		}
+	})
 }
 
 // TestAuthorizeRefusesThroughTheAuth pins who answers a refusal under the

@@ -811,6 +811,9 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		router.WithAuth(b.auth),
 		router.WithOrigin(b.origin),
 		router.WithLog(log),
+		// HooksService over the tunnel, behind its secret, for the provider
+		// holding the spec; the lifecycle hooks stay on their own listener.
+		router.WithHooks(b.hooks),
 		router.WithMcp(mcp.New(
 			mcp.WithContext(ctx),
 			mcp.WithOrigins(origins),

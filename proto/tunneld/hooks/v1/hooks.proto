@@ -4,9 +4,10 @@ package tunneld.hooks.v1;
 
 option go_package = "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1;hooksv1";
 
-// What a microVM's caller asks of tunneld on its hooks listener: running a
-// command, reading what it printed, and reading and writing files, served at
-// /_tunneld/tunneld.hooks.v1.HooksService/<Method>.
+// What a microVM's caller asks of tunneld: running a command, reading what
+// it printed, and reading and writing files, served at
+// /_tunneld/tunneld.hooks.v1.HooksService/<Method> on the hooks listener, and
+// on the tunnel behind its secret.
 service HooksService {
   // The spec first, then, if the caller has any, stdin and
   // terminal resizes; closing its side closes the command's stdin, on a
@@ -15,6 +16,10 @@ service HooksService {
   // exited. A detached command's stream ends once it has
   // started; it runs on, and Output reads it.
   rpc Exec(stream ExecRequest) returns (stream ExecResponse);
+  // Exec for a caller with nothing to send after the spec: the command's
+  // stdin is empty, and the same events come back. A caller that can't
+  // stream its request, fetch for one, runs a command this way.
+  rpc Run(ExecSpec) returns (stream ExecResponse);
   // What a command printed from cursor on, for a reader that wasn't
   // attached.
   rpc Output(OutputRequest) returns (OutputResponse);

@@ -36,11 +36,16 @@ import (
 // Hold, before Serve, sends the hooks' own lines (each hook's and the
 // listener's to log, its scripts' output to out) in place of where New's
 // options sent them; Exec's records stay where they were.
+//
+// Handler is HooksService alone, at v1.ControlPath plus its own path, for
+// another listener to serve: the router's, behind the tunnel's secret. The
+// lifecycle hooks are never on it.
 type Hooks interface {
 	Serve(ctx context.Context) (net.Addr, error)
 	Handle(ctx context.Context, start Start)
 	Close() error
 	Hold(log v1.Logger, out io.Writer)
+	Handler() http.Handler
 }
 
 // Start starts a run's tunnel, with env set before its first mint (a run
@@ -176,9 +181,8 @@ func (h *HooksImpl) Serve(ctx context.Context) (net.Addr, error) {
 	}
 	l := h.listener
 	h.listener = nil
-	path, handler := hooksv1connect.NewHooksServiceHandler(h)
 	mux := http.NewServeMux()
-	mux.Handle(v1.ControlPath+strings.TrimPrefix(path, "/"), http.StripPrefix(strings.TrimSuffix(v1.ControlPath, "/"), handler))
+	mux.Handle(ServicePath, h.Handler())
 	for _, p := range h.served {
 		mux.HandleFunc(p+"{hook}", h.lifecycle)
 	}
@@ -204,6 +208,16 @@ func (h *HooksImpl) Serve(ctx context.Context) (net.Addr, error) {
 	go func() { _ = srv.Serve(l) }()
 	h.log.Info("serving hooks", "addr", l.Addr().String(), "hooks.d", h.hooksDir, "lifecycle", h.served)
 	return l.Addr(), nil
+}
+
+// ServicePath is where HooksService is served on any listener:
+// /_tunneld/tunneld.hooks.v1.HooksService/, a method's name after it.
+const ServicePath = v1.ControlPath + hooksv1connect.HooksServiceName + "/"
+
+// Handler implements Hooks: HooksService at ServicePath.
+func (h *HooksImpl) Handler() http.Handler {
+	_, handler := hooksv1connect.NewHooksServiceHandler(h)
+	return http.StripPrefix(strings.TrimSuffix(v1.ControlPath, "/"), handler)
 }
 
 // Handle implements Hooks: for hooks never served, start at once; for hooks

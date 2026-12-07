@@ -225,6 +225,96 @@ func TestExecHangUp(t *testing.T) {
 	}
 }
 
+// TestRun pins Run, Exec for a caller that can't stream its request, over
+// HTTP/1.1 as a fetch-only caller reaches it: the same events in the same
+// order, an empty stdin, a detached command's stream ending at its start,
+// the request ending as a hang-up, and a spec with no cmd refused.
+func TestRun(t *testing.T) {
+	s := serve(t)
+	s.h.grace = time.Second
+	runs := func(ctx context.Context, spec *hooksv1.ExecSpec) (*connect.ServerStreamForClient[hooksv1.ExecResponse], error) {
+		if spec == nil {
+			spec = &hooksv1.ExecSpec{}
+		}
+		return s.h1.Run(ctx, connect.NewRequest(spec))
+	}
+	receive := func(stream *connect.ServerStreamForClient[hooksv1.ExecResponse]) func() (*hooksv1.ExecResponse, error) {
+		return func() (*hooksv1.ExecResponse, error) {
+			if !stream.Receive() {
+				if err := stream.Err(); err != nil {
+					return nil, err
+				}
+				return nil, io.EOF
+			}
+			return stream.Msg(), nil
+		}
+	}
+	read := func(spec *hooksv1.ExecSpec) ran {
+		t.Helper()
+		stream, err := runs(t.Context(), spec)
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+		defer stream.Close()
+		return received(t, receiveFunc(receive(stream)))
+	}
+
+	if r := read(&hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", "echo out; echo err >&2; exit 3"}}); len(r.id) != 32 || r.pid <= 0 || r.stdout != "out\n" || r.stderr != "err\n" || code(r) != 3 || strings.Join(r.order, " ") != "id started exited" {
+		t.Errorf("Run = %+v, want id, started, out and err apart, exit 3", r)
+	}
+	if r := read(&hooksv1.ExecSpec{Cmd: "cat"}); r.stdout != "" || code(r) != 0 {
+		t.Errorf("Run cat = %+v, want an empty stdin, exit 0", r)
+	}
+	if r := read(&hooksv1.ExecSpec{Cmd: "sh", Args: []string{"-c", "sleep 0.3; echo later"}, Detached: true}); strings.Join(r.order, " ") != "id started" {
+		t.Errorf("a detached Run = %+v, want its id and start, then its end", r)
+	} else {
+		// Read on from each cursor, as a caller does, until the exit: a wait
+		// answers as soon as output comes, which may be before the exit.
+		var text string
+		var cursor *string
+		var out *hooksv1.OutputResponse
+		for range 10 {
+			out = output(t, s, r.id, cursor, 5000)
+			text, cursor = text+string(out.Text), &out.Cursor
+			if out.ExitCode != nil {
+				break
+			}
+		}
+		if text != "later\n" || out.ExitCode == nil || *out.ExitCode != 0 {
+			t.Errorf("a detached Run's Output = %q, exit %v; want later, exit 0", text, out.ExitCode)
+		}
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	stream, err := runs(ctx, &hooksv1.ExecSpec{Cmd: "sleep", Args: []string{"30"}})
+	if err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	next := receive(stream)
+	first, _ := next()
+	if _, err := next(); err != nil {
+		t.Fatalf("no start: %v", err)
+	}
+	cancel()
+	_ = stream.Close()
+	if out := output(t, s, first.GetCmdId(), nil, 5000); out.ExitCode == nil || *out.ExitCode != 128+15 {
+		t.Errorf("after the request ended, Output = %+v, want exit 143, SIGTERM", out)
+	}
+
+	stream, err = runs(t.Context(), nil)
+	if err == nil {
+		_, err = receive(stream)()
+	}
+	if connect.CodeOf(err) != connect.CodeInvalidArgument {
+		t.Errorf("Run with no cmd = %v, want InvalidArgument", err)
+	}
+}
+
+// receiveFunc is a server stream's reads as received takes them.
+type receiveFunc func() (*hooksv1.ExecResponse, error)
+
+func (f receiveFunc) Receive() (*hooksv1.ExecResponse, error) { return f() }
+
 // filepathGlob is the one file at path, or why not.
 func filepathGlob(path string) (string, error) {
 	matches, err := filepath.Glob(path)

@@ -1242,9 +1242,10 @@ const file_tunneld_hooks_v1_hooks_proto_rawDesc = "" +
 	"\x06Stream\x12\x16\n" +
 	"\x12STREAM_UNSPECIFIED\x10\x00\x12\x11\n" +
 	"\rSTREAM_STDOUT\x10\x01\x12\x11\n" +
-	"\rSTREAM_STDERR\x10\x022\x99\x03\n" +
+	"\rSTREAM_STDERR\x10\x022\xde\x03\n" +
 	"\fHooksService\x12I\n" +
-	"\x04Exec\x12\x1d.tunneld.hooks.v1.ExecRequest\x1a\x1e.tunneld.hooks.v1.ExecResponse(\x010\x01\x12K\n" +
+	"\x04Exec\x12\x1d.tunneld.hooks.v1.ExecRequest\x1a\x1e.tunneld.hooks.v1.ExecResponse(\x010\x01\x12C\n" +
+	"\x03Run\x12\x1a.tunneld.hooks.v1.ExecSpec\x1a\x1e.tunneld.hooks.v1.ExecResponse0\x01\x12K\n" +
 	"\x06Output\x12\x1f.tunneld.hooks.v1.OutputRequest\x1a .tunneld.hooks.v1.OutputResponse\x12Q\n" +
 	"\bReadFile\x12!.tunneld.hooks.v1.ReadFileRequest\x1a\".tunneld.hooks.v1.ReadFileResponse\x12T\n" +
 	"\tWriteFile\x12\".tunneld.hooks.v1.WriteFileRequest\x1a#.tunneld.hooks.v1.WriteFileResponse\x12H\n" +
@@ -1296,17 +1297,19 @@ var file_tunneld_hooks_v1_hooks_proto_depIdxs = []int32{
 	4,  // 8: tunneld.hooks.v1.ExecRecord.event:type_name -> tunneld.hooks.v1.ExecResponse
 	0,  // 9: tunneld.hooks.v1.ExecResponse.Output.stream:type_name -> tunneld.hooks.v1.Stream
 	1,  // 10: tunneld.hooks.v1.HooksService.Exec:input_type -> tunneld.hooks.v1.ExecRequest
-	5,  // 11: tunneld.hooks.v1.HooksService.Output:input_type -> tunneld.hooks.v1.OutputRequest
-	8,  // 12: tunneld.hooks.v1.HooksService.ReadFile:input_type -> tunneld.hooks.v1.ReadFileRequest
-	10, // 13: tunneld.hooks.v1.HooksService.WriteFile:input_type -> tunneld.hooks.v1.WriteFileRequest
-	12, // 14: tunneld.hooks.v1.HooksService.MkDir:input_type -> tunneld.hooks.v1.MkDirRequest
-	4,  // 15: tunneld.hooks.v1.HooksService.Exec:output_type -> tunneld.hooks.v1.ExecResponse
-	6,  // 16: tunneld.hooks.v1.HooksService.Output:output_type -> tunneld.hooks.v1.OutputResponse
-	9,  // 17: tunneld.hooks.v1.HooksService.ReadFile:output_type -> tunneld.hooks.v1.ReadFileResponse
-	11, // 18: tunneld.hooks.v1.HooksService.WriteFile:output_type -> tunneld.hooks.v1.WriteFileResponse
-	13, // 19: tunneld.hooks.v1.HooksService.MkDir:output_type -> tunneld.hooks.v1.MkDirResponse
-	15, // [15:20] is the sub-list for method output_type
-	10, // [10:15] is the sub-list for method input_type
+	2,  // 11: tunneld.hooks.v1.HooksService.Run:input_type -> tunneld.hooks.v1.ExecSpec
+	5,  // 12: tunneld.hooks.v1.HooksService.Output:input_type -> tunneld.hooks.v1.OutputRequest
+	8,  // 13: tunneld.hooks.v1.HooksService.ReadFile:input_type -> tunneld.hooks.v1.ReadFileRequest
+	10, // 14: tunneld.hooks.v1.HooksService.WriteFile:input_type -> tunneld.hooks.v1.WriteFileRequest
+	12, // 15: tunneld.hooks.v1.HooksService.MkDir:input_type -> tunneld.hooks.v1.MkDirRequest
+	4,  // 16: tunneld.hooks.v1.HooksService.Exec:output_type -> tunneld.hooks.v1.ExecResponse
+	4,  // 17: tunneld.hooks.v1.HooksService.Run:output_type -> tunneld.hooks.v1.ExecResponse
+	6,  // 18: tunneld.hooks.v1.HooksService.Output:output_type -> tunneld.hooks.v1.OutputResponse
+	9,  // 19: tunneld.hooks.v1.HooksService.ReadFile:output_type -> tunneld.hooks.v1.ReadFileResponse
+	11, // 20: tunneld.hooks.v1.HooksService.WriteFile:output_type -> tunneld.hooks.v1.WriteFileResponse
+	13, // 21: tunneld.hooks.v1.HooksService.MkDir:output_type -> tunneld.hooks.v1.MkDirResponse
+	16, // [16:22] is the sub-list for method output_type
+	10, // [10:16] is the sub-list for method input_type
 	10, // [10:10] is the sub-list for extension type_name
 	10, // [10:10] is the sub-list for extension extendee
 	0,  // [0:10] is the sub-list for field type_name

@@ -42,6 +42,7 @@ import (
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/netutil"
 )
@@ -176,6 +177,7 @@ type env struct {
 	cache      cache.Cache
 	auth       auth.Auth
 	mcp        mcp.Mcp
+	hooks      hooks.Hooks
 	registered map[string]bool
 }
 
@@ -250,6 +252,41 @@ func WithMcp(m mcp.Mcp) Option {
 				return
 			}
 			m.Handler().ServeHTTP(w, req)
+		})
+	}
+}
+
+// WithHooks puts h's HooksService (Hooks.Handler) at hooks.ServicePath on
+// the router's mux, behind the secret alone (see authorize): the provider
+// holding the spec calls it over the tunnel. The lifecycle hooks are never
+// here. The tunnel reaches the router over HTTP/1.1, where Connect refuses a
+// two-way stream, Exec, with a 505; Run is how a command runs this way.
+// Which hooks answer is asked on every request, so applied
+// again, it replaces them rather than registering the endpoint twice; once
+// nil, the path is a 404.
+func WithHooks(h hooks.Hooks) Option {
+	return func(r *RouterImpl) {
+		e := r.env
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.hooks = h
+		pattern := hooks.ServicePath
+		if h == nil || e.registered[pattern] {
+			return
+		}
+		if e.registered == nil {
+			e.registered = map[string]bool{}
+		}
+		e.registered[pattern] = true
+		r.mux.HandleFunc(pattern, func(w http.ResponseWriter, req *http.Request) {
+			e.mu.Lock()
+			h := e.hooks
+			e.mu.Unlock()
+			if h == nil {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			h.Handler().ServeHTTP(w, req)
 		})
 	}
 }
@@ -616,6 +653,10 @@ func (g *gated) Write(b []byte) (int, error) {
 
 // Unwrap is for http.ResponseController: the MCP server flushes through it.
 func (g *gated) Unwrap() http.ResponseWriter { return g.ResponseWriter }
+
+// Flush is for a handler that asks for an http.Flusher outright, as a
+// Connect stream does, rather than through http.ResponseController.
+func (g *gated) Flush() { _ = http.NewResponseController(g.ResponseWriter).Flush() }
 
 // unstored writes "Cache-Control: no-store" on any answer the router serves
 // that says nothing about caching, as its status is written: tunneld is

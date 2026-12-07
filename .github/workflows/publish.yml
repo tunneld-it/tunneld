@@ -130,6 +130,27 @@ jobs:
           test "$(jq '[.packages | keys[] | select(startswith("node_modules/@tunnel-pizza/tunneld-"))] | length' npm-shrinkwrap.json)" -eq "$n"
           npm publish --ignore-scripts --tag "${{ inputs.dist_tag }}" --provenance
 
+      # @tunnel-pizza/tunneld-proto at the same version: the hooks service's
+      # generated JavaScript and declarations (make npm-proto), for a caller
+      # of HooksService. After tunneld, so it never holds tunneld back; a
+      # version npm already has, or a tag from before gen/es, is skipped.
+      - name: publish tunneld-proto
+        env:
+          TAG: ${{ steps.release.outputs.tag }}
+        run: |
+          set -euo pipefail
+          v="${TAG#v}"
+          if [ ! -d gen/es ]; then
+            echo "$TAG has no gen/es: nothing to publish"
+            exit 0
+          fi
+          if npm view "@tunnel-pizza/tunneld-proto@$v" version >/dev/null 2>&1; then
+            echo "@tunnel-pizza/tunneld-proto@$v is already published"
+            exit 0
+          fi
+          make npm-proto VERSION="$TAG"
+          npm publish dist/npm/proto --ignore-scripts --tag "${{ inputs.dist_tag }}" --access public --provenance
+
       # npm accepts a publish minutes, sometimes tens of minutes, before it
       # serves it. The run ends green only once tunneld at this version can be
       # installed, which is when the marketplace and npx see it.
