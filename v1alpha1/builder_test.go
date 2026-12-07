@@ -1935,6 +1935,42 @@ func TestRun(t *testing.T) {
 		body, _ := io.ReadAll(resp.Body)
 		return resp.StatusCode, string(body), resp.Header.Get(router.CacheKeyHeader)
 	}
+	t.Run("the run's hooks are mounted on the control path", func(t *testing.T) {
+		h := newRunHarness(t, live(public), ":3000")
+		v1.Apply(h.b, WithHooks(&fakeHooks{}))
+		ctx, cancel := context.WithCancel(t.Context())
+		h.cache.onSave = cancel
+		if err := h.run(t, ctx); err != nil {
+			t.Fatalf("run() = %v", err)
+		}
+		// The fake's handler answers 418, behind the run's secret.
+		origin := httptest.NewServer(http.NotFoundHandler())
+		t.Cleanup(origin.Close)
+		u, _ := url.Parse(origin.URL)
+		r := h.router.configured
+		local, err := r.Route(t.Context(), router.WithOrigins(origins.New(origins.WithOrigins(origins.NewOrigin(u)))))
+		if err != nil {
+			t.Fatalf("Route: %v", err)
+		}
+		t.Cleanup(r.Cancel)
+		for token, want := range map[string]int{
+			"": http.StatusUnauthorized,
+			"token " + base64.StdEncoding.EncodeToString([]byte("secret-of-foo.tunneld.domain")): http.StatusTeapot,
+		} {
+			req, _ := http.NewRequest(http.MethodPost, strings.TrimSuffix(local.String(), "/")+hooks.ServicePath+"Run", nil)
+			if token != "" {
+				req.Header.Set("Authorization", token)
+			}
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != want {
+				t.Errorf("POST %sRun with %q = %d, want %d", hooks.ServicePath, token, resp.StatusCode, want)
+			}
+		}
+	})
 	t.Run("the MCP server is mounted on the control path", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000", ":4000")
 		ctx, cancel := context.WithCancel(t.Context())
@@ -2888,6 +2924,11 @@ func (f *fakeHooks) Close() error {
 }
 
 func (f *fakeHooks) Hold(v1.Logger, io.Writer) { f.calls = append(f.calls, "hold") }
+
+// Handler answers 418, so a request the router hands it is told apart.
+func (f *fakeHooks) Handler() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
+}
 
 func (f *fakeHooks) Handle(ctx context.Context, start hooks.Start) {
 	if f.handed != nil {

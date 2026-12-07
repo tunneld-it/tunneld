@@ -55,7 +55,22 @@ func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1
 	if err != nil && !errors.Is(err, io.EOF) {
 		return err
 	}
-	spec := first.GetSpec()
+	return h.exec(ctx, first.GetSpec(), stream.Receive, stream.Send)
+}
+
+// Run implements HooksService: Exec with the spec alone, for a caller with
+// nothing to send after it. The command's stdin is empty, the same events
+// come back, and a detached one's stream ends once it has started; the
+// request ending is a hang-up, as Exec's is.
+func (h *HooksImpl) Run(ctx context.Context, req *connect.Request[hooksv1.RunRequest], stream *connect.ServerStream[hooksv1.ExecResponse]) error {
+	return h.exec(ctx, req.Msg.GetSpec(), func() (*hooksv1.ExecRequest, error) { return nil, io.EOF }, stream.Send)
+}
+
+// exec is Exec's and Run's command: spec run, what receive answers after it
+// being stdin and resizes until io.EOF, and every event handed to send until
+// it fails.
+func (h *HooksImpl) exec(ctx context.Context, spec *hooksv1.ExecSpec, receive func() (*hooksv1.ExecRequest, error), send func(*hooksv1.ExecResponse) error) error {
+	var err error
 	if spec == nil || spec.Cmd == "" {
 		return connect.NewError(connect.CodeInvalidArgument, errors.New("the first message is the spec, and names cmd"))
 	}
@@ -79,7 +94,7 @@ func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1
 		rec.write(ev)
 		sendMu.Lock()
 		defer sendMu.Unlock()
-		if attached && stream.Send(ev) != nil {
+		if attached && send(ev) != nil {
 			attached = false
 		}
 	}
@@ -179,7 +194,7 @@ func (h *HooksImpl) Exec(ctx context.Context, stream *connect.BidiStream[hooksv1
 		go func() {
 			defer close(hungUp)
 			for {
-				msg, err := stream.Receive()
+				msg, err := receive()
 				if errors.Is(err, io.EOF) {
 					// The end of input: a terminal's is its EOF character.
 					if terminal == nil {

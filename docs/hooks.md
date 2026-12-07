@@ -10,8 +10,10 @@ microVM, with two things on it:
   scripts in `/etc/tunneld/hooks.d/`.
 
 The listener speaks HTTP/1.1, and HTTP/2 without TLS. Anything else on it is a
-404. The router's own listener, which the tunnel reaches, never serves either.
-Nothing but the listener guards them: what reaches the address is the gate,
+404. The router's own listener, which the tunnel reaches, serves `HooksService`
+too, behind the tunnel's secret ([over the tunnel](#over-the-tunnel)), and
+never the lifecycle hooks. On the hooks listener, nothing guards them but the
+listener itself: what reaches the address is the gate,
 the provider's token on a microVM's endpoint or a host-only network, and anyone who
 reaches it can run commands as tunneld's user. Serve it on a port of its own,
 and leave that port out of the tokens callers get. Unset,
@@ -56,7 +58,8 @@ For what tunneld does otherwise, see the [README](../README.md) and the
 `HooksService` is at `/_tunneld/tunneld.hooks.v1.HooksService/<Method>`,
 defined in
 [`proto/tunneld/hooks/v1/hooks.proto`](../proto/tunneld/hooks/v1/hooks.proto),
-over Connect, gRPC and gRPC-Web. `Exec`'s two-way stream needs HTTP/2.
+over Connect, gRPC and gRPC-Web. `Exec`'s two-way stream needs HTTP/2; `Run`
+is the same command for a caller that can't stream its request.
 
 **`Exec`** is one two-way stream:
 
@@ -79,6 +82,13 @@ over Connect, gRPC and gRPC-Web. `Exec`'s two-way stream needs HTTP/2.
    its session, every group a shell made included: SIGTERM, then SIGKILL
    five seconds on. A `detached` command's stream ends once it has started
    instead, and the command runs on.
+
+**`Run`** is `Exec` for a caller with nothing to send after the spec, a
+fetch-only one such as a Worker: it takes the spec alone, as `{"spec": {...}}`,
+and answers the same events. It is one server stream, so it works over
+HTTP/1.1, Connect's fetch transport, and gRPC-Web. The command's stdin is
+empty, a `detached` command's stream ends once it has started, and the
+request ending is a hang-up, as for `Exec`.
 
 The command's output never comes before `started`, so the caller has the
 pid first. The command's environment never carries `TUNNELD_HOOKS_ADDR`,
@@ -119,6 +129,37 @@ working directory.
   refused.
 - **The answers:** `WriteFile` and `MkDir` both answer the path, made
   absolute, and the permissions it ended with.
+
+## Over the tunnel
+
+The router's listener, the one the tunnel reaches, serves `HooksService` at
+the same `/_tunneld/tunneld.hooks.v1.HooksService/<Method>`, for the provider
+holding the tunnel's spec. It needs `Authorization: token <secret>`, the
+tunnel's secret base64-encoded, the same token `/_tunneld/mcp` takes; a
+request without it is refused with a 401, Connect's `unauthenticated`. The
+lifecycle hooks are never on it.
+
+The tunnel reaches the router over HTTP/1.1, so a two-way stream can't cross
+it: `Exec` there is refused with a 505. `Run` is how a command runs over the
+tunnel, and `Output`, `ReadFile`, `WriteFile` and `MkDir` are one request
+each:
+
+```sh
+curl -sN https://<hostname>/_tunneld/tunneld.hooks.v1.HooksService/Run \
+  -H "Authorization: token $SECRET" \
+  -H 'Content-Type: application/connect+json' \
+  --data-binary @<(printf '\0\0\0\0\x2e{"spec":{"cmd":"sh","args":["-c","uname -a"]}}')
+```
+
+The body is one Connect envelope: a flags byte, the message's length in four
+bytes, then the JSON. `buf curl` writes it for you:
+
+```sh
+buf curl --protocol connect --schema proto \
+  -H "Authorization: token $SECRET" \
+  -d '{"spec":{"cmd":"sh","args":["-c","uname -a"]}}' \
+  https://<hostname>/_tunneld/tunneld.hooks.v1.HooksService/Run
+```
 
 ## Lifecycle hooks
 

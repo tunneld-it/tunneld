@@ -35,6 +35,8 @@ const (
 const (
 	// HooksServiceExecProcedure is the fully-qualified name of the HooksService's Exec RPC.
 	HooksServiceExecProcedure = "/tunneld.hooks.v1.HooksService/Exec"
+	// HooksServiceRunProcedure is the fully-qualified name of the HooksService's Run RPC.
+	HooksServiceRunProcedure = "/tunneld.hooks.v1.HooksService/Run"
 	// HooksServiceOutputProcedure is the fully-qualified name of the HooksService's Output RPC.
 	HooksServiceOutputProcedure = "/tunneld.hooks.v1.HooksService/Output"
 	// HooksServiceReadFileProcedure is the fully-qualified name of the HooksService's ReadFile RPC.
@@ -54,6 +56,10 @@ type HooksServiceClient interface {
 	// exited. A detached command's stream ends once it has
 	// started; it runs on, and Output reads it.
 	Exec(context.Context) *connect.BidiStreamForClient[v1.ExecRequest, v1.ExecResponse]
+	// Exec for a caller with nothing to send after the spec: the command's
+	// stdin is empty, and the same events come back. A caller that can't
+	// stream its request, fetch for one, runs a command this way.
+	Run(context.Context, *connect.Request[v1.RunRequest]) (*connect.ServerStreamForClient[v1.ExecResponse], error)
 	// What a command printed from cursor on, for a reader that wasn't
 	// attached.
 	Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error)
@@ -82,6 +88,12 @@ func NewHooksServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 			httpClient,
 			baseURL+HooksServiceExecProcedure,
 			connect.WithSchema(hooksServiceMethods.ByName("Exec")),
+			connect.WithClientOptions(opts...),
+		),
+		run: connect.NewClient[v1.RunRequest, v1.ExecResponse](
+			httpClient,
+			baseURL+HooksServiceRunProcedure,
+			connect.WithSchema(hooksServiceMethods.ByName("Run")),
 			connect.WithClientOptions(opts...),
 		),
 		output: connect.NewClient[v1.OutputRequest, v1.OutputResponse](
@@ -114,6 +126,7 @@ func NewHooksServiceClient(httpClient connect.HTTPClient, baseURL string, opts .
 // hooksServiceClient implements HooksServiceClient.
 type hooksServiceClient struct {
 	exec      *connect.Client[v1.ExecRequest, v1.ExecResponse]
+	run       *connect.Client[v1.RunRequest, v1.ExecResponse]
 	output    *connect.Client[v1.OutputRequest, v1.OutputResponse]
 	readFile  *connect.Client[v1.ReadFileRequest, v1.ReadFileResponse]
 	writeFile *connect.Client[v1.WriteFileRequest, v1.WriteFileResponse]
@@ -123,6 +136,11 @@ type hooksServiceClient struct {
 // Exec calls tunneld.hooks.v1.HooksService.Exec.
 func (c *hooksServiceClient) Exec(ctx context.Context) *connect.BidiStreamForClient[v1.ExecRequest, v1.ExecResponse] {
 	return c.exec.CallBidiStream(ctx)
+}
+
+// Run calls tunneld.hooks.v1.HooksService.Run.
+func (c *hooksServiceClient) Run(ctx context.Context, req *connect.Request[v1.RunRequest]) (*connect.ServerStreamForClient[v1.ExecResponse], error) {
+	return c.run.CallServerStream(ctx, req)
 }
 
 // Output calls tunneld.hooks.v1.HooksService.Output.
@@ -154,6 +172,10 @@ type HooksServiceHandler interface {
 	// exited. A detached command's stream ends once it has
 	// started; it runs on, and Output reads it.
 	Exec(context.Context, *connect.BidiStream[v1.ExecRequest, v1.ExecResponse]) error
+	// Exec for a caller with nothing to send after the spec: the command's
+	// stdin is empty, and the same events come back. A caller that can't
+	// stream its request, fetch for one, runs a command this way.
+	Run(context.Context, *connect.Request[v1.RunRequest], *connect.ServerStream[v1.ExecResponse]) error
 	// What a command printed from cursor on, for a reader that wasn't
 	// attached.
 	Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error)
@@ -178,6 +200,12 @@ func NewHooksServiceHandler(svc HooksServiceHandler, opts ...connect.HandlerOpti
 		HooksServiceExecProcedure,
 		svc.Exec,
 		connect.WithSchema(hooksServiceMethods.ByName("Exec")),
+		connect.WithHandlerOptions(opts...),
+	)
+	hooksServiceRunHandler := connect.NewServerStreamHandler(
+		HooksServiceRunProcedure,
+		svc.Run,
+		connect.WithSchema(hooksServiceMethods.ByName("Run")),
 		connect.WithHandlerOptions(opts...),
 	)
 	hooksServiceOutputHandler := connect.NewUnaryHandler(
@@ -208,6 +236,8 @@ func NewHooksServiceHandler(svc HooksServiceHandler, opts ...connect.HandlerOpti
 		switch r.URL.Path {
 		case HooksServiceExecProcedure:
 			hooksServiceExecHandler.ServeHTTP(w, r)
+		case HooksServiceRunProcedure:
+			hooksServiceRunHandler.ServeHTTP(w, r)
 		case HooksServiceOutputProcedure:
 			hooksServiceOutputHandler.ServeHTTP(w, r)
 		case HooksServiceReadFileProcedure:
@@ -227,6 +257,10 @@ type UnimplementedHooksServiceHandler struct{}
 
 func (UnimplementedHooksServiceHandler) Exec(context.Context, *connect.BidiStream[v1.ExecRequest, v1.ExecResponse]) error {
 	return connect.NewError(connect.CodeUnimplemented, errors.New("tunneld.hooks.v1.HooksService.Exec is not implemented"))
+}
+
+func (UnimplementedHooksServiceHandler) Run(context.Context, *connect.Request[v1.RunRequest], *connect.ServerStream[v1.ExecResponse]) error {
+	return connect.NewError(connect.CodeUnimplemented, errors.New("tunneld.hooks.v1.HooksService.Run is not implemented"))
 }
 
 func (UnimplementedHooksServiceHandler) Output(context.Context, *connect.Request[v1.OutputRequest]) (*connect.Response[v1.OutputResponse], error) {
