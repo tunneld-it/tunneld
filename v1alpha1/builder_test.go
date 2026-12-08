@@ -4260,8 +4260,9 @@ func TestApplyEnvSeededDefault(t *testing.T) {
 }
 
 // TestApplyEnvRecordID pins TUNNELD_RECORD_ID: set, it is libtunnel's
-// record id, the cache is off, as --no-cache has it, and the tunnel is up at
-// its first edge connection; unset, none of them is touched.
+// record id, the cache is off, as --no-cache has it, the mint waits for no
+// DNS, and the tunnel is up at its first edge connection; unset, none of
+// them is touched.
 func TestApplyEnvRecordID(t *testing.T) {
 	for _, record := range []string{"rec-1", ""} {
 		t.Run("record "+record, func(t *testing.T) {
@@ -4269,6 +4270,7 @@ func TestApplyEnvRecordID(t *testing.T) {
 			t.Setenv(ltv1.CloudflareRecordIDEnv, "")
 			t.Setenv(v1.NoCacheEnv, "")
 			t.Setenv(v1.ReadyOnConnectEnv, "")
+			t.Setenv(ltv1.CloudflareMintWaitEnv, "")
 			b := New()
 			cmd := b.Command()
 			if err := b.applyEnv(cmd); err != nil {
@@ -4282,6 +4284,9 @@ func TestApplyEnvRecordID(t *testing.T) {
 			}
 			if ready := os.Getenv(v1.ReadyOnConnectEnv) == "true"; ready != (record != "") {
 				t.Errorf("%s true: %v, want %v", v1.ReadyOnConnectEnv, ready, record != "")
+			}
+			if wait := os.Getenv(ltv1.CloudflareMintWaitEnv) == "0"; wait != (record != "") {
+				t.Errorf("%s 0: %v, want %v", ltv1.CloudflareMintWaitEnv, wait, record != "")
 			}
 		})
 	}
