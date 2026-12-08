@@ -248,9 +248,11 @@ const (
 	// Where the file goes is CacheDirEnv's.
 	NoCacheEnv = "TUNNELD_NO_CACHE"
 
-	// RecordIDEnv names a provider's record to mint a hostname back by: the
-	// run hands it to libtunnel as LIBTUNNEL__CLOUDFLARE_RECORD_ID and caches
-	// no spec, as NoCacheEnv does, so no cached hint mints another. Internal:
+	// RecordIDEnv names a provider's record to mint a hostname back by, from
+	// a provider that knows the run's environment: the run hands it to
+	// libtunnel as LIBTUNNEL__CLOUDFLARE_RECORD_ID, caches no spec, as
+	// NoCacheEnv does, so no cached hint mints another, and takes its tunnel
+	// as up at its first edge connection, as ReadyOnConnectEnv does. Internal:
 	// not a flag.
 	RecordIDEnv = "TUNNELD_RECORD_ID"
 
