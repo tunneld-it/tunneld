@@ -244,6 +244,10 @@ aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payl
   kept from the programs it starts (origins, `Exec`, hooks.d scripts), but for
   `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, which hooks.d scripts see. Any other name
   in `env` reaches them.
+- **`TUNNELD_RECORD_ID` in `env`** short-circuits as it does at startup
+  ([reference](./reference.md#environment)): the first mint is by that
+  record (`LIBTUNNEL__CLOUDFLARE_RECORD_ID`), with no cached spec as a hint
+  and no wait for DNS, and the tunnel is up at its first edge connection.
 - **Only the first `run` counts.** A second one's `env` is ignored, since the
   tunnel already exists.
 - **A payload that won't decode, isn't such JSON, or has no `env`,** sets
