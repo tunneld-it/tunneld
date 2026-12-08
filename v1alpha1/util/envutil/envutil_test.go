@@ -62,6 +62,30 @@ func TestHide(t *testing.T) {
 	}
 }
 
+// TestApplyRecordID pins TUNNELD_RECORD_ID's short circuit: set, the record
+// is libtunnel's, the cache is off, the mint waits for no DNS, and the tunnel
+// is up at its first connection; unset, none of them is touched.
+func TestApplyRecordID(t *testing.T) {
+	for _, record := range []string{"rec-1", ""} {
+		t.Run("record "+record, func(t *testing.T) {
+			t.Setenv(v1.RecordIDEnv, record)
+			for _, name := range []string{ltv1.CloudflareRecordIDEnv, v1.NoCacheEnv, ltv1.CloudflareMintWaitEnv, v1.ReadyOnConnectEnv} {
+				t.Setenv(name, "")
+			}
+			ApplyRecordID()
+			want := map[string]string{ltv1.CloudflareRecordIDEnv: record, v1.NoCacheEnv: "1", ltv1.CloudflareMintWaitEnv: "0", v1.ReadyOnConnectEnv: "true"}
+			for name, value := range want {
+				if record == "" {
+					value = ""
+				}
+				if got := os.Getenv(name); got != value {
+					t.Errorf("%s = %q, want %q", name, got, value)
+				}
+			}
+		})
+	}
+}
+
 // TestHideUnlessSet pins a name hidden unless this process had it when asked:
 // set later, as libtunnel sets QuicWarningEnv, it stays out of Environ; set
 // already, by whoever started tunneld, it passes on.

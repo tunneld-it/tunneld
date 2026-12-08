@@ -313,6 +313,8 @@ func (l *LifecycleImpl) Run(_ context.Context, env map[string]string) error {
 				l.origin = env[name]
 			}
 		}
+		// A payload's record id short-circuits as one at startup does.
+		envutil.ApplyRecordID()
 		close(l.started)
 	})
 	return nil

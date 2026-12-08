@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	ltv1 "github.com/cnuss/libtunnel/v1"
 	"github.com/spf13/cobra"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
@@ -94,6 +95,23 @@ func TestRunSetsEnv(t *testing.T) {
 	_ = New().Run(t.Context(), bulk)
 	if got := os.Getenv("APP_TEST_BULK_4999"); got != "set" {
 		t.Errorf("APP_TEST_BULK_4999 = %q as Run returned, want it set", got)
+	}
+}
+
+// TestRunShortCircuitsARecordID pins a run payload's TUNNELD_RECORD_ID
+// mapped as one at startup is, before the run mints: libtunnel's record id,
+// the cache off, no DNS wait, up at first connection.
+func TestRunShortCircuitsARecordID(t *testing.T) {
+	for _, name := range []string{v1.RecordIDEnv, ltv1.CloudflareRecordIDEnv, v1.NoCacheEnv, ltv1.CloudflareMintWaitEnv, v1.ReadyOnConnectEnv} {
+		t.Setenv(name, "")
+	}
+	l := New()
+	_ = l.Run(t.Context(), map[string]string{v1.RecordIDEnv: "rec-payload"})
+	<-l.Started()
+	for name, want := range map[string]string{ltv1.CloudflareRecordIDEnv: "rec-payload", v1.NoCacheEnv: "1", ltv1.CloudflareMintWaitEnv: "0", v1.ReadyOnConnectEnv: "true"} {
+		if got := os.Getenv(name); got != want {
+			t.Errorf("%s = %q once started, want %q", name, got, want)
+		}
 	}
 }
 

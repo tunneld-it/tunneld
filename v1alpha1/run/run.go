@@ -309,7 +309,14 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
+	// A record id, at startup or in a run payload, mints its hostname back:
+	// no cached spec hints the mint, and the tunnel is up at its first edge
+	// connection (envutil.ApplyRecordID).
 	spec := run.spec
+	if os.Getenv(v1.RecordIDEnv) != "" {
+		spec = ""
+		run.readyOnConnect = true
+	}
 	for {
 		tun, connected, stop := run.mint(ctx, spec)
 		mu.Lock()

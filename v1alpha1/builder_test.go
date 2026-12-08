@@ -4996,6 +4996,55 @@ func urlsOf(origins v1.Origins) []*url.URL {
 
 // connectingTunnel never passes the public address check: Ready never
 // delivers. once connects, or ends, as soon as it is given its origin.
+// TestPayloadRecordIDMints pins a run payload's TUNNELD_RECORD_ID, the only
+// record id the run has, minting by it: at the mint libtunnel's record id is
+// the payload's, with no DNS wait, and no cached spec hints it; without one,
+// the cached spec does, as before.
+func TestPayloadRecordIDMints(t *testing.T) {
+	for name, record := range map[string]string{"a payload record": "rec-payload", "none": ""} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan libtunnel.TunnelV1, 1)}
+			c := connectingTunnel{fakeTunnel: fake}
+			c.once = func() { fake.listen(libtunnel.Event{Kind: libtunnel.EventHostnameReady}) }
+			h := newRunHarness(t, fake, "http://localhost:3000")
+			for _, name := range []string{v1.RecordIDEnv, ltv1.CloudflareRecordIDEnv, ltv1.CloudflareMintWaitEnv, v1.ReadyOnConnectEnv, v1.HTTPOriginEnv} {
+				t.Setenv(name, "")
+			}
+			h.cache.cached = "cached-spec"
+			var minted struct{ spec, record, wait string }
+			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
+			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(spec string) libtunnel.TunnelV1 {
+				minted.spec, minted.record, minted.wait = spec, os.Getenv(ltv1.CloudflareRecordIDEnv), os.Getenv(ltv1.CloudflareMintWaitEnv)
+				if record != "" {
+					return c
+				}
+				return fake
+			}))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h.cache.onSave = cancel
+			done := make(chan error, 1)
+			go func() { done <- h.run(t, ctx) }()
+			start := <-hk.handed
+			env := map[string]string{}
+			if record != "" {
+				env[v1.RecordIDEnv] = record
+			}
+			go func() { _ = start(t.Context(), env) }()
+			if err := <-done; err != nil {
+				t.Fatalf("run() = %v", err)
+			}
+			want := struct{ spec, record, wait string }{"cached-spec", "", ""}
+			if record != "" {
+				want = struct{ spec, record, wait string }{"", record, "0"}
+			}
+			if minted != want {
+				t.Errorf("minted with spec %q, record id %q, wait %q; want %q, %q, %q", minted.spec, minted.record, minted.wait, want.spec, want.record, want.wait)
+			}
+		})
+	}
+}
+
 // TestPayloadOriginWins pins a run payload's HTTP_ORIGIN kept once the tunnel
 // is up, over the https://<hostname> tunneld would set, whether the run hook
 // waits for the tunnel or not; and tunneld's own when the payload has none.
@@ -5049,6 +5098,7 @@ type connectingTunnel struct {
 }
 
 func (c connectingTunnel) Ready() <-chan libtunnel.TunnelV1 { return make(chan libtunnel.TunnelV1) }
+func (c connectingTunnel) URL() *url.URL                    { return nil }
 func (c connectingTunnel) Hostname() string                 { return "name.localhost" }
 func (c connectingTunnel) WithLocalURL(u *url.URL) libtunnel.TunnelV1 {
 	c.fakeTunnel.WithLocalURL(u)

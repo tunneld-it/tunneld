@@ -28,6 +28,23 @@ func Environ() []string {
 	})
 }
 
+// ApplyRecordID is TUNNELD_RECORD_ID's short circuit, from a provider that
+// knows the run's environment: set, the record is libtunnel's
+// (LIBTUNNEL__CLOUDFLARE_RECORD_ID), the cache is off, the mint waits for no
+// DNS to spread, and the tunnel is up at its first edge connection. Unset, it
+// touches nothing. Called at startup and again once a run payload's env is
+// set, so a record id from either mints the same way.
+func ApplyRecordID() {
+	record := os.Getenv(v1.RecordIDEnv)
+	if record == "" {
+		return
+	}
+	_ = os.Setenv(ltv1.CloudflareRecordIDEnv, record)
+	_ = os.Setenv(v1.NoCacheEnv, "1")
+	_ = os.Setenv(ltv1.CloudflareMintWaitEnv, "0")
+	_ = os.Setenv(v1.ReadyOnConnectEnv, "true")
+}
+
 // hidden is every name Hide was given.
 var hidden sync.Map
 
