@@ -890,11 +890,16 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 // call does nothing — and a flag the command line set is skipped by the same
 // test, which is the precedence rule itself.
 func (b *BuilderImpl) applyEnv(cmd *cobra.Command) error {
-	// A record id is the hostname the run mints back: libtunnel's, and the
-	// cache off, before the flags read NoCacheEnv below.
+	// A record id is a provider that knows the run's environment: the
+	// hostname it mints back is libtunnel's, the cache is off, before the
+	// flags read NoCacheEnv below, the mint hands the hostname back without
+	// waiting for its record to spread, and the tunnel is up at its first
+	// edge connection, with no check from here that its address answers.
 	if record := os.Getenv(v1.RecordIDEnv); record != "" {
 		_ = os.Setenv(ltv1.CloudflareRecordIDEnv, record)
 		_ = os.Setenv(v1.NoCacheEnv, "1")
+		_ = os.Setenv(ltv1.CloudflareMintWaitEnv, "0")
+		_ = os.Setenv(v1.ReadyOnConnectEnv, "true")
 	}
 	env := b.environment()
 	var err error
