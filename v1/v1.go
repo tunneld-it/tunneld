@@ -248,6 +248,12 @@ const (
 	// Where the file goes is CacheDirEnv's.
 	NoCacheEnv = "TUNNELD_NO_CACHE"
 
+	// RecordIDEnv names a provider's record to mint a hostname back by: the
+	// run hands it to libtunnel as LIBTUNNEL__CLOUDFLARE_RECORD_ID and caches
+	// no spec, as NoCacheEnv does, so no cached hint mints another. Internal:
+	// not a flag.
+	RecordIDEnv = "TUNNELD_RECORD_ID"
+
 	// CacheDirEnv names the directory a run's files go in: its cached spec,
 	// its .pid and its log, directly in it. Unset, they go in tunneld under
 	// the user's cache directory. A spec is credentials, so a directory inside

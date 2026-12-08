@@ -22,6 +22,8 @@ func TestEnviron(t *testing.T) {
 	t.Setenv(ltv1.SpecEnv, `{"backend":"cloudflare"}`)
 	t.Setenv(ltv1.HostnameEnv, "0t8qsb6pq3.tunneld.domain")
 	t.Setenv(v1.HooksAddrEnv, ":32768")
+	t.Setenv(v1.RecordIDEnv, "rec-1")
+	t.Setenv(ltv1.CloudflareRecordIDEnv, "rec-1")
 	t.Setenv("TUNNELD_ENV_FIXTURE", "kept")
 	got := Environ()
 	for _, want := range []string{"TUNNELD_ENV_FIXTURE=kept", ltv1.HostnameEnv + "=0t8qsb6pq3.tunneld.domain"} {
@@ -30,7 +32,8 @@ func TestEnviron(t *testing.T) {
 		}
 	}
 	for _, kv := range got {
-		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) || name == v1.HooksAddrEnv {
+		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) ||
+			strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, ltv1.CloudflareRecordIDEnv) || name == v1.HooksAddrEnv {
 			t.Errorf("Environ() kept %q", kv)
 		}
 	}

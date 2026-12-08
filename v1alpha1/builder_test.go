@@ -4259,6 +4259,30 @@ func TestApplyEnvSeededDefault(t *testing.T) {
 	}
 }
 
+// TestApplyEnvRecordID pins TUNNELD_RECORD_ID: set, it is libtunnel's
+// record id and the cache is off, as --no-cache has it; unset, neither is
+// touched.
+func TestApplyEnvRecordID(t *testing.T) {
+	for _, record := range []string{"rec-1", ""} {
+		t.Run("record "+record, func(t *testing.T) {
+			t.Setenv(v1.RecordIDEnv, record)
+			t.Setenv(ltv1.CloudflareRecordIDEnv, "")
+			t.Setenv(v1.NoCacheEnv, "")
+			b := New()
+			cmd := b.Command()
+			if err := b.applyEnv(cmd); err != nil {
+				t.Fatalf("applyEnv: %v", err)
+			}
+			if got := os.Getenv(ltv1.CloudflareRecordIDEnv); got != record {
+				t.Errorf("%s = %q, want %q", ltv1.CloudflareRecordIDEnv, got, record)
+			}
+			if b.noCache != (record != "") {
+				t.Errorf("no cache = %v, want %v", b.noCache, record != "")
+			}
+		})
+	}
+}
+
 // TestApplyEnvIsPerBuilder pins that the binding is a viper instance per
 // builder, not the package global: two commands in one process must not share
 // a key space, or an embedded tunneld would inherit its host's configuration.
