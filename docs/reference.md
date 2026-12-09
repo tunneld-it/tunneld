@@ -791,7 +791,7 @@ shell. Anyone with the link has it.
 without any `TUNNELD_` or `LIBTUNNEL_` variable, nor any other name tunneld
 keeps from the programs it starts, `TUNNELD_ENV` aside. A shell unsets the same
 names again once the person's own startup files have run, since those may
-export one back. Anybody at the shell can still read the files and processes
+export one back; not on Windows, where tunneld starts a shell as it is. Anybody at the shell can still read the files and processes
 its user can, tunneld's included.
 
 ## No arguments at all

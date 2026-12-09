@@ -70,7 +70,8 @@ func TestIntegrated(t *testing.T) {
 // environment once the person's startup files have run: tunneld's own
 // TUNNELD_ and LIBTUNNEL_ names stay out, those files exporting them again
 // included, and TUNNELD_ENV, and the list unsetEnv carried, go as they
-// should. Each shell this machine has, started as a served one is.
+// should. Each shell this machine has and integrates, started as a served one
+// is.
 func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
 	t.Setenv(v1.RecordIDEnv, "rec")
 	t.Setenv(v1.ProviderEnv, "prov")
@@ -92,6 +93,9 @@ func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
 			}
 			env := append(envutil.TerminalEnviron(), "HOME="+home, "ENV="+filepath.Join(home, ".shrc"))
 			args, env := integrated(t.TempDir(), path, nil, env)
+			if _, ok := lookup(env, unsetEnv); !ok {
+				t.Skipf("%s is not integrated here", path)
+			}
 			cmd := exec.Command(path, append(args, "-i", "-c", script)...)
 			cmd.Env, cmd.Dir = env, home
 			out, err := cmd.Output()
