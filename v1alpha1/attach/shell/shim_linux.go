@@ -21,10 +21,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
-// firstSizeWait is how long a run waits for the page's first size before
-// starting at 80×24, so the program's first TIOCGWINSZ is already right.
-const firstSizeWait = 250 * time.Millisecond
-
 // shimDir is the directory the shim, its terminfo and the pages live in,
 // made on the first run: 0700, the shim named by its content, both written
 // and read back. The caller holds mu.
