@@ -329,6 +329,11 @@ func (a *TargetImpl) stop() error {
 	return nil
 }
 
+// firstSizeWait is how long a run waits for the first size before starting
+// its program at the system's default, so the program's first TIOCGWINSZ is
+// already right.
+const firstSizeWait = 250 * time.Millisecond
+
 // AttachContainer runs the program on a pseudo-terminal and copies until it
 // exits, the viewer leaves, or ctx is canceled. The Kubernetes-shaped name,
 // uid and container arguments are ignored: this TargetImpl is one program by
@@ -362,6 +367,19 @@ func (a *TargetImpl) AttachContainer(ctx context.Context, _, _, _ string, in io.
 	term, slave, err := a.open()
 	if err != nil {
 		return fmt.Errorf("run %s: %w", a.ref, err)
+	}
+	// Sized before the program starts, so its first look at its terminal is
+	// the size it is drawn at, never 0×0: the first size the caller sends,
+	// which a session sends as it starts the run.
+	select {
+	case size, ok := <-resize:
+		if ok && size.Width > 0 && size.Height > 0 {
+			if err := pty.Setsize(term, &pty.Winsize{Rows: size.Height, Cols: size.Width}); err != nil {
+				a.log.Debug("could not size the terminal", "program", a.ref, "error", err)
+			}
+		}
+	case <-time.After(firstSizeWait):
+	case <-ctx.Done():
 	}
 	err = startOn(cmd, slave)
 	_ = slave.Close()

@@ -377,7 +377,27 @@ func (s *session) stream() {
 	// same size the session already settled on. Without this it draws into a
 	// size no one is looking at, which for a full-screen program means drawing
 	// nothing at all.
-	go s.apply(s.ctx, paneOf(s.size, s.bannerRows()))
+	//
+	// The emulator is resized to the same pane first, so what a reader is
+	// told of the screen is laid out at the width the run draws at, with or
+	// without a viewer.
+	pane := paneOf(s.size, s.bannerRows())
+	s.screen.Lock()
+	if int(pane.Width) != s.em.Width() || int(pane.Height) != s.em.Height() {
+		s.em.Resize(int(pane.Width), int(pane.Height))
+		s.out.resize(int(pane.Width), int(pane.Height))
+	}
+	s.screen.Unlock()
+	// This run's own size, given up when this run ends rather than when the
+	// one current at the time does: told late, it would reach the next run
+	// as that run's first size.
+	go func() {
+		select {
+		case s.resize <- pane:
+		case <-s.ctx.Done():
+		case <-done:
+		}
+	}()
 }
 
 // logLines are tunneld's own recent lines, oldest first, or nil when nothing

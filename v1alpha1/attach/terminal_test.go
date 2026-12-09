@@ -144,11 +144,15 @@ func TestTerminalRefusesABadStep(t *testing.T) {
 }
 
 // TestTerminalScreen pins what an agent reads: the visible rows as text,
-// trailing blanks dropped, the cursor, the title, and the alternate screen.
+// trailing blanks dropped, the cursor, the title, and the alternate screen,
+// at the size the run was given, which with nobody watching is the default
+// window's pane.
 func TestTerminalScreen(t *testing.T) {
 	target := newFakeTarget("api", true, true)
 	target.out = "\x1b]2;my title\ahello\r\nworld"
-	term := Terminal(serveFake(t, target).session)
+	sess := serveFake(t, target).session
+	term := Terminal(sess)
+	pane := paneOf(remotecommand.TerminalSize{Width: defaultCols, Height: defaultRows}, sess.bannerRows())
 
 	var got Screen
 	deadline := time.Now().Add(5 * time.Second)
@@ -158,8 +162,8 @@ func TestTerminalScreen(t *testing.T) {
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
-	if got.Rows[0] != "hello" || len(got.Rows) != defaultRows || slices.ContainsFunc(got.Rows[2:], func(r string) bool { return r != "" }) {
-		t.Errorf("Rows = %q, want hello, world, then %d empty rows", got.Rows, defaultRows-2)
+	if got.Rows[0] != "hello" || len(got.Rows) != int(pane.Height) || slices.ContainsFunc(got.Rows[2:], func(r string) bool { return r != "" }) {
+		t.Errorf("Rows = %q, want hello, world, then %d empty rows", got.Rows, int(pane.Height)-2)
 	}
 	if want := (Cursor{Row: 1, Col: 5}); got.Cursor != want {
 		t.Errorf("Cursor = %+v, want %+v", got.Cursor, want)
@@ -167,8 +171,8 @@ func TestTerminalScreen(t *testing.T) {
 	if got.AltScreen {
 		t.Error("AltScreen = true, want the main screen")
 	}
-	if got.Width != defaultCols || got.Height != defaultRows {
-		t.Errorf("size = %dx%d, want %dx%d", got.Width, got.Height, defaultCols, defaultRows)
+	if got.Width != int(pane.Width) || got.Height != int(pane.Height) {
+		t.Errorf("size = %dx%d, want the pane, %dx%d", got.Width, got.Height, pane.Width, pane.Height)
 	}
 }
 
@@ -186,6 +190,60 @@ func TestTerminalStartsARepeatableTargetAgain(t *testing.T) {
 		t.Fatalf("Send: %v", err)
 	}
 	target.awaitRun(t, 2)
+}
+
+// TestTerminalReadsAtTheRunsSize pins the reader's screen at the size the run
+// was sent, with no viewer: an agent's text is laid out at the width the
+// program draws at, not the emulator's own default.
+func TestTerminalReadsAtTheRunsSize(t *testing.T) {
+	target := newFakeTarget("api", true, true)
+	sess := serveFake(t, target).session
+	var sent remotecommand.TerminalSize
+	select {
+	case sent = <-target.seenSz:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the run was sent no size")
+	}
+	if got := Terminal(sess).Screen(); got.Width != int(sent.Width) || got.Height != int(sent.Height) {
+		t.Errorf("Screen is %dx%d, the run was sent %dx%d", got.Width, got.Height, sent.Width, sent.Height)
+	}
+}
+
+// TestTerminalRunsAgainAtTheSettledSize pins a run started again by an agent's
+// keystroke at the size the session settled on, the run's first size and the
+// reader's screen both: not the default, and not the size the last run began
+// at.
+func TestTerminalRunsAgainAtTheSettledSize(t *testing.T) {
+	target := newRerunTarget(true)
+	target.holdFrom = 2 // alive to be sent its size: a run that has ended is sent none
+	t.Cleanup(target.release)
+	s := serveFake(t, target)
+	target.awaitOver(t, 1)
+	awaitEnded(t, s)
+	for len(target.sized) > 0 {
+		<-target.sized
+	}
+
+	s.session.mu.Lock()
+	s.session.size = remotecommand.TerminalSize{Width: 100, Height: 30}
+	pane := paneOf(s.session.size, s.session.bannerRows())
+	s.session.mu.Unlock()
+
+	if _, err := Terminal(s.session).Send("a", Input{Text: "x"}); err != nil {
+		t.Fatalf("Send: %v", err)
+	}
+	target.awaitRun(t, 2)
+	select {
+	case got := <-target.sized:
+		if got != pane {
+			t.Errorf("the second run was first sent %dx%d, want the settled pane %dx%d", got.Width, got.Height, pane.Width, pane.Height)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the second run was sent no size")
+	}
+	if got := Terminal(s.session).Screen(); got.Width != int(pane.Width) || got.Height != int(pane.Height) {
+		t.Errorf("Screen is %dx%d, want the settled pane %dx%d", got.Width, got.Height, pane.Width, pane.Height)
+	}
 }
 
 // readIn is what target reads on stdin until it has want, or what it had

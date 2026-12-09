@@ -205,6 +205,37 @@ func TestAttachLeavesOutTunneldsNames(t *testing.T) {
 	}
 }
 
+// TestAttachStartsAtTheFirstSize pins a program's first look at its terminal:
+// the first size it is sent, though that arrives after the attach began, and
+// never 0×0.
+func TestAttachStartsAtTheFirstSize(t *testing.T) {
+	needsPTY(t)
+	path := filepath.Join(t.TempDir(), "size")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'size=%s' \"$(stty size)\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Open() = %v", err)
+	}
+	defer func() { _ = target.Close() }()
+	out := &sink{}
+	resize := make(chan remotecommand.TerminalSize)
+	go func() {
+		time.Sleep(firstSizeWait / 2)
+		select {
+		case resize <- remotecommand.TerminalSize{Width: 97, Height: 31}:
+		case <-t.Context().Done():
+		}
+	}()
+	if err := target.AttachContainer(t.Context(), "", "", "", strings.NewReader(""), out, &sink{}, true, resize); err != nil {
+		t.Fatalf("AttachContainer() = %v", err)
+	}
+	if got := out.String(); !strings.Contains(got, "size=31 97") {
+		t.Errorf("the program saw %q, want its first size, 31 rows by 97", got)
+	}
+}
+
 // TestResizeStopsWithTheAttach pins the contract a provider owes a caller
 // whose resize channel outlives one attach.
 //
