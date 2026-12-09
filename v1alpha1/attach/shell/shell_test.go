@@ -178,6 +178,33 @@ func TestAttachLeavesOutTheQuicWarning(t *testing.T) {
 	}
 }
 
+// TestAttachLeavesOutTunneldsNames pins a served terminal's program started
+// with TerminalEnviron: none of tunneld's own TUNNELD_ or LIBTUNNEL_ names,
+// TUNNELD_ENV aside.
+func TestAttachLeavesOutTunneldsNames(t *testing.T) {
+	needsPTY(t)
+	t.Setenv(v1.ProviderEnv, "prov")
+	t.Setenv(v1.SpecPathEnv, "/spec.env")
+	path := filepath.Join(t.TempDir(), "names")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'prov=%s spec=%s' \"${"+v1.ProviderEnv+"-unset}\" \"${"+v1.SpecPathEnv+"-unset}\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Open() = %v", err)
+	}
+	defer func() { _ = target.Close() }()
+	out := &sink{}
+	resize := make(chan remotecommand.TerminalSize)
+	close(resize)
+	if err := target.AttachContainer(t.Context(), "", "", "", strings.NewReader(""), out, &sink{}, true, resize); err != nil {
+		t.Fatalf("AttachContainer() = %v", err)
+	}
+	if got := out.String(); !strings.Contains(got, "prov=unset spec=/spec.env") {
+		t.Errorf("the program wrote %q, want %s unset and %s kept", got, v1.ProviderEnv, v1.SpecPathEnv)
+	}
+}
+
 // TestResizeStopsWithTheAttach pins the contract a provider owes a caller
 // whose resize channel outlives one attach.
 //
@@ -363,9 +390,9 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 	t.Setenv(v1.WWWAuthenticateEnv, `Basic pw="$pbkdf2-sha256$i=600000$c2FsdA$aGFzaA"`)
 	t.Setenv(ltv1.TokenEnv, "a.mint.token")
 	t.Setenv(ltv1.SpecEnv, `{"backend":"cloudflare","spec":{"secret":"c2VjcmV0"}}`)
-	t.Setenv("TUNNELD_ENV_FIXTURE", "kept")
+	t.Setenv("APP_ENV_FIXTURE", "kept")
 	path := filepath.Join(t.TempDir(), "tunneld-env-fixture")
-	script := "#!/bin/sh\nprintf 'AUTH:%s|TOKEN:%s|SPEC:%s|KEPT:%s\\n' \"${TUNNELD_WWW_AUTHENTICATE-unset}\" \"${LIBTUNNEL_TOKEN-unset}\" \"${LIBTUNNEL_SPEC-unset}\" \"$TUNNELD_ENV_FIXTURE\"\n"
+	script := "#!/bin/sh\nprintf 'AUTH:%s|TOKEN:%s|SPEC:%s|KEPT:%s\\n' \"${TUNNELD_WWW_AUTHENTICATE-unset}\" \"${LIBTUNNEL_TOKEN-unset}\" \"${LIBTUNNEL_SPEC-unset}\" \"$APP_ENV_FIXTURE\"\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing the fixture: %v", err)
 	}

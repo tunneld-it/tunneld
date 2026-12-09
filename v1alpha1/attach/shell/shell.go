@@ -355,7 +355,7 @@ func (a *TargetImpl) AttachContainer(ctx context.Context, _, _, _ string, in io.
 	// TERM is what makes a full-screen program willing to draw. The value is
 	// the one the page's terminal emulator implements, and the same one the
 	// frame announces to a container.
-	args, env := a.marked(append(envutil.Environ(), "TERM=xterm-256color"))
+	args, env := a.marked(append(envutil.TerminalEnviron(), "TERM=xterm-256color"))
 	cmd := exec.CommandContext(ctx, a.path, args...)
 	cmd.Env = env
 

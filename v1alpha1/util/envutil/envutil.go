@@ -20,12 +20,61 @@ import (
 // without case, as Windows reads names. A program running as the same user
 // can still read tunneld's own from /proc/<pid>/environ.
 func Environ() []string {
+	return without(hides)
+}
+
+// TerminalEnviron is Environ for a terminal tunneld serves, an exec:// one
+// and the program in it, which anyone reaching the page can read: without
+// any of tunneld's own TUNNELD_ or libtunnel's LIBTUNNEL_ names either, but
+// TUNNELD_ENV, which names the run's spec file for the program.
+func TerminalEnviron() []string {
+	return without(hidesFromTerminal)
+}
+
+// TerminalHidden is every name in tunneld's own environment that
+// TerminalEnviron leaves out, for a shell in the terminal to unset again once
+// its startup files have run, since they may export one back. Only names a
+// shell can unset.
+func TerminalHidden() []string {
+	var names []string
+	for _, kv := range os.Environ() {
+		name, _, _ := strings.Cut(kv, "=")
+		if hidesFromTerminal(name) && identifier(name) {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+// hides is whether Environ leaves name out.
+func hides(name string) bool {
+	_, hid := hidden.Load(name)
+	return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) ||
+		strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, ltv1.CloudflareRecordIDEnv) || name == v1.HooksAddrEnv
+}
+
+// hidesFromTerminal is whether TerminalEnviron leaves name out.
+func hidesFromTerminal(name string) bool {
+	upper := strings.ToUpper(name)
+	return hides(name) || (strings.HasPrefix(upper, "TUNNELD_") || strings.HasPrefix(upper, "LIBTUNNEL_")) && upper != v1.SpecPathEnv
+}
+
+// without is tunneld's environment less every name hide answers true for.
+func without(hide func(string) bool) []string {
 	return slices.DeleteFunc(os.Environ(), func(kv string) bool {
 		name, _, _ := strings.Cut(kv, "=")
-		_, hid := hidden.Load(name)
-		return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) ||
-			strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, ltv1.CloudflareRecordIDEnv) || name == v1.HooksAddrEnv
+		return hide(name)
 	})
+}
+
+// identifier is whether name is a shell variable's name.
+func identifier(name string) bool {
+	for i, r := range name {
+		if r != '_' && (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (i == 0 || r < '0' || r > '9') {
+			return false
+		}
+	}
+	return name != ""
 }
 
 // ApplyRecordID is TUNNELD_RECORD_ID's short circuit, from a provider that

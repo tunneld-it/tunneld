@@ -2,10 +2,15 @@ package shell
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	ltv1 "github.com/cnuss/libtunnel/v1"
+	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // TestIntegrated pins what each shell given no arguments is started with:
@@ -58,6 +63,49 @@ func TestIntegrated(t *testing.T) {
 	}
 	if args, _ := integrated("", "/bin/bash", nil, env); len(args) != 0 {
 		t.Errorf("bash with nowhere to write = %q, want it as it is", args)
+	}
+}
+
+// TestIntegratedUnsetsWhatStartupFilesExportBack pins a served shell's
+// environment once the person's startup files have run: tunneld's own
+// TUNNELD_ and LIBTUNNEL_ names stay out, those files exporting them again
+// included, and TUNNELD_ENV, and the list unsetEnv carried, go as they
+// should. Each shell this machine has and integrates, started as a served one
+// is.
+func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
+	t.Setenv(v1.RecordIDEnv, "rec")
+	t.Setenv(v1.ProviderEnv, "prov")
+	t.Setenv(ltv1.HostnameEnv, "host")
+	t.Setenv(v1.SpecPathEnv, "/spec.env")
+	const exportBack = "export TUNNELD_RECORD_ID=back TUNNELD_PROVIDER=back\n"
+	const script = `printf 'rec=%s prov=%s host=%s spec=%s unset=%s' "${TUNNELD_RECORD_ID-gone}" "${TUNNELD_PROVIDER-gone}" "${LIBTUNNEL_HOSTNAME-gone}" "${TUNNELD_ENV-gone}" "${TUNNELD_UNSET-gone}"`
+	for _, name := range []string{"bash", "zsh", "dash", "ksh"} {
+		t.Run(name, func(t *testing.T) {
+			path, err := exec.LookPath(name)
+			if err != nil {
+				t.Skipf("no %s here", name)
+			}
+			home := t.TempDir()
+			for _, f := range []string{".bashrc", ".zshrc", ".shrc"} {
+				if err := os.WriteFile(filepath.Join(home, f), []byte(exportBack), 0o600); err != nil {
+					t.Fatal(err)
+				}
+			}
+			env := append(envutil.TerminalEnviron(), "HOME="+home, "ENV="+filepath.Join(home, ".shrc"))
+			args, env := integrated(t.TempDir(), path, nil, env)
+			if _, ok := lookup(env, unsetEnv); !ok {
+				t.Skipf("%s is not integrated here", path)
+			}
+			cmd := exec.Command(path, append(args, "-i", "-c", script)...)
+			cmd.Env, cmd.Dir = env, home
+			out, err := cmd.Output()
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got, want := string(out), "rec=gone prov=gone host=gone spec=/spec.env unset=gone"; got != want {
+				t.Errorf("%s once its startup files ran: %q, want %q; %s=%q", name, got, want, unsetEnv, value(env, unsetEnv))
+			}
+		})
 	}
 }
 
