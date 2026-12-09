@@ -99,7 +99,7 @@ func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
 				t.Fatalf("%s: %v", name, err)
 			}
 			if got, want := string(out), "rec=gone prov=gone host=gone spec=/spec.env unset=gone"; got != want {
-				t.Errorf("%s once its startup files ran: %q, want %q", name, got, want)
+				t.Errorf("%s once its startup files ran: %q, want %q; %s=%q", name, got, want, unsetEnv, value(env, unsetEnv))
 			}
 		})
 	}
