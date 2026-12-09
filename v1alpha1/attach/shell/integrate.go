@@ -4,6 +4,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
 // integrated is what a shell run with no arguments is started with so that it
@@ -16,10 +18,15 @@ import (
 // prompt carries $?. They have no hook before a command, so they mark no C;
 // nor does bash before 4.4, which has no PS0. Any other program, or a shell
 // given arguments, is started as it is.
+//
+// Each also unsets, after the person's startup files, the names
+// TerminalEnviron left out, which those files may export again: listed in
+// unsetEnv, itself unset with them.
 func integrated(dir, path string, args, env []string) ([]string, []string) {
 	if len(args) > 0 || dir == "" {
 		return args, env
 	}
+	shell := set(env, unsetEnv, strings.Join(envutil.TerminalHidden(), " "))
 	write := func(name, body string) string {
 		p := filepath.Join(dir, name)
 		if os.WriteFile(p, []byte(body), 0o600) != nil {
@@ -30,7 +37,7 @@ func integrated(dir, path string, args, env []string) ([]string, []string) {
 	switch filepath.Base(path) {
 	case "bash":
 		if rc := write("bashrc", bashrc); rc != "" {
-			return []string{"--rcfile", rc}, env
+			return []string{"--rcfile", rc}, shell
 		}
 	case "zsh":
 		zdotdir := filepath.Join(dir, "zsh")
@@ -43,17 +50,21 @@ func integrated(dir, path string, args, env []string) ([]string, []string) {
 			}
 		}
 		user, _ := lookup(env, "ZDOTDIR")
-		return args, set(env, "ZDOTDIR", zdotdir, "TUNNELD_USER_ZDOTDIR", user)
+		return args, set(shell, "ZDOTDIR", zdotdir, "TUNNELD_USER_ZDOTDIR", user)
 	case "fish":
-		return []string{"--init-command", fishInit}, env
+		return []string{"--init-command", fishInit}, shell
 	case "sh", "dash", "ksh", "ksh93", "mksh", "ash":
 		if rc := write("shrc", shrc); rc != "" {
 			user, _ := lookup(env, "ENV")
-			return args, set(env, "ENV", rc, "TUNNELD_USER_ENV", user)
+			return args, set(shell, "ENV", rc, "TUNNELD_USER_ENV", user)
 		}
 	}
 	return args, env
 }
+
+// unsetEnv lists, space-separated, the names a shell unsets after the
+// person's startup files.
+const unsetEnv = "TUNNELD_UNSET"
 
 // The marks each shell prints, as printf writes them.
 const (
@@ -67,6 +78,7 @@ const (
 // bashrc is bash's: ~/.bashrc, then the marks before whatever else the
 // prompt runs, so $? is still the command's.
 const bashrc = `[ -f ~/.bashrc ] && . ~/.bashrc
+unset $` + unsetEnv + ` ` + unsetEnv + ` 2>/dev/null
 __tunneld_prompt() { local s=$?; printf '` + markEnd + `' "$s"; return $s; }
 PROMPT_COMMAND="__tunneld_prompt${PROMPT_COMMAND:+; $PROMPT_COMMAND}"
 PS0=` + shellStart + `"${PS0-}"
@@ -86,6 +98,7 @@ TUNNELD_USER_ZDOTDIR=$ZDOTDIR; ZDOTDIR=$__tunneld_zdotdir; unset __tunneld_zdotd
 `
 	zshrc = `ZDOTDIR=$TUNNELD_USER_ZDOTDIR; unset TUNNELD_USER_ZDOTDIR
 [ -f "$ZDOTDIR/.zshrc" ] && . "$ZDOTDIR/.zshrc"
+unset ${=` + unsetEnv + `} ` + unsetEnv + ` 2>/dev/null
 __tunneld_precmd() { local s=$?; printf '` + markEnd + `' $s }
 __tunneld_preexec() { printf '` + markStart + `' }
 precmd_functions=(__tunneld_precmd $precmd_functions)
@@ -95,11 +108,13 @@ preexec_functions+=(__tunneld_preexec)
 
 // fishInit runs after fish's own configuration.
 const fishInit = `function __tunneld_prompt --on-event fish_prompt; printf '` + fishEnd + `' $status; end
-function __tunneld_preexec --on-event fish_preexec; printf '` + fishStart + `'; end`
+function __tunneld_preexec --on-event fish_preexec; printf '` + fishStart + `'; end
+for __tunneld_name in (string split -n ' ' -- $` + unsetEnv + `); set -e $__tunneld_name; end; set -e __tunneld_name ` + unsetEnv + ``
 
 // shrc is a POSIX shell's ENV: the person's own ENV, then the marks around
 // $?, which the shell expands each time it draws the prompt.
 const shrc = `[ -n "$TUNNELD_USER_ENV" ] && [ -f "$TUNNELD_USER_ENV" ] && . "$TUNNELD_USER_ENV"
+unset $` + unsetEnv + ` ` + unsetEnv + ` TUNNELD_USER_ENV 2>/dev/null
 PS1="$(printf '\033]133;D;')\$?$(printf '\007\033]133;A\007')${PS1-\$ }"
 `
 

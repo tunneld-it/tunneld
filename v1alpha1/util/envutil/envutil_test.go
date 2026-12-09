@@ -47,6 +47,46 @@ func TestEnviron(t *testing.T) {
 	}
 }
 
+// TestTerminalEnviron pins a served terminal's environment: Environ's, less
+// every TUNNELD_ and LIBTUNNEL_ name but TUNNELD_ENV; Environ itself keeps
+// them; and TerminalHidden lists exactly those left out that a shell can
+// unset.
+func TestTerminalEnviron(t *testing.T) {
+	t.Setenv(v1.ProviderEnv, "prov")
+	t.Setenv(v1.RecordIDEnv, "rec")
+	t.Setenv(ltv1.HostnameEnv, "host")
+	t.Setenv(ltv1.CloudflareMintWaitEnv, "0")
+	t.Setenv(v1.SpecPathEnv, "/spec.env")
+	t.Setenv("TUNNELD_ENV_FIXTURE", "x")
+	t.Setenv("APP_ENV_FIXTURE", "kept")
+	terminal := strings.Join(TerminalEnviron(), "\n")
+	for _, want := range []string{v1.SpecPathEnv + "=/spec.env", "APP_ENV_FIXTURE=kept"} {
+		if !strings.Contains(terminal, want) {
+			t.Errorf("TerminalEnviron() lost %q", want)
+		}
+	}
+	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, ltv1.HostnameEnv, ltv1.CloudflareMintWaitEnv, "TUNNELD_ENV_FIXTURE"} {
+		if strings.Contains(terminal, name+"=") {
+			t.Errorf("TerminalEnviron() kept %s", name)
+		}
+	}
+	programs := strings.Join(Environ(), "\n")
+	for _, want := range []string{v1.ProviderEnv + "=prov", ltv1.HostnameEnv + "=host"} {
+		if !strings.Contains(programs, want) {
+			t.Errorf("Environ() lost %q, which only a terminal leaves out", want)
+		}
+	}
+	hidden := TerminalHidden()
+	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, ltv1.HostnameEnv, ltv1.CloudflareMintWaitEnv, "TUNNELD_ENV_FIXTURE"} {
+		if !slices.Contains(hidden, name) {
+			t.Errorf("TerminalHidden() = %q, missing %s", hidden, name)
+		}
+	}
+	if slices.Contains(hidden, v1.SpecPathEnv) || slices.Contains(hidden, "APP_ENV_FIXTURE") {
+		t.Errorf("TerminalHidden() = %q, want neither TUNNELD_ENV nor another program's name", hidden)
+	}
+}
+
 // TestHide pins a hidden name kept out of Environ from then on, while it
 // stays set in tunneld's own environment, and a name never hidden passed on.
 func TestHide(t *testing.T) {
