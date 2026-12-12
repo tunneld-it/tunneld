@@ -117,17 +117,6 @@ var ErrInvalidEnv = errors.New("invalid environment value")
 // The wrapped message names the offending value; the lever is to correct it.
 var ErrInvalidOrigin = errors.New("invalid origin")
 
-// ErrUnknownIdentity reports an --identity-providers entry, or an
-// IdentityProvidersEnv entry bound onto it, that names no provider tunneld
-// has.
-//
-// An error rather than a skip, and reported before the tunnel is minted: a
-// misspelled provider that quietly looked for nothing would be
-// indistinguishable from a machine with no identity to find, and the run would
-// mint anonymously without anybody learning why. The wrapped message names the
-// offending entry and the providers that do exist.
-var ErrUnknownIdentity = errors.New("unknown identity provider")
-
 // ErrInvalidLogLevel reports a --log-level value, or a LogEnv value bound onto
 // it, that is not debug, info, warn or error. It is an error rather than a
 // silent fallback because somebody typed it: quietly reading an unknown level
@@ -322,11 +311,6 @@ const (
 	// which beats it. Any value strconv.ParseBool accepts works.
 	PreflightEnv = "TUNNELD_PREFLIGHT"
 
-	// IdentityProvidersEnv names the identity providers to look for a mint
-	// credential with, comma-separated and in order — the mirror of
-	// --identity-providers, which beats it. Empty turns the lookup off.
-	IdentityProvidersEnv = "TUNNELD_IDENTITY_PROVIDERS"
-
 	// NotifyPidEnv is how -d asks the run it started to say when it is up. It
 	// carries the starting process's pid, and a run whose parent has that
 	// pid sends it SIGUSR2 once its addresses are out, having first moved its
@@ -425,11 +409,9 @@ const (
 	// WithName so an embedding program can mount it under its own verb.
 	CommandName = "tunneld"
 
-	// DefaultProvider is the quick-tunnel service tunneld mints against. It is
-	// also the underlying library's default; naming it here puts it in --help
-	// and makes it overridable with WithProvider rather than only through the
-	// engine's environment.
-	DefaultProvider = "tunnel.pizza"
+	// DefaultProvider is the service tunneld mints against. Naming it here puts
+	// it in --help and makes it overridable with WithProvider.
+	DefaultProvider = "tunneld.to"
 
 	// The origin package's constants, here so a caller of this package names
 	// them without a second import.
@@ -446,23 +428,6 @@ const (
 // several origins the bare address has no better meaning, every origin having
 // an index of its own.
 const DefaultMultiview = true
-
-// DefaultIdentityProviders is the list a run looks for a mint credential with
-// when nothing says otherwise: the providers, comma-separated and in order.
-// Every one is asked at once, and the first in the list to find a credential
-// wins — the order is a preference, not a queue.
-//
-// github first, being the identity a developer's machine is most likely to
-// have; anthropic after, the credential a Claude Code workspace keeps, which
-// anywhere else finds nothing without a wait.
-//
-// A string rather than a slice so it can be a constant, and comma-separated
-// because that is the shape IdentityProvidersEnv carries — one spelling for
-// the default and for the override.
-//
-// The names here are the providers' own, and v1 cannot import them to check:
-// a test in v1alpha1 asserts that what this names is what New registers.
-const DefaultIdentityProviders = "github,anthropic"
 
 // Origins is the local origins a run exposes, in order: the first is the
 // default and each later one answers on a bare ?n routing parameter.

@@ -40,8 +40,7 @@ nothing is opened.
 > - **At once:** the origins are attached, the router and MCP are served,
 >   and then the hooks listener opens, so `ready` and `validate` are
 >   answered while the image builds, with everything but the tunnel up.
-> - **On `run`:** the mint credential is looked for and the tunnel minted,
->   once per microVM.
+> - **On `run`:** the tunnel is minted, once per microVM.
 >
 > A run stopped before `run` comes ends quietly, having minted nothing.
 >

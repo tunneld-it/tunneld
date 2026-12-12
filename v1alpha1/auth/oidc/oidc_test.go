@@ -174,14 +174,14 @@ func accessToken(t *testing.T, iss *issuer, key *rsa.PrivateKey, edit func(map[s
 	return sign(t, key, "at+jwt", claims)
 }
 
-// TestOptions pins the defaults, and that nil keeps each: tunnel.pizza as the
+// TestOptions pins the defaults, and that nil keeps each: tunneld.to as the
 // issuer, a client with a timeout, the wall clock, a logger.
 func TestOptions(t *testing.T) {
 	for name, o := range map[string]*OidcImpl{
 		"none":    New(),
 		"all nil": New(WithIssuer(nil), WithHTTPClient(nil), WithClock(nil), WithLog(nil)),
 	} {
-		if o.issuer() != "https://tunnel.pizza/" || o.http == nil || o.http.Timeout != 10*time.Second || o.now == nil || o.log == nil {
+		if o.issuer() != "https://tunneld.to/" || o.http == nil || o.http.Timeout != 10*time.Second || o.now == nil || o.log == nil {
 			t.Errorf("%s: issuer %q, client %v, clock %v, log %v", name, o.issuer(), o.http, o.now != nil, o.log != nil)
 		}
 	}
@@ -267,7 +267,7 @@ func TestVerifyAccessClaims(t *testing.T) {
 	iss := newIssuer(t)
 	o := against(iss)
 	tok := accessToken(t, iss, testKey(), func(c map[string]any) {
-		c["client_id"] = "https://tunnel.pizza"
+		c["client_id"] = "https://tunneld.to"
 		c["scope"] = "tunnel:token"
 		c["act"] = map[string]any{"sub": "https://claude.ai/oauth/claude-code-client-metadata"}
 		c["code_jti"] = "grant-1"
@@ -276,7 +276,7 @@ func TestVerifyAccessClaims(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Subject != "github:1" || c.ClientID != "https://tunnel.pizza" || c.Scope != "tunnel:token" ||
+	if c.Subject != "github:1" || c.ClientID != "https://tunneld.to" || c.Scope != "tunnel:token" ||
 		c.Actor != "https://claude.ai/oauth/claude-code-client-metadata" || c.Grant != "grant-1" {
 		t.Errorf("claims %+v", c)
 	}

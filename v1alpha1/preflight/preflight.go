@@ -141,9 +141,6 @@ func New(provider, version string) *Preflight {
 	prober := probe.New()
 	configs := prober.TLSConfigs()
 	bridges := []string{"wss://" + provider + probe.BridgePath}
-	if bridges[0] != probe.DefaultBridge {
-		bridges = append(bridges, probe.DefaultBridge)
-	}
 	return &Preflight{
 		provider: provider,
 		bridges:  bridges,

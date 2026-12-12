@@ -8,7 +8,7 @@
 <!-- No Referer from anything this page loads or opens. The hostname is the
      tunnel's only credential, and a Referer carries it: the browser default,
      strict-origin-when-cross-origin, still hands the origin to another site.
-     The frame's build line links to tunnel.pizza on every shared terminal,
+     The frame's build line links to the provider on every shared terminal,
      and a program's output can print a link to anywhere. linkHandler below
      opens with noreferrer as well; this makes it the page's rule and not one
      call's. The CDN tags already say no-referrer each, so they load as they
@@ -193,7 +193,7 @@
   // origin that printed its own OSC 8 could otherwise hand itself a handle on
   // this window. noreferrer because a Referer would carry this page's
   // hostname, the tunnel's only credential, to whatever site the link names —
-  // tunnel.pizza itself, for the name in the frame's build line. The feature
+  // the provider itself, for the name in the frame's build line. The feature
   // makes the new tab's request with no Referer whatever the page's policy
   // says, and implies noopener besides.
   const sameHost = (uri) => { try { return new URL(uri).host === location.host; } catch { return false; } };

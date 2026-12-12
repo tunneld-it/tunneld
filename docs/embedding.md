@@ -82,10 +82,9 @@ func NewOrigin(u *url.URL) Origin           // u as an origin: its scheme, provi
 // The builder's options. Each seeds a flag's default, so argv still wins.
 func WithName(name string) Option                  // command name; default "tunneld"
 func WithOrigin(origins ...string) Option          // origins, in order; appends across options
-func WithProvider(host string) Option              // quick-tunnel host; default tunnel.pizza
+func WithProvider(host string) Option              // provider host; default tunneld.to
 func WithCacheDir(dir string) Option               // cache specs, and the hooks' command records, here instead of the user's cache directory; beats TUNNELD_CACHE_DIR
 func WithLogLevel(level string) Option             // debug|info|warn|error on stderr
-func WithIdentityProviders(names ...string) Option // where to look for a mint credential; default github
 func WithOpen(open bool) Option                    // force the browser decision; unset means derived
 func WithMultiview(multiview bool) Option          // frame the origins together; default true
 func WithQR(qr bool) Option                        // the address as a QR code on stderr; default false
@@ -99,7 +98,7 @@ There are no fluent setters: every knob is an option passed to `New`, and
 shape changes `New().WithURL(u).Build()` to `New(WithOrigin(u)).Command()`.
 
 `BuilderImpl` also takes `WithCache`, `WithDisplay`, `WithAttacher`,
-`WithRouter`, `WithConsole`, `WithIdentity`, `WithMotd`, `WithAuth`, `WithHooks` and `WithRun`, which swap the collaborators the
+`WithRouter`, `WithConsole`, `WithMotd`, `WithAuth`, `WithHooks` and `WithRun`, which swap the collaborators the
 tunnel run composes, and `WithTunnelFactory`, which replaces `libtunnel.From`
 as how a spec becomes a tunnel — `WithCache(nil)` being how an embedder turns
 caching off, and what `--no-cache` leaves a run in. They are a contributor's
@@ -173,7 +172,6 @@ var ErrInvalidLogLevel = errors.New("invalid log level")
 var ErrNotReady        = errors.New("tunnel did not become ready")
 var ErrNoDocker        = errors.New("docker daemon unreachable")
 var ErrRunning         = errors.New("already running")
-var ErrUnknownIdentity = errors.New("unknown identity provider")
 
 // match with errors.As: Code is the exit status, Err the cause when there is
 // one (ErrRunning, with Code RunningCode)
@@ -190,9 +188,8 @@ const ProviderEnv          = "TUNNELD_PROVIDER"
 const NoCacheEnv           = "TUNNELD_NO_CACHE"
 const MultiviewEnv         = "TUNNELD_MULTIVIEW"
 const HTTPOriginEnv        = "HTTP_ORIGIN" // set for the programs a run starts
-const IdentityProvidersEnv = "TUNNELD_IDENTITY_PROVIDERS"
 const CommandName          = "tunneld"
-const DefaultProvider      = "tunnel.pizza"
+const DefaultProvider      = "tunneld.to"
 const DefaultMultiview     = true
 const DefaultIdentityProviders = "github"
 const AttachScheme   = "attach"  // attach://dockerd/<container>

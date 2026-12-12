@@ -18,13 +18,13 @@ func TestProxyEnv(t *testing.T) {
 		hint    string
 		missing string
 	}{
-		{"none", nil, false, "none: tunnel.pizza:443 goes direct", "", ""},
+		{"none", nil, false, "none: tunneld.to:443 goes direct", "", ""},
 		{"through a proxy, its password left out",
 			map[string]string{"HTTPS_PROXY": "http://user:secret@proxy.internal:3128"},
 			false, "goes through http://user@proxy.internal:3128", "", "secret"},
 		{"exempted by NO_PROXY",
-			map[string]string{"HTTPS_PROXY": "http://proxy.internal:3128", "NO_PROXY": "tunnel.pizza"},
-			false, "NO_PROXY exempts tunnel.pizza", "", ""},
+			map[string]string{"HTTPS_PROXY": "http://proxy.internal:3128", "NO_PROXY": "tunneld.to"},
+			false, "NO_PROXY exempts tunneld.to", "", ""},
 		{"HTTP_PROXY alone leaves HTTPS direct",
 			map[string]string{"HTTP_PROXY": "http://proxy.internal:3128"},
 			true, "goes direct", "set HTTPS_PROXY too", ""},
@@ -43,7 +43,7 @@ func TestProxyEnv(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			p := &Preflight{provider: "tunnel.pizza", getenv: func(k string) string { return tc.env[k] }}
+			p := &Preflight{provider: "tunneld.to", getenv: func(k string) string { return tc.env[k] }}
 			c := p.proxyEnv()
 			if !c.OK || c.Warn != tc.warn {
 				t.Errorf("ok=%v warn=%v, want ok, warn=%v (%s / %s)", c.OK, c.Warn, tc.warn, c.Detail, c.Hint)
@@ -126,23 +126,23 @@ func TestInterception(t *testing.T) {
 
 	// The same address asked to be a name its certificate does not cover is
 	// a resolver answering in that name's place.
-	c := p.interception(context.Background(), "tunnel.pizza", []string{"127.0.0.1"}, false)
+	c := p.interception(context.Background(), "tunneld.to", []string{"127.0.0.1"}, false)
 	if c.OK || !strings.Contains(c.Hint, "rewrites DNS") {
 		t.Errorf("an address that cannot prove the name: ok=%v %q / %q", c.OK, c.Detail, c.Hint)
 	}
 
 	p.private = bogon
-	c = p.interception(context.Background(), "tunnel.pizza", []string{"10.0.0.1"}, false)
+	c = p.interception(context.Background(), "tunneld.to", []string{"10.0.0.1"}, false)
 	if c.OK || !strings.Contains(c.Detail, "a private address") {
 		t.Errorf("a private address: ok=%v %q", c.OK, c.Detail)
 	}
 
-	if c := p.interception(context.Background(), "tunnel.pizza", []string{"203.0.113.9"}, true); !c.OK || !strings.Contains(c.Detail, "the proxy resolves") {
+	if c := p.interception(context.Background(), "tunneld.to", []string{"203.0.113.9"}, true); !c.OK || !strings.Contains(c.Detail, "the proxy resolves") {
 		t.Errorf("through a proxy: ok=%v %q", c.OK, c.Detail)
 	}
 
 	// Unknown is a failure: nothing to check, or nothing answering to check.
-	if c := p.interception(context.Background(), "tunnel.pizza", nil, false); c.OK {
+	if c := p.interception(context.Background(), "tunneld.to", nil, false); c.OK {
 		t.Errorf("no answer from the system resolver: ok=%v %q", c.OK, c.Detail)
 	}
 	p.provider = "example.com:1"

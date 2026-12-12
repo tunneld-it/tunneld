@@ -565,7 +565,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 		ltv1.HostnameEnv:             "brave-otter.tunneld.domain",
 		"PWD":                        "/work/project",
 		"TUNNELD_LOG":                "debug",
-		"TUNNELD_PROVIDER":           "tunnel.pizza",
+		"TUNNELD_PROVIDER":           "tunneld.to",
 		"TUNNELD_MULTIVIEW":          "true",
 		"TUNNELD_IDENTITY_PROVIDERS": "github",
 		"TUNNELD_EMPTY":              "",
@@ -583,7 +583,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 		"PWD='/work/project'",
 		"TUNNELD_ORIGINS='http://localhost:3000'",
 		"TUNNELD_LOG='debug'",
-		"TUNNELD_PROVIDER='tunnel.pizza'",
+		"TUNNELD_PROVIDER='tunneld.to'",
 		"TUNNELD_MULTIVIEW='true'",
 		"TUNNELD_IDENTITY_PROVIDERS='github'",
 	} {
@@ -936,7 +936,7 @@ func TestInMemoryCache(t *testing.T) {
 	}
 }
 
-// TestETag pins the read-then-write guard tunnel.pizza's sync relies on: GET
+// TestETag pins the read-then-write guard a provider's sync relies on: GET
 // names the file, a PATCH naming another one is a 412 that applies nothing,
 // so a sync that lost a race with a respec cannot send the old credential
 // back.

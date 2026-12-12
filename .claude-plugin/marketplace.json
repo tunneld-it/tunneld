@@ -1,6 +1,6 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-marketplace.json",
-  "name": "tunnel-pizza",
+  "name": "tunneld",
   "description": "Slice and share your machine: a port, a shell, or your whole workspace.",
   "owner": {
     "name": "Scaffoldly",
@@ -27,7 +27,6 @@
         "coding-agent",
         "claude-code",
         "dev-server",
-        "tunnel-pizza",
         "tunneld"
       ],
       "author": {
@@ -41,7 +40,7 @@
         "url": "https://github.com/tunneld-it/tunneld.git",
         "path": "claude-plugin"
       },
-      "homepage": "https://tunnel.pizza",
+      "homepage": "https://tunneld.it",
       "repository": "https://github.com/tunneld-it/tunneld"
     }
   ]

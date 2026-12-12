@@ -118,7 +118,7 @@ func (m *MotdImpl) Messages() []Message {
 }
 
 // alertLine matches a GitHub-style alert marker, with the rest of its line
-// captured in group 2: tunnel.pizza writes the message's first sentence on
+// captured in group 2: a provider may write the message's first sentence on
 // the marker's own line ("> [!warning] This tunnel is publicly accessible."),
 // while GitHub's own form leaves the marker alone on its line. Both are read
 // the same way; parse below folds a non-empty group 2 back into the body as

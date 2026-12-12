@@ -12,13 +12,13 @@ import (
 // the same line when it finishes.
 func TestPrinterStartsALineAndEndsItLater(t *testing.T) {
 	var out bytes.Buffer
-	p := newPrinter(&out, "tunnel.pizza")
+	p := newPrinter(&out, "tunneld.to")
 	p.start("Edge", "HTTP/2")
 	started := out.String()
 	if !strings.HasSuffix(started, "  HTTP/2"+strings.Repeat(" ", p.width-len("HTTP/2")+2)) || strings.HasSuffix(started, "\n") {
 		t.Fatalf("after start: %q, want the name and no newline", started)
 	}
-	if !strings.Contains(started, "\nEdge  https://tunnel.pizza/ping, port 7844, or the relay on 443\n") {
+	if !strings.Contains(started, "\nEdge  https://tunneld.to/ping, port 7844, or the relay on 443\n") {
 		t.Errorf("no heading before the first check of a category: %q", started)
 	}
 	p.end(Check{OK: false, Detail: "context deadline exceeded", Hint: "allow TCP 7844"})
@@ -40,7 +40,7 @@ func TestPrinterMarks(t *testing.T) {
 		{Check{OK: true, Detail: "fine", Hint: "unused"}, "✓", false},
 	} {
 		var out bytes.Buffer
-		p := newPrinter(&out, "tunnel.pizza")
+		p := newPrinter(&out, "tunneld.to")
 		p.start("DNS", "x")
 		p.end(tc.check)
 		line := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
@@ -69,7 +69,7 @@ func TestPrinterMarksAnInformationalFailureApart(t *testing.T) {
 		{false, "\x1b[33m✗\x1b[0m"},
 	} {
 		var out bytes.Buffer
-		p := newPrinter(&out, "tunnel.pizza")
+		p := newPrinter(&out, "tunneld.to")
 		p.paint.on = true
 		p.start("DNS", "x")
 		p.end(Check{Decides: tc.decides, Detail: "broken"})

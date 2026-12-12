@@ -193,7 +193,7 @@ func TestServeAcceptsAForwardedHost(t *testing.T) {
 	defer srv.Close()
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
 	req, _ := http.NewRequest("POST", srv.URL, strings.NewReader(body))
-	req.Host = "abc.tunnel.pizza"
+	req.Host = "abc.tunneld.to"
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	resp, err := http.DefaultClient.Do(req)

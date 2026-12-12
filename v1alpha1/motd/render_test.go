@@ -72,12 +72,12 @@ func TestLines(t *testing.T) {
 		t.Errorf("wide row = %q has width %d, want at most 12", row, w)
 	}
 
-	linked := learned(t, "> [!warning]\n> This tunnel is **public**. [manage](https://tunnel.pizza/cnuss?utm_source=x)")
+	linked := learned(t, "> [!warning]\n> This tunnel is **public**. [manage](https://tunneld.to/cnuss?utm_source=x)")
 	raw := linked.Lines(80)[0]
 	if got := osc.ReplaceAllString(sgr.ReplaceAllString(raw, ""), ""); got != "WARNING This tunnel is public. manage" {
 		t.Errorf("row = %q, want the message's text with the link as its text", got)
 	}
-	if want := ansi.SetHyperlink("https://tunnel.pizza/cnuss?utm_source=x") + "manage" + ansi.ResetHyperlink(); !strings.Contains(raw, want) {
+	if want := ansi.SetHyperlink("https://tunneld.to/cnuss?utm_source=x") + "manage" + ansi.ResetHyperlink(); !strings.Contains(raw, want) {
 		t.Errorf("row = %q, want the link's text wrapped in an OSC 8 hyperlink to its destination", raw)
 	}
 	// Cut inside the link's text: the row still closes the link, or it
@@ -119,7 +119,7 @@ func TestContrast(t *testing.T) {
 // message is escaped rather than served, links open in a new tab, and a
 // non-markdown message is escaped text.
 func TestHTML(t *testing.T) {
-	m := learned(t, "> [!warning]\n> Be **careful** <script>alert(1)</script> and see [docs](https://tunnel.pizza/docs).")
+	m := learned(t, "> [!warning]\n> Be **careful** <script>alert(1)</script> and see [docs](https://tunneld.to/docs).")
 	r := m.HTML()
 	if len(r) != 1 || r[0].Severity != SeverityWarning {
 		t.Fatalf("HTML() = %+v, want one warning", r)
@@ -128,7 +128,7 @@ func TestHTML(t *testing.T) {
 		t.Errorf("Label = %q, want the severity as its heading, WARNING", r[0].Label)
 	}
 	h := string(r[0].HTML)
-	for _, want := range []string{"<strong>careful</strong>", "&lt;script&gt;", `href="https://tunnel.pizza/docs"`, `target="_blank"`, `rel="noopener noreferrer"`} {
+	for _, want := range []string{"<strong>careful</strong>", "&lt;script&gt;", `href="https://tunneld.to/docs"`, `target="_blank"`, `rel="noopener noreferrer"`} {
 		if !strings.Contains(h, want) {
 			t.Errorf("HTML = %q, want it to contain %q", h, want)
 		}

@@ -387,8 +387,8 @@ func (*DisplayImpl) URL(enabled bool, public *url.URL, origins v1.Origins) strin
 // straight into a camera; this one is text, and text gets passed on first
 // (pasted into a message, copied into a reply by a model), where a cell can
 // come out wrong, and the code has to absorb what does. M recovers about 15%
-// of the code where L recovers 7%, and costs nothing for an address
-// tunnel.pizza mints: 34 to 37 characters are version 3 at either level, 37
+// of the code where L recovers 7%, and costs nothing for an address of 34 to
+// 37 characters: those are version 3 at either level, 37
 // cells by 19 rows. Measured with jsQR on a 36-character address, 300 copies
 // with cells changed at random: with ten changed, L read 29% and M 49%; with
 // sixteen, L read 1% and M 34%.

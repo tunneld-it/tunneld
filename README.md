@@ -89,17 +89,16 @@ node to.
 
 ### Claude Code
 
-The tunneld plugin puts your tunnels in front of Claude as MCP tools: it
-lists them, runs commands in a tunnel's terminal, and reads its screen. Add
-tunnel.pizza's marketplace once, install it, then sign in to tunnel.pizza:
+The tunneld plugin runs tunneld as an MCP server for Claude, which then serves
+your origins and drives a tunnel's terminal. Add this repository's marketplace
+once, then install it:
 
 ```sh
-claude plugin marketplace add https://tunnel.pizza
-claude plugin install tunneld@tunnel-pizza
-claude mcp login plugin:tunneld:tunnel-pizza
+claude plugin marketplace add tunneld-it/tunneld
+claude plugin install tunneld@tunneld
 ```
 
-To get new releases automatically, open `/plugin`, choose the tunnel-pizza
+To get new releases automatically, open `/plugin`, choose the tunneld
 marketplace, and turn on auto-update.
 
 ## What you see
@@ -204,12 +203,6 @@ and for a terminal that means a shell on your machine. Hostnames are random
 and hard to guess, but send one the way you'd send a password, and press
 Ctrl+C when you're done.
 
-If you're signed in to the GitHub CLI, the mint says who's asking, and you can
-see your tunnels at `https://tunnel.pizza/<your-login>` once you sign in there.
-In a Claude Code workspace, it sends the workspace's own credential instead
-when there's no GitHub one. `--identity-providers=` sends nothing. See
-[Identity](./docs/reference.md#identity).
-
 ## Configuration
 
 Flags go before the origins, the way `docker run`'s go before the image. Every
@@ -219,13 +212,12 @@ flag has a `TUNNELD_*` environment variable, and the flag wins.
 | --- | --- | --- |
 | `--no-cache` | `TUNNELD_NO_CACHE` | A fresh address every run. |
 | `--multiview=false` | `TUNNELD_MULTIVIEW` | No panel; each origin keeps only its own `?n` address. |
-| `--identity-providers=` | `TUNNELD_IDENTITY_PROVIDERS` | Mint anonymously. |
 | `--qr` | `TUNNELD_QR` | Print your address as a QR code too, and open no tab. Scan it with your phone. |
 | `-s` | `TUNNELD_SILENT` | Print only your address, once the tunnel is up, for a script: `read -r url < <(tunneld -s :3000)`. |
 | `-d` | `TUNNELD_DETACH` | Run in the background and give the prompt back once the address is out. See [In the background](#in-the-background). |
 | `-l` | `TUNNELD_LIST` | List every run on this machine; with `-s`, as JSON. |
 | `--log-level debug` | `TUNNELD_LOG` | Log to stderr. Silent by default. |
-| `--provider <host>` | `TUNNELD_PROVIDER` | Mint against another provider. Default `tunnel.pizza`. |
+| `--provider <host>` | `TUNNELD_PROVIDER` | Mint against another provider. Default `tunneld.to`. |
 | *(the arguments)* | `TUNNELD_ORIGINS` | Origins, comma-separated. |
 | — | `TUNNELD_WWW_AUTHENTICATE` | Password-protect the tunnel, or let in only the people it lists (Single Sign-On). Environment only: a command line is readable by every user. See [Protection](./docs/reference.md#protection). |
 
@@ -260,14 +252,13 @@ origins, `'claude "next dev"'` for one. See [The npm launcher](./docs/reference.
 
 ## How it works
 
-tunneld is the command-line client for [tunnel.pizza](https://tunnel.pizza).
-It asks tunnel.pizza for a Cloudflare Tunnel and a hostname, then runs the
-tunnel in-process through [libtunnel](https://github.com/cnuss/libtunnel), so
-there is no `cloudflared` to install. Your traffic goes between Cloudflare's
-edge and your machine, not through tunnel.pizza, which is only the control
-plane. The one exception is a network that blocks the edge's port 7844: there
-the connection goes through tunnel.pizza's relay, which forwards the encrypted
-bytes without reading them.
+tunneld is the command-line client for [tunneld.it](https://tunneld.it). It
+asks tunneld.to for a tunnel and a hostname, then runs the tunnel in-process
+through [libtunnel](https://github.com/cnuss/libtunnel), so there is nothing
+else to install. Your machine holds a WebSocket open to tunneld.it's relay, on
+HTTPS port 443. The relay answers HTTPS for your hostname and sends each
+request down that WebSocket to your machine, so it sees the requests it
+carries.
 
 ## Use it from Go
 

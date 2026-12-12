@@ -58,9 +58,7 @@ type RunImpl struct {
 	spec string
 	// tunnel is how a spec becomes a tunnel: libtunnel.From, or a fake.
 	tunnel func(spec string) libtunnel.TunnelV1
-	// token finds the mint's credential, "" for an anonymous mint;
 	// userAgent says which tunneld is asking.
-	token     func(context.Context) string
 	userAgent string
 	// local is the one address the tunnel forwards to: the router's.
 	local *url.URL
@@ -119,7 +117,7 @@ type RunImpl struct {
 // allowed, an auth with nothing set (public), and nothing else — the builder
 // hands over the rest with each call.
 func New(opts ...Option) *RunImpl {
-	return v1.Apply(&RunImpl{token: anonymous, log: discard, spinner: true, auth: auth.New()}, opts...)
+	return v1.Apply(&RunImpl{log: discard, spinner: true, auth: auth.New()}, opts...)
 }
 
 // WithSpec sets the spec the tunnel is minted from; "" mints fresh.
@@ -133,19 +131,6 @@ func WithTunnel(from func(spec string) libtunnel.TunnelV1) Option {
 // WithReadyOnConnect takes a tunnel as up once an edge connection registers,
 // rather than once its public address answers from here.
 func WithReadyOnConnect(on bool) Option { return func(r *RunImpl) { r.readyOnConnect = on } }
-
-// WithToken sets how the mint finds its credential, asked at each mint; ""
-// mints anonymously. Nil leaves it as it was.
-func WithToken(token func(context.Context) string) Option {
-	return func(r *RunImpl) {
-		if token != nil {
-			r.token = token
-		}
-	}
-}
-
-// anonymous is the credential of a mint that carries none.
-func anonymous(context.Context) string { return "" }
 
 // WithLifecycle is the run's stage, told where the run is: its first mint
 // waits for Started, and everything else the run stands up, the router and
@@ -350,7 +335,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 // else alongside — and hands it back before it is up: up is what waits for
 // that. connected closes once an edge connection has registered.
 func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, <-chan struct{}, context.CancelFunc) {
-	log, token, local := r.log, r.token, r.local
+	log, local := r.log, r.local
 
 	// Events: the tunnel's lifecycle, logged. Nothing is decided here any
 	// more. A tunnel the edge has disowned is ended by libtunnel itself — its
@@ -380,7 +365,6 @@ func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, <-
 	// this tunnel and nothing else.
 	tctx, stop := context.WithCancel(ctx)
 	tun := r.tunnel(spec).
-		WithToken(token(ctx)).
 		// Which tunneld is asking, ahead of the libtunnel comment the mint
 		// adds after it. Always tunneld's, under whatever name an embedding
 		// program mounts the command as: it is this code minting.

@@ -373,8 +373,8 @@ jobs:
 
   # The Claude Code plugin (claude-plugin/) and the repo's marketplace
   # (.claude-plugin/), held to Claude Code's own validator, which exits
-  # non-zero on an invalid manifest. Both marketplaces, the repo's and
-  # tunnel.pizza's, install the plugin from main. Pinned, so a validator
+  # non-zero on an invalid manifest. The repo's marketplace installs the
+  # plugin from main. Pinned, so a validator
   # release cannot fail a run by itself.
   plugin:
     runs-on: ubuntu-latest

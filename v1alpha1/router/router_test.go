@@ -875,7 +875,7 @@ func TestRouteAnswersForAnOriginNothingListensOn(t *testing.T) {
 		for _, want := range []string{
 			`<meta name="robots" content="noindex, nofollow">`,
 			`<meta name="referrer" content="no-referrer">`,
-			`<a href="https://tunnel.pizza/?utm_source=tunneld&amp;utm_medium=unreachable" target="_blank" rel="noopener noreferrer">`,
+			`<a href="https://tunneld.to/?utm_source=tunneld&amp;utm_medium=unreachable" target="_blank" rel="noopener noreferrer">`,
 		} {
 			if !strings.Contains(page, want) {
 				t.Errorf("page does not carry %s", want)
@@ -1158,7 +1158,7 @@ func TestUnreachableCreditsTheProvider(t *testing.T) {
 	req.Header.Set("Accept", "text/html")
 	req.Header.Set("Sec-Fetch-Dest", "document")
 	_, body := get(t, http.DefaultClient, req)
-	if !strings.Contains(body, `<a href="https://tunneld.it/?utm_source=tunneld&amp;utm_medium=unreachable"`) || strings.Contains(body, "tunnel.pizza") {
+	if !strings.Contains(body, `<a href="https://tunneld.it/?utm_source=tunneld&amp;utm_medium=unreachable"`) || strings.Contains(body, "tunneld.to") {
 		t.Errorf("page credits:\n%s\nwant https://tunneld.it/ and no other provider", body)
 	}
 }
@@ -1837,7 +1837,7 @@ func TestAuthenticateHeader(t *testing.T) {
 func TestAuth(t *testing.T) {
 	secret := []byte("s3cr3t")
 	r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}))
-	env := controlOf(t, r, ".env", WithAuth(authOf{}), WithOrigin(func() string { return "https://tunnel.pizza" }))
+	env := controlOf(t, r, ".env", WithAuth(authOf{}), WithOrigin(func() string { return "https://tunneld.to" }))
 	base := strings.TrimSuffix(env, "/_tunneld/.env")
 
 	if resp, _ := ask(t, "GET", base+"/app", ""); resp.StatusCode != 401 {
@@ -1885,8 +1885,8 @@ func TestAuth(t *testing.T) {
 		resp, _ := get(t, http.DefaultClient, req)
 		return resp
 	}
-	ok := preflight("https://tunnel.pizza", "/_tunneld/.env")
-	if ok.StatusCode != 204 || ok.Header.Get("Access-Control-Allow-Origin") != "https://tunnel.pizza" ||
+	ok := preflight("https://tunneld.to", "/_tunneld/.env")
+	if ok.StatusCode != 204 || ok.Header.Get("Access-Control-Allow-Origin") != "https://tunneld.to" ||
 		!strings.Contains(ok.Header.Get("Access-Control-Allow-Methods"), "PATCH") ||
 		!strings.Contains(ok.Header.Get("Access-Control-Allow-Headers"), "authorization") ||
 		ok.Header.Get("Access-Control-Allow-Credentials") != "" || ok.Header.Get("Vary") != "Origin" {
@@ -1901,11 +1901,11 @@ func TestAuth(t *testing.T) {
 	if bare, _ := ask(t, "OPTIONS", env, ""); bare.StatusCode != 401 {
 		t.Errorf("OPTIONS with no Access-Control-Request-Method = %d, want 401", bare.StatusCode)
 	}
-	if ping := preflight("https://tunnel.pizza", "/_tunneld/ping"); ping.Header.Get("Access-Control-Allow-Origin") != "" {
+	if ping := preflight("https://tunneld.to", "/_tunneld/ping"); ping.Header.Get("Access-Control-Allow-Origin") != "" {
 		t.Error("CORS answered on a path other than .env and token")
 	}
-	if tok := preflight("https://tunnel.pizza", "/_tunneld/token"); tok.StatusCode != 204 ||
-		tok.Header.Get("Access-Control-Allow-Origin") != "https://tunnel.pizza" ||
+	if tok := preflight("https://tunneld.to", "/_tunneld/token"); tok.StatusCode != 204 ||
+		tok.Header.Get("Access-Control-Allow-Origin") != "https://tunneld.to" ||
 		!strings.Contains(tok.Header.Get("Access-Control-Allow-Methods"), "POST") {
 		t.Errorf("preflight for token: %d %v", tok.StatusCode, tok.Header)
 	}
@@ -1918,10 +1918,10 @@ func TestAuth(t *testing.T) {
 	}
 	// Every answer to a PATCH from the provider's origin, a 401 included.
 	req, _ := http.NewRequest("PATCH", env, nil)
-	req.Header.Set("Origin", "https://tunnel.pizza")
+	req.Header.Set("Origin", "https://tunneld.to")
 	req.Header.Set("Authorization", "Bearer nope")
 	resp, _ = get(t, http.DefaultClient, req)
-	if resp.StatusCode != 401 || resp.Header.Get("Access-Control-Allow-Origin") != "https://tunnel.pizza" ||
+	if resp.StatusCode != 401 || resp.Header.Get("Access-Control-Allow-Origin") != "https://tunneld.to" ||
 		!strings.Contains(resp.Header.Get("Access-Control-Expose-Headers"), "Retry-After") ||
 		!strings.Contains(resp.Header.Get("Access-Control-Expose-Headers"), v1.AuthenticateHeader) {
 		t.Errorf("401 to the provider's PATCH: %v", resp.Header)
@@ -1932,11 +1932,11 @@ func TestAuth(t *testing.T) {
 // host, the scheme and host of one that names a scheme, the default for none.
 func TestProviderOrigin(t *testing.T) {
 	for in, want := range map[string]string{
-		"":                                    "https://" + v1.DefaultProvider,
-		"tunnel.pizza":                        "https://tunnel.pizza",
-		"localhost:3000":                      "https://localhost:3000",
-		"http://localhost:3000/tunnel":        "http://localhost:3000",
-		"https://staging.tunnel.pizza/tunnel": "https://staging.tunnel.pizza",
+		"":                                  "https://" + v1.DefaultProvider,
+		"tunneld.to":                        "https://tunneld.to",
+		"localhost:3000":                    "https://localhost:3000",
+		"http://localhost:3000/tunnel":      "http://localhost:3000",
+		"https://staging.tunneld.to/tunnel": "https://staging.tunneld.to",
 	} {
 		if got := ProviderOrigin(in); got != want {
 			t.Errorf("ProviderOrigin(%q) = %q, want %q", in, got, want)
@@ -2368,7 +2368,7 @@ func TestResourceMetadataFallback(t *testing.T) {
 			if tunneld != tc.tunneld {
 				t.Errorf("answered by tunneld = %v, want %v (headers %v)", tunneld, tc.tunneld, resp.Header)
 			}
-			if tc.tunneld && tc.method == "GET" && !strings.Contains(string(body), `"authorization_servers":["https://tunnel.pizza/"]`) {
+			if tc.tunneld && tc.method == "GET" && !strings.Contains(string(body), `"authorization_servers":["https://tunneld.to/"]`) {
 				t.Errorf("metadata = %s, want tunneld's", body)
 			}
 		})

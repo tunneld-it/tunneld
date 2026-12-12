@@ -103,9 +103,10 @@ type OidcImpl struct {
 
 var _ Oidc = (*OidcImpl)(nil)
 
-// New returns an OidcImpl asking tunnel.pizza, with a 10 s client, the wall
-// clock and a logger that discards. The client verifies against the trust set
-// the mint uses, so a host with no CA store of its own still verifies tokens.
+// New returns an OidcImpl asking the default provider, with a 10 s client, the
+// wall clock and a logger that discards. The client verifies against the trust
+// set the mint uses, so a host with no CA store of its own still verifies
+// tokens.
 func New(opts ...Option) *OidcImpl {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
 	transport.TLSClientConfig = &tls.Config{RootCAs: trust.Pool()}
