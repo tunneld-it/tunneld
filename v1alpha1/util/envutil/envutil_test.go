@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
 
 // TestEnviron pins the environment a program starts from: tunneld's own,
@@ -18,22 +18,22 @@ import (
 // which is no secret, stays.
 func TestEnviron(t *testing.T) {
 	t.Setenv(v1.WWWAuthenticateEnv, "Basic pw=x")
-	t.Setenv(ltv1.TokenEnv, "a.mint.token")
-	t.Setenv(ltv1.SpecEnv, `{"backend":"cloudflare"}`)
-	t.Setenv(ltv1.HostnameEnv, "0t8qsb6pq3.tunneld.domain")
+	t.Setenv(tunnel.TokenEnv, "a.mint.token")
+	t.Setenv(tunnel.SpecEnv, `{"backend":"cloudflare"}`)
+	t.Setenv(tunnel.HostnameEnv, "0t8qsb6pq3.tunneld.domain")
 	t.Setenv(v1.HooksAddrEnv, ":32768")
 	t.Setenv(v1.RecordIDEnv, "rec-1")
-	t.Setenv(ltv1.CloudflareRecordIDEnv, "rec-1")
+	t.Setenv(tunnel.RecordIDEnv, "rec-1")
 	t.Setenv("TUNNELD_ENV_FIXTURE", "kept")
 	got := Environ()
-	for _, want := range []string{"TUNNELD_ENV_FIXTURE=kept", ltv1.HostnameEnv + "=0t8qsb6pq3.tunneld.domain"} {
+	for _, want := range []string{"TUNNELD_ENV_FIXTURE=kept", tunnel.HostnameEnv + "=0t8qsb6pq3.tunneld.domain"} {
 		if !slices.Contains(got, want) {
 			t.Errorf("Environ() lost %q: %q", want, got)
 		}
 	}
 	for _, kv := range got {
-		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) ||
-			strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, ltv1.CloudflareRecordIDEnv) || name == v1.HooksAddrEnv {
+		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) || strings.EqualFold(name, tunnel.SpecEnv) ||
+			strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, tunnel.RecordIDEnv) || name == v1.HooksAddrEnv {
 			t.Errorf("Environ() kept %q", kv)
 		}
 	}
@@ -54,8 +54,8 @@ func TestEnviron(t *testing.T) {
 func TestTerminalEnviron(t *testing.T) {
 	t.Setenv(v1.ProviderEnv, "prov")
 	t.Setenv(v1.RecordIDEnv, "rec")
-	t.Setenv(ltv1.HostnameEnv, "host")
-	t.Setenv(ltv1.CloudflareMintWaitEnv, "0")
+	t.Setenv(tunnel.HostnameEnv, "host")
+	t.Setenv("LIBTUNNEL_ENV_FIXTURE", "0")
 	t.Setenv(v1.SpecPathEnv, "/spec.env")
 	t.Setenv("TUNNELD_ENV_FIXTURE", "x")
 	t.Setenv("APP_ENV_FIXTURE", "kept")
@@ -65,19 +65,19 @@ func TestTerminalEnviron(t *testing.T) {
 			t.Errorf("TerminalEnviron() lost %q", want)
 		}
 	}
-	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, ltv1.HostnameEnv, ltv1.CloudflareMintWaitEnv, "TUNNELD_ENV_FIXTURE"} {
+	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
 		if strings.Contains(terminal, name+"=") {
 			t.Errorf("TerminalEnviron() kept %s", name)
 		}
 	}
 	programs := strings.Join(Environ(), "\n")
-	for _, want := range []string{v1.ProviderEnv + "=prov", ltv1.HostnameEnv + "=host"} {
+	for _, want := range []string{v1.ProviderEnv + "=prov", tunnel.HostnameEnv + "=host"} {
 		if !strings.Contains(programs, want) {
 			t.Errorf("Environ() lost %q, which only a terminal leaves out", want)
 		}
 	}
 	hidden := TerminalHidden()
-	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, ltv1.HostnameEnv, ltv1.CloudflareMintWaitEnv, "TUNNELD_ENV_FIXTURE"} {
+	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
 		if !slices.Contains(hidden, name) {
 			t.Errorf("TerminalHidden() = %q, missing %s", hidden, name)
 		}
@@ -103,17 +103,16 @@ func TestHide(t *testing.T) {
 }
 
 // TestApplyRecordID pins TUNNELD_RECORD_ID's short circuit: set, the record
-// is libtunnel's, the cache is off, the mint waits for no DNS, and the tunnel
-// is up at its first connection; unset, none of them is touched.
+// is the engine's and the cache is off; unset, neither is touched.
 func TestApplyRecordID(t *testing.T) {
 	for _, record := range []string{"rec-1", ""} {
 		t.Run("record "+record, func(t *testing.T) {
 			t.Setenv(v1.RecordIDEnv, record)
-			for _, name := range []string{ltv1.CloudflareRecordIDEnv, v1.NoCacheEnv, ltv1.CloudflareMintWaitEnv, v1.ReadyOnConnectEnv} {
+			for _, name := range []string{tunnel.RecordIDEnv, v1.NoCacheEnv} {
 				t.Setenv(name, "")
 			}
 			ApplyRecordID()
-			want := map[string]string{ltv1.CloudflareRecordIDEnv: record, v1.NoCacheEnv: "1", ltv1.CloudflareMintWaitEnv: "0", v1.ReadyOnConnectEnv: "true"}
+			want := map[string]string{tunnel.RecordIDEnv: record, v1.NoCacheEnv: "1"}
 			for name, value := range want {
 				if record == "" {
 					value = ""

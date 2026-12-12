@@ -11,7 +11,6 @@ import (
 	"time"
 	"unicode/utf8"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	v1types "github.com/tunnel-pizza/tunneld/v1/types"
@@ -19,6 +18,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -230,7 +230,7 @@ func (c Context) Machine() v1types.Machine {
 	}
 	pid, _ := strconv.Atoi(c.Cache.Get("PID"))
 	return v1types.Machine{
-		Tunnel:   c.Cache.Get(ltv1.HostnameEnv),
+		Tunnel:   c.Cache.Get(tunnel.HostnameEnv),
 		Hostname: c.Cache.Get("HOSTNAME"),
 		Username: c.Cache.Get("USERNAME"),
 		PID:      pid,

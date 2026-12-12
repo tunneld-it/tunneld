@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
 
 // Environ is tunneld's environment for a program it starts, without the
@@ -49,8 +49,8 @@ func TerminalHidden() []string {
 // hides is whether Environ leaves name out.
 func hides(name string) bool {
 	_, hid := hidden.Load(name)
-	return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, ltv1.TokenEnv) || strings.EqualFold(name, ltv1.SpecEnv) ||
-		strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, ltv1.CloudflareRecordIDEnv) || name == v1.HooksAddrEnv
+	return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) || strings.EqualFold(name, tunnel.SpecEnv) ||
+		strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, tunnel.RecordIDEnv) || name == v1.HooksAddrEnv
 }
 
 // hidesFromTerminal is whether TerminalEnviron leaves name out.
@@ -78,20 +78,16 @@ func identifier(name string) bool {
 }
 
 // ApplyRecordID is TUNNELD_RECORD_ID's short circuit, from a provider that
-// knows the run's environment: set, the record is libtunnel's
-// (LIBTUNNEL__CLOUDFLARE_RECORD_ID), the cache is off, the mint waits for no
-// DNS to spread, and the tunnel is up at its first edge connection. Unset, it
-// touches nothing. Called at startup and again once a run payload's env is
+// knows the run's environment: set, the record is the engine's
+// (tunnel.RecordIDEnv) and the cache is off. Unset, it touches nothing. Called at startup and again once a run payload's env is
 // set, so a record id from either mints the same way.
 func ApplyRecordID() {
 	record := os.Getenv(v1.RecordIDEnv)
 	if record == "" {
 		return
 	}
-	_ = os.Setenv(ltv1.CloudflareRecordIDEnv, record)
+	_ = os.Setenv(tunnel.RecordIDEnv, record)
 	_ = os.Setenv(v1.NoCacheEnv, "1")
-	_ = os.Setenv(ltv1.CloudflareMintWaitEnv, "0")
-	_ = os.Setenv(v1.ReadyOnConnectEnv, "true")
 }
 
 // hidden is every name Hide was given.

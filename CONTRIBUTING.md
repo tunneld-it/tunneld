@@ -98,12 +98,11 @@ Conventions, not machinery — nothing here enforces them.
 builder exists: `Command` and `Name`. Everything `Command`'s `RunE` composes
 that owns an external effect — the edge, the disk, the daemon, the browser, an
 HTTP probe — is an internal contract in
-[`v1alpha1/v1alpha1.go`](./v1alpha1/v1alpha1.go): `Cache`, `Display`,
-`Attacher`, `Router`, `Console`, `Identity`, `Motd`, `Pid`, `Log`, implemented respectively by
-`cache`, `display`, `attach`, `router`, `console`, `identity`, `motd`, `pid`, `logs`. The tunnel itself is `libtunnel.From`, called directly: with
-`From("")` minting fresh there is one call and nothing to choose between, so
-no contract stands in front of it — only `WithTunnelFactory`, the seam a test
-drives a fake through. `Origins` is not among them: it maps a value to
+[`v1alpha1/v1alpha1.go`](./v1alpha1/v1alpha1.go): `Tunnel`, `Cache`, `Display`,
+`Attacher`, `Router`, `Console`, `Motd`, `Pid`, `Log`, implemented respectively by
+`tunnel`, `cache`, `display`, `attach`, `router`, `console`, `motd`, `pid`, `logs`. `tunnel` is the
+only package that names libtunnel; `WithTunnelFactory` is the seam a test
+drives a fake tunnel through. `Origins` is not among them: it maps a value to
 a value, so it is a type in [`v1/v1.go`](./v1/v1.go) with one implementation in
 `v1alpha1/origins` and no option to swap it. Each
 has one implementation, named `XImpl`, in its own `v1alpha1/<name>`
@@ -197,7 +196,7 @@ make run multi-origin
 
 `go run` rather than a make target wherever flags are involved: make reads a
 leading `--` as one of its own options and refuses. The `run` target takes an
-example *name*, which is a bare word, so it works — `make run basic --provider x`
+example *name*, which is a bare word, so it works — `make run basic --log-level debug`
 does not.
 
 ## Test layout
@@ -906,11 +905,12 @@ everywhere, including the lanes that mint no tunnel.
 
 ## Adding a flag
 
-The flag surface is deliberately small: `--provider`, `--log-level`,
-`--no-cache`. Origins are not among them — they are the arguments.
-Everything else the tunnel engine can do is reachable through `libtunnel`'s own
-`LIBTUNNEL_*` environment variables, which pass straight through — reach for
-those before adding a flag.
+The flag surface is deliberately small: `--log-level`, `--no-cache`, and the
+few that shape a run. Origins are not among them — they are the arguments.
+Development and override knobs, such as `TUNNELD_PROVIDER`, are environment
+variables with no flag. Everything else the tunnel engine can do is reachable
+through `libtunnel`'s own `LIBTUNNEL_*` environment variables, which pass
+straight through — reach for those before adding a flag.
 
 When a flag really is warranted, five things move together:
 

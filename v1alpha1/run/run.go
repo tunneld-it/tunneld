@@ -30,9 +30,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cnuss/libtunnel"
-	ltv1 "github.com/cnuss/libtunnel/v1"
-	ltv1alpha1 "github.com/cnuss/libtunnel/v1alpha1"
 	"github.com/spf13/cobra"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
@@ -43,6 +40,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
 
 // Option configures a RunImpl, at construction or for one call to Run.
@@ -56,8 +54,8 @@ var discard = slog.New(slog.DiscardHandler)
 type RunImpl struct {
 	// spec is what the tunnel is minted from; "" mints fresh.
 	spec string
-	// tunnel is how a spec becomes a tunnel: libtunnel.From, or a fake.
-	tunnel func(spec string) libtunnel.TunnelV1
+	// tunnel is how the run's tunnels are made: tunnel.New, or a fake.
+	tunnel func(ctx context.Context, spec string, opts ...tunnel.Option) tunnel.Tunnel
 	// userAgent says which tunneld is asking.
 	userAgent string
 	// local is the one address the tunnel forwards to: the router's.
@@ -106,8 +104,6 @@ type RunImpl struct {
 	screen console.Screen
 	// auth is the tunnel's gate, read at every mint.
 	auth auth.Auth
-	// readyOnConnect takes a tunnel as up at its first edge connection.
-	readyOnConnect bool
 	// lifecycle is the run's stage: the first mint waits for its Started.
 	lifecycle lifecycle.Lifecycle
 }
@@ -123,14 +119,10 @@ func New(opts ...Option) *RunImpl {
 // WithSpec sets the spec the tunnel is minted from; "" mints fresh.
 func WithSpec(spec string) Option { return func(r *RunImpl) { r.spec = spec } }
 
-// WithTunnel sets how a spec becomes a tunnel: libtunnel.From, or a fake.
-func WithTunnel(from func(spec string) libtunnel.TunnelV1) Option {
-	return func(r *RunImpl) { r.tunnel = from }
+// WithTunnel sets how the run's tunnels are made: tunnel.New, or a fake.
+func WithTunnel(make func(ctx context.Context, spec string, opts ...tunnel.Option) tunnel.Tunnel) Option {
+	return func(r *RunImpl) { r.tunnel = make }
 }
-
-// WithReadyOnConnect takes a tunnel as up once an edge connection registers,
-// rather than once its public address answers from here.
-func WithReadyOnConnect(on bool) Option { return func(r *RunImpl) { r.readyOnConnect = on } }
 
 // WithLifecycle is the run's stage, told where the run is: its first mint
 // waits for Started, and everything else the run stands up, the router and
@@ -234,7 +226,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 	// comes down once the run is over and whichever tunnel is live then has
 	// drained.
 	var mu sync.Mutex
-	var live libtunnel.TunnelV1
+	var live tunnel.Tunnel
 	go func() {
 		<-ctx.Done()
 		mu.Lock()
@@ -295,19 +287,17 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 	}
 
 	// A record id, at startup or in a run payload, mints its hostname back:
-	// no cached spec hints the mint, and the tunnel is up at its first edge
-	// connection (envutil.ApplyRecordID).
+	// no cached spec hints the mint (envutil.ApplyRecordID).
 	spec := run.spec
 	if os.Getenv(v1.RecordIDEnv) != "" {
 		spec = ""
-		run.readyOnConnect = true
 	}
 	for {
-		tun, connected, stop := run.mint(ctx, spec)
+		tun, stop := run.mint(ctx, spec)
 		mu.Lock()
 		live = tun
 		mu.Unlock()
-		saved, err := run.up(ctx, tun, connected)
+		saved, err := run.up(ctx, tun)
 		if err != nil {
 			stop()
 			return err
@@ -333,59 +323,39 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 
 // mint makes spec into the run's tunnel — the stop that ends it and nothing
 // else alongside — and hands it back before it is up: up is what waits for
-// that. connected closes once an edge connection has registered.
-func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, <-chan struct{}, context.CancelFunc) {
-	log, local := r.log, r.local
-
-	// Events: the tunnel's lifecycle, logged. Nothing is decided here any
-	// more. A tunnel the edge has disowned is ended by libtunnel itself — its
-	// edge watcher asks while the tunnel is short of connections, and the
-	// edge's refusal cancels the tunnel with the reason — so Done fires, Err
-	// carries it, and wait returns it. There used to
-	// be a counter here folding gone verdicts into that decision, from when
-	// libtunnel only reported and never acted.
-	connected := make(chan struct{})
-	var once sync.Once
-	listen := func(e libtunnel.Event) {
-		log.Debug("received event", "e", e)
-		// libtunnel's name for its first edge connection; it checks no name.
-		if e.Kind == ltv1.EventHostnameReady {
-			once.Do(func() { close(connected) })
-		}
-	}
-
+// that.
+func (r *RunImpl) mint(ctx context.Context, spec string) (tunnel.Tunnel, context.CancelFunc) {
 	// What the cache has is what the mint is hinted with, and nothing when it
-	// has nothing: From("") mints fresh, so there is one call and no branch.
-	// No second attempt on failure either — From asks the edge about a hint
-	// before minting, so a dead cached spec is already a fresh mint by the
-	// time it could fail, and the one failure left is a provider that could
-	// not be reached, which a remint could not reach either.
+	// has nothing: "" mints fresh, so there is one call and no branch. No
+	// second attempt on failure either — a hint is asked about before
+	// minting, so a dead cached spec is already a fresh mint by the time it
+	// could fail, and the one failure left is a provider that could not be
+	// reached, which a remint could not reach either.
 	//
 	// The tunnel gets a context of its own under the run's: ending it ends
 	// this tunnel and nothing else.
 	tctx, stop := context.WithCancel(ctx)
-	tun := r.tunnel(spec).
-		// Which tunneld is asking, ahead of the libtunnel comment the mint
+	tun := r.tunnel(tctx, spec,
+		// Which tunneld is asking, ahead of the engine's comment the mint
 		// adds after it. Always tunneld's, under whatever name an embedding
 		// program mounts the command as: it is this code minting.
-		WithHeader(v1.UserAgentHeader, r.userAgent).
+		tunnel.WithHeader(v1.UserAgentHeader, r.userAgent),
 		// What the gate says, so the mint's messages match it: a protected
 		// tunnel is not "publicly accessible". The client's own word,
 		// deciding only a banner the client itself shows. Sent on every
 		// mint, empty when public.
-		WithHeader(r.auth.Header()).
+		tunnel.WithHeader(r.auth.Header()),
 		// What the tunnel serves, so the provider can say so to the
 		// tunnel's owner without asking the tunnel. Sent on every mint.
-		WithHeader(originsHeader(r.current)).
-		WithHeader(hostHeader()).
-		WithHeader(agentHeader()).
-		WithLogger(log).
-		WithContext(tctx).
-		WithEventListener(listen).
+		tunnel.WithHeader(originsHeader(r.current)),
+		tunnel.WithHeader(hostHeader()),
+		tunnel.WithHeader(agentHeader()),
+		tunnel.WithLogger(r.log),
 		// One address, whatever the run exposes: which origin a request
 		// reaches is decided in front of them, by the router.
-		WithLocalURL(local)
-	return tun, connected, stop
+		tunnel.WithLocalURL(r.local),
+	)
+	return tun, stop
 }
 
 // up waits for tun to come up and puts it in front of everybody: the addresses
@@ -393,28 +363,13 @@ func (r *RunImpl) mint(ctx context.Context, spec string) (libtunnel.TunnelV1, <-
 // the provider's messages learned, the browser or the console opened, the spec
 // saved, a waiting launcher handed back, the stop hint. It answers with the
 // spec it saved; a tunnel that never comes up is the error.
-func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-chan struct{}) (string, error) {
+func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	cmd, log, origins, attached, spec := r.cmd, r.log, r.current, r.attached, r.cache
 	stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
 
-	// Taken as up at the first connection, the wait ends there, or with the
-	// tunnel.
-	var settled chan struct{}
-	if r.readyOnConnect {
-		settled = make(chan struct{})
-		go func() {
-			defer close(settled)
-			select {
-			case <-connected:
-			case <-tun.Done():
-			case <-ctx.Done():
-			}
-		}()
-	}
-
-	// Something turning, because the wait below is the long one: minting,
-	// dialing the edge, and the public URL answering from here, which is
-	// seconds of a program that has printed its version and gone quiet.
+	// Something turning, because the wait below is the long one: minting and
+	// dialing the edge, which is seconds of a program that has printed its
+	// version and gone quiet.
 	//
 	// On stderr with the banner it follows, never stdout: that stream is one
 	// public address per origin and nothing else, and a spinner in it is a
@@ -426,32 +381,19 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	// are what the operator asked for.
 	//
 	// On Ready rather than URL, because URL is the value and a spinner wants
-	// the channel: Ready hands out one per call, delivering once and closing,
-	// so this waiter and the URL below both see the tunnel come up — or both
-	// see it fail, since Ready closes when a tunnel ends as surely as it
-	// delivers when one comes up.
+	// the channel: Ready closes when the tunnel comes up and when it ends
+	// without coming up, so this waiter and the URL below see the same end.
 	//
 	// Not while a frame an earlier tunnel drew is up: the console is the
 	// frame's, and a spinner there animates over it.
 	if (display.IsInteractive(cmd) || r.piped) && r.spinner && !r.silent && r.screen == nil {
-		if settled != nil {
-			console.Loading(stderr, settled, "Creating tunnel...")
-		} else {
-			console.Loading(stderr, tun.Ready(), "Creating tunnel...")
-		}
+		console.Loading(stderr, tun.Ready(), "Creating tunnel...")
 	}
 
-	// URL blocks until the public URL is verified to work from here — the
-	// edge's route registered and answering, which is the moment an address
-	// is worth handing to anybody — and is nil if the tunnel, or the context
-	// this run gave it, ends first. Err is why.
-	var public *url.URL
-	if settled == nil {
-		public = tun.URL()
-	} else if <-settled; tun.Err() == nil && ctx.Err() == nil {
-		// What URL answers, without its wait.
-		public = &url.URL{Scheme: "https", Host: tun.Hostname(), Path: "/"}
-	}
+	// URL blocks until the tunnel is up, at its first edge connection, and is
+	// nil if the tunnel, or the context this run gave it, ends first. Err is
+	// why.
+	public := tun.URL()
 	if public == nil {
 		return "", cmp.Or(tun.Err(), ctx.Err(), v1.ErrNotReady)
 	}
@@ -658,8 +600,8 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 	if tracking == nil {
 		tracking = map[string]string{}
 	}
-	tracking[ltv1.HostnameEnv] = public.Hostname()
-	saved := tun.Serialize()
+	tracking[tunnel.HostnameEnv] = public.Hostname()
+	saved := tun.Spec()
 	spec.Save(
 		cache.WithOrigins(origins),
 		cache.WithSpec(saved),
@@ -711,7 +653,7 @@ func (r *RunImpl) up(ctx context.Context, tun libtunnel.TunnelV1, connected <-ch
 // save lands it once, ahead of anything a caller sends, so the first is the
 // save's own and passes quietly; one sent again is somebody asking for the
 // tunnel the run already has, and the log says it was kept.
-func (r *RunImpl) wait(ctx context.Context, tun libtunnel.TunnelV1, saved string) (next string, respec bool, err error) {
+func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (next string, respec bool, err error) {
 	attached, log := r.attached, r.log
 	var specs <-chan string
 	if r.cache != nil {
@@ -810,10 +752,8 @@ func (r *RunImpl) wait(ctx context.Context, tun libtunnel.TunnelV1, saved string
 func empty(origins v1.Origins) bool { return origins == nil || origins.Len() == 0 }
 
 // sameSpec reports whether a and b are one spec: equal as JSON — the same
-// envelope, whatever its spacing or the order of its keys, numbers compared
-// as written rather than as floats — or, when either is not JSON, equal as
-// strings. A spec sent back as it was saved, reformatted on the way, is still
-// the tunnel the run already has.
+// fields, in any order, with any spacing — or, when either is not JSON,
+// equal as strings.
 func sameSpec(a, b string) bool {
 	x, errA := decodeSpec(a)
 	y, errB := decodeSpec(b)
@@ -839,36 +779,36 @@ func decodeSpec(spec string) (any, error) {
 }
 
 // messagesOnly reports whether next is saved with only its messages changed:
-// the same backend and hostname, the same credential (compared as JSON), and
-// every other field beside it equal, metadata today and whatever libtunnel
-// adds there later. That is the provider rewording what it says about this tunnel, not
-// a new tunnel, so the run learns it without a reconnect. Not JSON, or any
-// other difference, is not.
+// every field of the envelope but its messages equal as JSON, and the
+// messages not. That is the provider rewording what it says about this
+// tunnel, not a new tunnel, so the run learns it without a reconnect. Not
+// JSON, or any other difference, is not.
 func messagesOnly(next, saved string) ([]string, bool) {
-	nb, nspec, naside, err := ltv1alpha1.DecodeSpec(next)
-	if err != nil {
+	var n, s map[string]json.RawMessage
+	if json.Unmarshal([]byte(next), &n) != nil || json.Unmarshal([]byte(saved), &s) != nil {
 		return nil, false
 	}
-	sb, sspec, saside, err := ltv1alpha1.DecodeSpec(saved)
-	if err != nil || nb != sb || !sameSpec(string(nspec), string(sspec)) {
+	var nm, sm []string
+	if raw, ok := n["messages"]; ok && json.Unmarshal(raw, &nm) != nil {
 		return nil, false
 	}
-	// The envelope's own hostname, which DecodeSpec leaves out.
-	var nh, sh struct {
-		Hostname string `json:"hostname"`
-	}
-	if json.Unmarshal([]byte(next), &nh) != nil || json.Unmarshal([]byte(saved), &sh) != nil || nh != sh {
+	if raw, ok := s["messages"]; ok && json.Unmarshal(raw, &sm) != nil {
 		return nil, false
 	}
-	if slices.Equal(naside.Messages, saside.Messages) {
+	if slices.Equal(nm, sm) {
 		return nil, false
 	}
-	messages := naside.Messages
-	naside.Messages, saside.Messages = nil, nil
-	if !reflect.DeepEqual(naside, saside) {
+	delete(n, "messages")
+	delete(s, "messages")
+	if len(n) != len(s) {
 		return nil, false
 	}
-	return messages, true
+	for key, value := range n {
+		if other, ok := s[key]; !ok || !sameSpec(string(value), string(other)) {
+			return nil, false
+		}
+	}
+	return nm, true
 }
 
 // openEnv is the hammer, and the one thing about how a run is shown that is

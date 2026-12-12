@@ -16,8 +16,8 @@ import (
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
 	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
@@ -419,8 +419,8 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 		t.Skip("the fixture is a /bin/sh script")
 	}
 	t.Setenv(v1.WWWAuthenticateEnv, `Basic pw="$pbkdf2-sha256$i=600000$c2FsdA$aGFzaA"`)
-	t.Setenv(ltv1.TokenEnv, "a.mint.token")
-	t.Setenv(ltv1.SpecEnv, `{"backend":"cloudflare","spec":{"secret":"c2VjcmV0"}}`)
+	t.Setenv(tunnel.TokenEnv, "a.mint.token")
+	t.Setenv(tunnel.SpecEnv, `{"backend":"cloudflare","spec":{"secret":"c2VjcmV0"}}`)
 	t.Setenv("APP_ENV_FIXTURE", "kept")
 	path := filepath.Join(t.TempDir(), "tunneld-env-fixture")
 	script := "#!/bin/sh\nprintf 'AUTH:%s|TOKEN:%s|SPEC:%s|KEPT:%s\\n' \"${TUNNELD_WWW_AUTHENTICATE-unset}\" \"${LIBTUNNEL_TOKEN-unset}\" \"${LIBTUNNEL_SPEC-unset}\" \"$APP_ENV_FIXTURE\"\n"

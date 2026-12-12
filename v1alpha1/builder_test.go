@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -32,8 +31,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 
-	"github.com/cnuss/libtunnel"
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	"github.com/creack/pty"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
@@ -50,6 +47,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/run"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"rsc.io/qr"
 )
 
@@ -75,10 +73,11 @@ func TestPreflightIsInformational(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var out, errOut bytes.Buffer
+	t.Setenv(v1.ProviderEnv, "127.0.0.1:1")
 	cmd := New().Command()
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
-	cmd.SetArgs([]string{"--preflight", "--provider", "127.0.0.1:1"})
+	cmd.SetArgs([]string{"--preflight"})
 	if err := cmd.ExecuteContext(ctx); err != nil {
 		t.Fatalf("--preflight with no route = %v, want nil", err)
 	}
@@ -96,10 +95,11 @@ func TestPreflightSilentIsJSON(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
 	var out, errOut bytes.Buffer
+	t.Setenv(v1.ProviderEnv, "127.0.0.1:1")
 	cmd := New().Command()
 	cmd.SetOut(&out)
 	cmd.SetErr(&errOut)
-	cmd.SetArgs([]string{"--preflight", "-s", "--provider", "127.0.0.1:1"})
+	cmd.SetArgs([]string{"--preflight", "-s"})
 	if err := cmd.ExecuteContext(ctx); err != nil {
 		t.Fatalf("--preflight -s with no route = %v, want nil", err)
 	}
@@ -131,7 +131,6 @@ func TestOptionsLand(t *testing.T) {
 		WithName("expose"),
 		WithOrigin("http://localhost:3000"),
 		WithOrigin("http://localhost:4000"),
-		WithProvider("example.test"),
 		WithLogLevel("warn"),
 		WithQR(true),
 		WithStdout(&sink),
@@ -149,7 +148,6 @@ func TestOptionsLand(t *testing.T) {
 		t.Errorf("seeded origins = %q, want %q — repeated options must append", got, want)
 	}
 	for flag, want := range map[string]string{
-		"provider":  "example.test",
 		"log-level": "warn",
 		"qr":        "true",
 	} {
@@ -256,10 +254,8 @@ func TestVersionSubcommand(t *testing.T) {
 	if err != nil {
 		t.Fatalf("version: %v", err)
 	}
-	for _, want := range []string{"tunneld ", "libtunnel "} {
-		if !strings.Contains(stdout, want) {
-			t.Errorf("version output %q does not contain %q", stdout, want)
-		}
+	if !strings.HasPrefix(stdout, "tunneld ") || !strings.Contains(stdout, "built ") {
+		t.Errorf("version output %q, want tunneld's version and its build", stdout)
 	}
 }
 
@@ -384,36 +380,32 @@ func TestWithMultiviewSeedsTheDefault(t *testing.T) {
 	}
 }
 
-// fakeTunnel is the tunnel the run drives in these tests. It embeds the
-// interface so only the eight methods touched are implemented; any other
-// call panics through the nil embed, which is the right outcome here.
+// fakeTunnel is the tunnel the run drives in these tests, and what the run
+// asked of it when it was made.
 type fakeTunnel struct {
-	libtunnel.TunnelV1
-	url    *url.URL
-	err    error
-	done   chan libtunnel.TunnelV1
-	locals []*url.URL
-	listen func(libtunnel.Event)
-	order  *[]string
-	// token is what WithToken was handed; the run applies it on every path.
-	token string
-	// headers is what WithHeader was handed, as "key: value", in order.
-	headers []string
+	url   *url.URL
+	err   error
+	done  chan struct{}
+	order *[]string
+	// hint is the spec the run minted from.
+	hint string
 	// messages is what Messages hands back: what the provider said with the
-	// spec, as libtunnel would carry it.
+	// spec.
 	messages []string
-	// serialized, when set, is what Serialize hands back: a real envelope,
-	// for a case about envelopes.
+	// serialized, when set, is what Spec hands back: a real envelope, for a
+	// case about envelopes.
 	serialized string
 	// answered is what Headers hands back: the mint's response header.
 	answered http.Header
-	// ctx is what WithContext was handed: the context the tunnel lives on.
-	// Like a real tunnel, it ends when that does — unless it lingers, still
-	// draining, until the test ends it.
+	// ctx is the context the tunnel was made on. Like a real tunnel, it ends
+	// when that does — unless it lingers, still draining, until the test
+	// ends it.
 	ctx     context.Context
 	lingers bool
 	ending  sync.Once
 }
+
+var _ Tunnel = (*fakeTunnel)(nil)
 
 // live is a tunnel that comes up on public and stays up until the test says
 // otherwise; dead is one that fails before it has a URL.
@@ -422,54 +414,45 @@ func live(public string) *fakeTunnel {
 	if err != nil {
 		panic(err)
 	}
-	return &fakeTunnel{url: u, done: make(chan libtunnel.TunnelV1, 1)}
+	return &fakeTunnel{url: u, done: make(chan struct{})}
 }
 
 func dead(cause error) *fakeTunnel {
-	f := &fakeTunnel{err: cause, done: make(chan libtunnel.TunnelV1, 1)}
+	f := &fakeTunnel{err: cause, done: make(chan struct{})}
 	f.end()
 	return f
 }
 
-// end ends the tunnel the way libtunnel's lifecycle does: Done delivers the
-// tunnel once and then closes, so a waiter reads it as `v, ok := <-Done()`
-// and every later waiter still sees the close.
-//
-// The real Done hands out a fresh channel per call; this one shares a single
-// channel, which is all a run needs — it holds one.
-func (f *fakeTunnel) end() {
-	f.ending.Do(func() {
-		f.done <- f
-		close(f.done)
-	})
+// start is f made on ctx from spec, as a factory hands it to the run.
+func (f *fakeTunnel) start(ctx context.Context, spec string) *fakeTunnel {
+	f.hint, f.ctx = spec, ctx
+	if !f.lingers {
+		go func() {
+			<-ctx.Done()
+			f.end()
+		}()
+	}
+	return f
 }
+
+// end ends the tunnel: Done closes, once.
+func (f *fakeTunnel) end() { f.ending.Do(func() { close(f.done) }) }
 
 func (f *fakeTunnel) URL() *url.URL {
 	if f.order != nil {
 		*f.order = append(*f.order, "url")
 	}
-	// A tunnel that has a URL has been accepted by the edge, so it announces
-	// the connection, the way a real one does.
-	if f.url != nil && f.listen != nil {
-		f.listen(libtunnel.Event{Kind: libtunnel.EventConnected, Hostname: f.url.Host})
-	}
 	return f.url
 }
 
-// Ready delivers the tunnel when it has one to serve on, and otherwise closes
-// without delivering — the lifecycle's way of saying it never came up. A fake
-// with no URL is that second case, which is what the failure paths run on.
-func (f *fakeTunnel) Ready() <-chan libtunnel.TunnelV1 {
-	ready := make(chan libtunnel.TunnelV1, 1)
-	if f.url != nil {
-		ready <- f
-	}
+// Ready is closed at once: a fake with a URL is up, and one without has
+// ended without coming up, which is what the failure paths run on.
+func (f *fakeTunnel) Ready() <-chan struct{} {
+	ready := make(chan struct{})
 	close(ready)
 	return ready
 }
 
-// Serialize is what the run caches: a spec the next run could hand back to
-// From. A fake's is anything stable and recognisable.
 // Secret is a stand-in secret for the fake tunnel's hostname: nothing reads it
 // but the run, which hands it to the cache.
 func (f *fakeTunnel) Secret() []byte {
@@ -479,7 +462,9 @@ func (f *fakeTunnel) Secret() []byte {
 	return []byte("secret-of-" + f.url.Host)
 }
 
-func (f *fakeTunnel) Serialize() string {
+// Spec is what the run caches: a spec the next run could hand back. A fake's
+// is anything stable and recognisable.
+func (f *fakeTunnel) Spec() string {
 	if f.serialized != "" {
 		return f.serialized
 	}
@@ -489,17 +474,7 @@ func (f *fakeTunnel) Serialize() string {
 	return "spec:" + f.url.Host
 }
 
-func (f *fakeTunnel) WithToken(token string) libtunnel.TunnelV1 {
-	f.token = token
-	return f
-}
-
-func (f *fakeTunnel) WithHeader(key, value string) libtunnel.TunnelV1 {
-	f.headers = append(f.headers, key+": "+value)
-	return f
-}
-
-// Cancel ends the tunnel the way the lifecycle's does: with a cause it is a
+// Cancel ends the tunnel the way a failing one ends: with a cause it is a
 // failure and Err reports it.
 func (f *fakeTunnel) Cancel(cause ...error) {
 	if len(cause) > 0 {
@@ -508,29 +483,10 @@ func (f *fakeTunnel) Cancel(cause ...error) {
 	f.end()
 }
 
-func (f *fakeTunnel) Err() error                                 { return f.err }
-func (f *fakeTunnel) Done() <-chan libtunnel.TunnelV1            { return f.done }
-func (f *fakeTunnel) WithLogger(*slog.Logger) libtunnel.TunnelV1 { return f }
-func (f *fakeTunnel) WithContext(ctx context.Context) libtunnel.TunnelV1 {
-	f.ctx = ctx
-	if !f.lingers {
-		go func() {
-			<-ctx.Done()
-			f.end()
-		}()
-	}
-	return f
-}
-func (f *fakeTunnel) WithEventListener(fn func(libtunnel.Event)) libtunnel.TunnelV1 {
-	f.listen = fn
-	return f
-}
-func (f *fakeTunnel) WithLocalURL(u *url.URL) libtunnel.TunnelV1 {
-	f.locals = append(f.locals, u)
-	return f
-}
-func (f *fakeTunnel) Messages() []string   { return f.messages }
-func (f *fakeTunnel) Headers() http.Header { return f.answered }
+func (f *fakeTunnel) Err() error            { return f.err }
+func (f *fakeTunnel) Done() <-chan struct{} { return f.done }
+func (f *fakeTunnel) Messages() []string    { return f.messages }
+func (f *fakeTunnel) Headers() http.Header  { return f.answered }
 
 // fakeCache answers Load with a fixed spec and records the rest. onSave is
 // how a case ends the run: cancelling the context, failing the tunnel, or
@@ -1027,9 +983,6 @@ func newRunHarness(t *testing.T, tun *fakeTunnel, urls ...string) *runHarness {
 	t.Helper()
 	t.Setenv(v1.LogEnv, "")     // a developer's shell must not turn the log on
 	t.Setenv(v1.NoCacheEnv, "") // nor turn the cache off under a case that is about it
-	// The provider travels by environment and the run sets it; blanked so a
-	// case can read back exactly what this run set.
-	t.Setenv(ltv1.CloudflareProviderEnv, "")
 	// Unset by default: a developer's shell must not protect a case's run.
 	// t.Setenv records the original for cleanup; the Unsetenv then holds.
 	t.Setenv(v1.WWWAuthenticateEnv, "")
@@ -1044,13 +997,13 @@ func newRunHarness(t *testing.T, tun *fakeTunnel, urls ...string) *runHarness {
 	tun.order = &h.order
 	h.b = New(
 		WithOrigin(urls...),
-		WithProvider("example.test"),
-		WithTunnelFactory(func(spec string) libtunnel.TunnelV1 {
-			h.specs = append(h.specs, spec)
+		WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
 			tun := h.tunnels[0]
 			if len(h.tunnels) > 1 {
 				h.tunnels = h.tunnels[1:]
 			}
+			tun.start(ctx, spec)
+			h.specs = append(h.specs, tun.hint)
 			return tun
 		}),
 		WithCache(h.cache),
@@ -1156,11 +1109,8 @@ func TestRun(t *testing.T) {
 		if want := []string{""}; !slices.Equal(h.specs, want) {
 			t.Errorf("engine asked for specs %q, want a single mint", h.specs)
 		}
-		if got := os.Getenv(ltv1.CloudflareProviderEnv); got != "example.test" {
-			t.Errorf("%s = %q, want %q — --provider did not reach the mint", ltv1.CloudflareProviderEnv, got, "example.test")
-		}
 		// And what the tunnel serialized once it was up is what was cached.
-		if want := h.tunnels[0].Serialize(); h.cache.spec != want {
+		if want := h.tunnels[0].Spec(); h.cache.spec != want {
 			t.Errorf("cached spec = %q, want the tunnel's own %q", h.cache.spec, want)
 		}
 		if want := []string{"url", "open", "save"}; !slices.Equal(h.order, want) {
@@ -1194,24 +1144,8 @@ func TestRun(t *testing.T) {
 		if got := h.router.origins.Len(); got != 2 {
 			t.Errorf("router was given %d origins, want 2", got)
 		}
-		if tun := h.tunnels[0]; len(tun.locals) != 1 || tun.locals[0] != routed {
-			t.Errorf("tunnel was given %v, want the router's address alone", tun.locals)
-		}
 		if !h.attacher.closed {
 			t.Error("the attacher's closer was never called; RunE's defer did not run")
-		}
-	})
-
-	t.Run("the mint says which tunneld is asking", func(t *testing.T) {
-		h := newRunHarness(t, live(public), ":3000")
-		ctx, cancel := context.WithCancel(t.Context())
-		h.cache.onSave = cancel
-		if err := h.run(t, ctx); err != nil {
-			t.Fatalf("run() = %v", err)
-		}
-		host, _ := os.Hostname()
-		if got, want := h.tunnels[0].headers, []string{v1.UserAgentHeader + ": " + UserAgent(), v1.AuthenticateHeader + ": ", v1.OriginsHeader + ": http://localhost:3000", v1.HostHeader + ": " + host, v1.AgentHeader + ": "}; !slices.Equal(got, want) {
-			t.Errorf("headers = %q, want %q", got, want)
 		}
 	})
 
@@ -1275,7 +1209,7 @@ func TestRun(t *testing.T) {
 		if want := public + "\n" + second + "\n"; h.stdout.String() != want {
 			t.Errorf("stdout = %q, want both tunnels' addresses in turn", h.stdout.String())
 		}
-		if want := next.Serialize(); h.cache.spec != want {
+		if want := next.Spec(); h.cache.spec != want {
 			t.Errorf("cached spec = %q, want the second tunnel's %q", h.cache.spec, want)
 		}
 	})
@@ -1368,14 +1302,8 @@ func TestRun(t *testing.T) {
 		if err := h.run(t, ctx); err != nil {
 			t.Fatalf("run() = %v, want nil after a signal", err)
 		}
-		if want := []string{"", first.Serialize()}; !slices.Equal(h.specs, want) {
+		if want := []string{"", first.Spec()}; !slices.Equal(h.specs, want) {
 			t.Errorf("minted from %q, want the cached spec then the one the run saved", h.specs)
-		}
-		if want := v1.OriginsHeader + ": http://localhost:3000"; !slices.Contains(first.headers, want) {
-			t.Errorf("first tunnel's headers = %q, want %q", first.headers, want)
-		}
-		if want := v1.OriginsHeader + ": http://localhost:3000, http://localhost:4000"; !slices.Contains(next.headers, want) {
-			t.Errorf("next tunnel's headers = %q, want %q", next.headers, want)
 		}
 		if want := public + "\n" + public + "\n"; h.stdout.String() != want {
 			t.Errorf("stdout = %q, want %q: the address, then the panel's", h.stdout.String(), want)
@@ -1414,12 +1342,6 @@ func TestRun(t *testing.T) {
 		}
 		if len(h.specs) != 2 {
 			t.Errorf("minted %d times (%q), want twice: once per set with an origin", len(h.specs), h.specs)
-		}
-		if want := v1.OriginsHeader + ": http://localhost:3000"; !slices.Contains(first.headers, want) {
-			t.Errorf("first tunnel's headers = %q, want %q", first.headers, want)
-		}
-		if want := v1.OriginsHeader + ": http://localhost:3000, http://localhost:4000"; !slices.Contains(next.headers, want) {
-			t.Errorf("next tunnel's headers = %q, want %q", next.headers, want)
 		}
 	})
 
@@ -1906,16 +1828,10 @@ func TestRun(t *testing.T) {
 	t.Run("the run's hooks are mounted on the control path", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000")
 		v1.Apply(h.b, WithHooks(&fakeHooks{}))
-		t.Setenv(ltv1.CloudflareH2CPathEnv, "")
 		ctx, cancel := context.WithCancel(t.Context())
 		h.cache.onSave = cancel
 		if err := h.run(t, ctx); err != nil {
 			t.Fatalf("run() = %v", err)
-		}
-		// The tunnel sends them over HTTP/2 without TLS, everything else over
-		// HTTP/1.1.
-		if got := os.Getenv(ltv1.CloudflareH2CPathEnv); got != hooks.ServicePath {
-			t.Errorf("%s = %q, want %q", ltv1.CloudflareH2CPathEnv, got, hooks.ServicePath)
 		}
 		// The fake's handler answers 418, behind the run's secret.
 		origin := httptest.NewServer(http.NotFoundHandler())
@@ -2134,7 +2050,7 @@ func TestRun(t *testing.T) {
 	})
 
 	t.Run("no URL and no cause is ErrNotReady", func(t *testing.T) {
-		h := newRunHarness(t, &fakeTunnel{done: make(chan libtunnel.TunnelV1, 1)}, ":3000")
+		h := newRunHarness(t, &fakeTunnel{done: make(chan struct{})}, ":3000")
 		err := h.run(t, t.Context())
 		if !errors.Is(err, v1.ErrNotReady) {
 			t.Errorf("run() = %v, want ErrNotReady", err)
@@ -2337,14 +2253,14 @@ func urlStrings(urls []*url.URL) []string {
 // The environment is asserted on this path too, because binding it is
 // PersistentPreRunE's job when a command is executed and nothing runs
 // PersistentPreRunE here. Run calls applyEnv itself so env still beats code,
-// and TUNNELD_PROVIDER reaching the engine is what proves it.
+// and TUNNELD_MULTIVIEW reaching what the run settled on is what proves it.
 func TestRunIsTheOtherDoor(t *testing.T) {
 	const public = "https://foo.tunneld.domain/"
 	h := newRunHarness(t, live(public), ":3000")
-	for _, name := range []string{v1.OriginsEnv, v1.NoCacheEnv, v1.MultiviewEnv} {
+	for _, name := range []string{v1.OriginsEnv, v1.NoCacheEnv} {
 		t.Setenv(name, "")
 	}
-	t.Setenv(v1.ProviderEnv, "from-the-environment.test")
+	t.Setenv(v1.MultiviewEnv, "false")
 
 	var stdout, stderr bytes.Buffer
 	v1.Apply(h.b, WithStdout(&stdout), WithStderr(&stderr))
@@ -2360,8 +2276,8 @@ func TestRunIsTheOtherDoor(t *testing.T) {
 	if want := "  -> http://localhost:3000\n"; !strings.Contains(stderr.String(), want) {
 		t.Errorf("stderr %q does not contain %q", stderr.String(), want)
 	}
-	if got := os.Getenv(ltv1.CloudflareProviderEnv); got != "from-the-environment.test" {
-		t.Errorf("%s = %q, want the one the environment set", ltv1.CloudflareProviderEnv, got)
+	if got := h.cache.tracking[v1.MultiviewEnv]; got != "false" {
+		t.Errorf("tracking[%s] = %q, want the environment's false", v1.MultiviewEnv, got)
 	}
 }
 
@@ -3004,10 +2920,10 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		var atMint string
 		h.router.onRoute = func() { close(routed) }
 		v1.Apply(h.b, WithHooks(fake),
-			WithTunnelFactory(func(string) libtunnel.TunnelV1 {
+			WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
 				atMint = os.Getenv("LIBTUNNEL__TEST_RECORD_ID")
 				minted <- struct{}{}
-				return h.tunnels[0]
+				return h.tunnels[0].start(ctx, spec)
 			}))
 		ctx, cancel := context.WithCancel(t.Context())
 		h.cache.onSave = cancel
@@ -3048,10 +2964,9 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 			t.Errorf("after Run: minted %d, want one mint", len(minted))
 		}
 	})
-	t.Run("its run hook waits for the tunnel only on ready on connect", func(t *testing.T) {
-		for _, ready := range []string{"true", ""} {
+	t.Run("its run hook waits for the tunnel", func(t *testing.T) {
+		{
 			h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-			t.Setenv(v1.ReadyOnConnectEnv, ready)
 			fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
 			v1.Apply(h.b, WithHooks(fake))
 			ctx, cancel := context.WithCancel(t.Context())
@@ -3067,8 +2982,8 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 			expired, stop := context.WithTimeout(t.Context(), 0)
 			err := start(expired, nil)
 			stop()
-			if waited := err != nil; waited != (ready == "true") {
-				t.Errorf("%s=%q: run hook = %v, want it to wait for the tunnel %v", v1.ReadyOnConnectEnv, ready, err, ready == "true")
+			if err == nil {
+				t.Error("run hook = nil before the tunnel was up, want it to wait for the tunnel")
 			}
 			cancel()
 			<-done
@@ -4092,7 +4007,6 @@ func TestFlagEnvRegistryIsComplete(t *testing.T) {
 	})
 
 	want := map[string]string{
-		"provider":  "TUNNELD_PROVIDER",
 		"log-level": "TUNNELD_LOG",
 		"qr":        "TUNNELD_QR",
 	}
@@ -4223,34 +4137,24 @@ func TestApplyEnvSeededDefault(t *testing.T) {
 	}
 }
 
-// TestApplyEnvRecordID pins TUNNELD_RECORD_ID: set, it is libtunnel's
-// record id, the cache is off, as --no-cache has it, the mint waits for no
-// DNS, and the tunnel is up at its first edge connection; unset, none of
-// them is touched.
+// TestApplyEnvRecordID pins TUNNELD_RECORD_ID: set, it is the engine's record
+// id and the cache is off, as --no-cache has it; unset, neither is touched.
 func TestApplyEnvRecordID(t *testing.T) {
 	for _, record := range []string{"rec-1", ""} {
 		t.Run("record "+record, func(t *testing.T) {
 			t.Setenv(v1.RecordIDEnv, record)
-			t.Setenv(ltv1.CloudflareRecordIDEnv, "")
+			t.Setenv(tunnel.RecordIDEnv, "")
 			t.Setenv(v1.NoCacheEnv, "")
-			t.Setenv(v1.ReadyOnConnectEnv, "")
-			t.Setenv(ltv1.CloudflareMintWaitEnv, "")
 			b := New()
 			cmd := b.Command()
 			if err := b.applyEnv(cmd); err != nil {
 				t.Fatalf("applyEnv: %v", err)
 			}
-			if got := os.Getenv(ltv1.CloudflareRecordIDEnv); got != record {
-				t.Errorf("%s = %q, want %q", ltv1.CloudflareRecordIDEnv, got, record)
+			if got := os.Getenv(tunnel.RecordIDEnv); got != record {
+				t.Errorf("%s = %q, want %q", tunnel.RecordIDEnv, got, record)
 			}
 			if b.noCache != (record != "") {
 				t.Errorf("no cache = %v, want %v", b.noCache, record != "")
-			}
-			if ready := os.Getenv(v1.ReadyOnConnectEnv) == "true"; ready != (record != "") {
-				t.Errorf("%s true: %v, want %v", v1.ReadyOnConnectEnv, ready, record != "")
-			}
-			if wait := os.Getenv(ltv1.CloudflareMintWaitEnv) == "0"; wait != (record != "") {
-				t.Errorf("%s 0: %v, want %v", ltv1.CloudflareMintWaitEnv, wait, record != "")
 			}
 		})
 	}
@@ -4369,17 +4273,16 @@ func TestTheCacheIsToldWhatTheRunSettledOn(t *testing.T) {
 		t.Fatalf("Getwd: %v", err)
 	}
 	for name, want := range map[string]string{
-		"PWD":               wd,
-		"CMD":               strings.Join(os.Args, " "),
-		"TUNNELD_VERSION":   Version(),
-		"LIBTUNNEL_VERSION": libtunnel.Version(),
-		"SHELL":             os.Getenv("SHELL"),
-		v1.ProviderEnv:      "example.test",
-		v1.LogEnv:           "debug",
-		v1.MultiviewEnv:     "false",
-		v1.NoCacheEnv:       "false",
-		v1.QREnv:            "false",
-		v1.MCPEnv:           "false",
+		"PWD":             wd,
+		"CMD":             strings.Join(os.Args, " "),
+		"TUNNELD_VERSION": Version(),
+		"SHELL":           os.Getenv("SHELL"),
+		v1.ProviderEnv:    v1.DefaultProvider,
+		v1.LogEnv:         "debug",
+		v1.MultiviewEnv:   "false",
+		v1.NoCacheEnv:     "false",
+		v1.QREnv:          "false",
+		v1.MCPEnv:         "false",
 	} {
 		if got := h.cache.tracking[name]; got != want {
 			t.Errorf("tracking[%s] = %q, want %q", name, got, want)
@@ -4406,14 +4309,14 @@ func TestTheCacheIsToldWhatTheRunSettledOn(t *testing.T) {
 			t.Errorf("tracking[HOSTNAME] = %q, want %q", got, host)
 		}
 	}
-	if got := h.cache.tracking[ltv1.HostnameEnv]; got != "foo.tunneld.domain" {
-		t.Errorf("tracking[%s] = %q, want the tunnel's hostname", ltv1.HostnameEnv, got)
+	if got := h.cache.tracking[tunnel.HostnameEnv]; got != "foo.tunneld.domain" {
+		t.Errorf("tracking[%s] = %q, want the tunnel's hostname", tunnel.HostnameEnv, got)
 	}
 	// The one value that must never be here: the mint token is the account's
 	// where a spec is one tunnel's, and a map of "everything the run settled
 	// on" is one careless entry away from carrying it.
-	if _, ok := h.cache.tracking[ltv1.TokenEnv]; ok {
-		t.Errorf("tracking carries %s", ltv1.TokenEnv)
+	if _, ok := h.cache.tracking[tunnel.TokenEnv]; ok {
+		t.Errorf("tracking carries %s", tunnel.TokenEnv)
 	}
 
 	me, err := user.Current()
@@ -4700,44 +4603,6 @@ func TestAReSentSpecSettlesTheCache(t *testing.T) {
 	}
 }
 
-// TestEveryMintSaysTheVisibility pins X-Tunneld-Authenticate on the mint
-// request, always: the gate's public challenges, realm left out, when the
-// tunnel is protected, and an empty value when it is public, which a
-// provider reads as public just as it read no header before.
-func TestEveryMintSaysTheVisibility(t *testing.T) {
-	const public = "https://foo.tunneld.domain/"
-	const pw = `Basic pw="$pbkdf2-sha256$i=600000$dHVubmVsLnBpenphL3YwMQ$UFtjhDQ2L2Fb/DQXWXQx19Nx2YTuaTLDIhGHp3Vdn24"`
-	for name, tc := range map[string]struct {
-		env  string // "" leaves the variable unset
-		want []string
-	}{
-		"protected": {pw, []string{v1.AuthenticateHeader + `: Basic charset="UTF-8"`}},
-		"public":    {"", []string{v1.AuthenticateHeader + ": "}},
-	} {
-		t.Run(name, func(t *testing.T) {
-			tun := live(public)
-			h := newRunHarness(t, tun, ":3000")
-			if tc.env != "" {
-				t.Setenv(v1.WWWAuthenticateEnv, tc.env)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			h.cache.onSave = cancel
-			if err := h.run(t, ctx); err != nil {
-				t.Fatalf("run() = %v", err)
-			}
-			var got []string
-			for _, hd := range tun.headers {
-				if strings.HasPrefix(hd, v1.AuthenticateHeader+":") {
-					got = append(got, hd)
-				}
-			}
-			if !slices.Equal(got, tc.want) {
-				t.Errorf("mint headers %q, want %q", got, tc.want)
-			}
-		})
-	}
-}
-
 // TestDotenvServesNoHash pins the password on a run's .env end to end: as
 // served, it says the challenge with pw's salt and hash redacted, so nobody
 // reading it (tunneld.to included) receives what would crack the password.
@@ -4780,14 +4645,15 @@ func TestARefusedGrantIsTheRunsAuth(t *testing.T) {
 // default auth's resource metadata names: the provider's origin.
 func TestTheDefaultAuthNamesTheProvider(t *testing.T) {
 	for name, tc := range map[string]struct {
-		opts []Option
-		want string
+		provider string
+		want     string
 	}{
-		"by default":   {nil, `"authorization_servers":["https://tunneld.to/"]`},
-		"--provider's": {[]Option{WithProvider("p.example")}, `"authorization_servers":["https://p.example/"]`},
+		"by default":        {"", `"authorization_servers":["https://tunneld.to/"]`},
+		"the environment's": {"p.example", `"authorization_servers":["https://p.example/"]`},
 	} {
 		t.Run(name, func(t *testing.T) {
-			b := New(tc.opts...)
+			t.Setenv(v1.ProviderEnv, tc.provider)
+			b := New()
 			rec := httptest.NewRecorder()
 			b.auth.ResourceMetadata(rec, httptest.NewRequest("GET", auth.MetadataPath, nil))
 			if !strings.Contains(rec.Body.String(), tc.want) {
@@ -4826,30 +4692,24 @@ func urlsOf(origins v1.Origins) []*url.URL {
 	return out
 }
 
-// connectingTunnel never passes the public address check: Ready never
-// delivers. once connects, or ends, as soon as it is given its origin.
 // TestPayloadRecordIDMints pins a run payload's TUNNELD_RECORD_ID, the only
-// record id the run has, minting by it: at the mint libtunnel's record id is
-// the payload's, with no DNS wait, and no cached spec hints it; without one,
-// the cached spec does, as before.
+// record id the run has, minting by it: at the mint the engine's record id is
+// the payload's and no cached spec hints it; without one, the cached spec
+// does, as before.
 func TestPayloadRecordIDMints(t *testing.T) {
 	for name, record := range map[string]string{"a payload record": "rec-payload", "none": ""} {
 		t.Run(name, func(t *testing.T) {
-			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan libtunnel.TunnelV1, 1)}
-			c := connectingTunnel{fakeTunnel: fake}
-			c.once = func() { fake.listen(libtunnel.Event{Kind: libtunnel.EventHostnameReady}) }
+			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan struct{})}
 			h := newRunHarness(t, fake, "http://localhost:3000")
-			for _, name := range []string{v1.RecordIDEnv, ltv1.CloudflareRecordIDEnv, ltv1.CloudflareMintWaitEnv, v1.ReadyOnConnectEnv, v1.HTTPOriginEnv} {
+			for _, name := range []string{v1.RecordIDEnv, tunnel.RecordIDEnv, v1.HTTPOriginEnv} {
 				t.Setenv(name, "")
 			}
 			h.cache.cached = "cached-spec"
-			var minted struct{ spec, record, wait string }
+			var minted struct{ spec, record string }
 			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
-			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(spec string) libtunnel.TunnelV1 {
-				minted.spec, minted.record, minted.wait = spec, os.Getenv(ltv1.CloudflareRecordIDEnv), os.Getenv(ltv1.CloudflareMintWaitEnv)
-				if record != "" {
-					return c
-				}
+			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
+				fake.start(ctx, spec)
+				minted.spec, minted.record = fake.hint, os.Getenv(tunnel.RecordIDEnv)
 				return fake
 			}))
 			ctx, cancel := context.WithCancel(t.Context())
@@ -4866,42 +4726,33 @@ func TestPayloadRecordIDMints(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatalf("run() = %v", err)
 			}
-			want := struct{ spec, record, wait string }{"cached-spec", "", ""}
+			want := struct{ spec, record string }{"cached-spec", ""}
 			if record != "" {
-				want = struct{ spec, record, wait string }{"", record, "0"}
+				want = struct{ spec, record string }{"", record}
 			}
 			if minted != want {
-				t.Errorf("minted with spec %q, record id %q, wait %q; want %q, %q, %q", minted.spec, minted.record, minted.wait, want.spec, want.record, want.wait)
+				t.Errorf("minted with spec %q, record id %q; want %q, %q", minted.spec, minted.record, want.spec, want.record)
 			}
 		})
 	}
 }
 
 // TestPayloadOriginWins pins a run payload's HTTP_ORIGIN kept once the tunnel
-// is up, over the https://<hostname> tunneld would set, whether the run hook
-// waits for the tunnel or not; and tunneld's own when the payload has none.
+// is up, over the https://<hostname> tunneld would set; and tunneld's own when
+// the payload has none.
 func TestPayloadOriginWins(t *testing.T) {
 	for name, tc := range map[string]struct {
-		ready, payload, want string
+		payload, want string
 	}{
-		"payload, waiting":    {"true", "http://name.localhost:8787", "http://name.localhost:8787"},
-		"payload, not":        {"", "http://name.localhost:8787", "http://name.localhost:8787"},
-		"no payload, waiting": {"true", "", "https://name.localhost"},
-		"no payload, not":     {"", "", "https://name.localhost"},
+		"payload":    {"http://name.localhost:8787", "http://name.localhost:8787"},
+		"no payload": {"", "https://name.localhost"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan libtunnel.TunnelV1, 1)}
-			var tun libtunnel.TunnelV1 = fake
-			if tc.ready == "true" {
-				c := connectingTunnel{fakeTunnel: fake}
-				c.once = func() { fake.listen(libtunnel.Event{Kind: libtunnel.EventHostnameReady}) }
-				tun = c
-			}
+			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan struct{})}
 			h := newRunHarness(t, fake, "http://localhost:3000")
-			t.Setenv(v1.ReadyOnConnectEnv, tc.ready)
 			t.Setenv(v1.HTTPOriginEnv, "")
 			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
-			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(string) libtunnel.TunnelV1 { return tun }))
+			v1.Apply(h.b, WithHooks(hk))
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			origin := ""
@@ -4919,77 +4770,6 @@ func TestPayloadOriginWins(t *testing.T) {
 			}
 			if origin != tc.want {
 				t.Errorf("%s once up = %q, want %q", v1.HTTPOriginEnv, origin, tc.want)
-			}
-		})
-	}
-}
-
-type connectingTunnel struct {
-	*fakeTunnel
-	once func()
-}
-
-func (c connectingTunnel) Ready() <-chan libtunnel.TunnelV1 { return make(chan libtunnel.TunnelV1) }
-func (c connectingTunnel) URL() *url.URL                    { return nil }
-func (c connectingTunnel) Hostname() string                 { return "name.localhost" }
-func (c connectingTunnel) WithLocalURL(u *url.URL) libtunnel.TunnelV1 {
-	c.fakeTunnel.WithLocalURL(u)
-	go c.once()
-	return c
-}
-
-// The fake's other builders answer the fake itself, which would drop the
-// overrides above, so each answers the wrapper.
-func (c connectingTunnel) WithToken(s string) libtunnel.TunnelV1 { c.fakeTunnel.WithToken(s); return c }
-func (c connectingTunnel) WithHeader(k, v string) libtunnel.TunnelV1 {
-	c.fakeTunnel.WithHeader(k, v)
-	return c
-}
-func (c connectingTunnel) WithContext(ctx context.Context) libtunnel.TunnelV1 {
-	c.fakeTunnel.WithContext(ctx)
-	return c
-}
-func (c connectingTunnel) WithEventListener(fn func(libtunnel.Event)) libtunnel.TunnelV1 {
-	c.fakeTunnel.WithEventListener(fn)
-	return c
-}
-func (c connectingTunnel) WithLogger(*slog.Logger) libtunnel.TunnelV1 { return c }
-
-func TestReadyOnConnect(t *testing.T) {
-	for name, connects := range map[string]bool{"up at the first connection": true, "ended before one": false} {
-		t.Run(name, func(t *testing.T) {
-			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan libtunnel.TunnelV1, 1)}
-			refused := errors.New("refused")
-			tun := connectingTunnel{fakeTunnel: fake}
-			tun.once = func() {
-				if connects {
-					fake.listen(libtunnel.Event{Kind: libtunnel.EventHostnameReady})
-				} else {
-					fake.Cancel(refused)
-				}
-			}
-			h := newRunHarness(t, fake, "http://localhost:3000")
-			t.Setenv(v1.ReadyOnConnectEnv, "true")
-			WithTunnelFactory(func(string) libtunnel.TunnelV1 { return tun })(h.b)
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			saved := false
-			t.Setenv(v1.HTTPOriginEnv, "")
-			origin := ""
-			h.cache.onSave = func() { saved, origin = true, os.Getenv(v1.HTTPOriginEnv); cancel() }
-
-			err := h.run(t, ctx)
-			if connects && (err != nil || !saved) {
-				t.Fatalf("run() = %v, saved %v; want a run that came up", err, saved)
-			}
-			if connects && origin != "https://name.localhost" {
-				t.Errorf("%s at the save = %q, want the tunnel's origin, set as it came up", v1.HTTPOriginEnv, origin)
-			}
-			if !connects && (!errors.Is(err, refused) || saved) {
-				t.Fatalf("run() = %v, saved %v; want %v", err, saved, refused)
-			}
-			if slices.Contains(h.order, "url") {
-				t.Errorf("URL was asked, which waits for the public address: %v", h.order)
 			}
 		})
 	}

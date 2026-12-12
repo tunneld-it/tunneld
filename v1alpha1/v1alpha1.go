@@ -7,12 +7,13 @@
 package v1alpha1
 
 import (
+	"cmp"
 	"context"
 	"io"
 	"net/url"
+	"os"
 	"sync"
 
-	"github.com/cnuss/libtunnel"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
@@ -32,6 +33,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/run"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
 
 // Option configures a BuilderImpl at construction. The nine builder options
@@ -54,15 +56,15 @@ func NewOrigin(u *url.URL) v1.Origin { return origins.NewOrigin(u) }
 // replaceable with the matching With* option below. A function that maps a
 // value to a value gets no contract; see CONTRIBUTING.
 
-// WithTunnelFactory replaces how a spec becomes a tunnel. The default is
-// libtunnel.From: From("") mints fresh and From(spec) hints with what a run
-// cached, so there is one call and nothing to choose between — which is why
-// this is a function and not a contract with an implementation behind it.
-// What it is for is a run that must not reach the edge: a test drives a fake
-// tunnel through here, and an embedder with a tunnel of its own can do the
-// same.
-func WithTunnelFactory(from func(spec string) libtunnel.TunnelV1) Option {
-	return func(b *BuilderImpl) { b.newTunnel = from }
+// Tunnel is tunnel.Tunnel.
+type Tunnel = tunnel.Tunnel
+
+// WithTunnelFactory replaces how a run's tunnels are made. The default is
+// tunnel.New. What it is for is a run that must not reach the edge: a test
+// drives a fake tunnel through here, and an embedder with a tunnel of its own
+// can do the same.
+func WithTunnelFactory(make func(ctx context.Context, spec string, opts ...tunnel.Option) Tunnel) Option {
+	return func(b *BuilderImpl) { b.newTunnel = make }
 }
 
 // Cache is cache.Cache.
@@ -236,17 +238,21 @@ func (b *BuilderImpl) owner() string {
 	return b.runCache.Owner()
 }
 
-// authorizationServer is the provider's issuer, as the --provider flag or its
-// default settles it: its origin as a URL, with the trailing slash its
-// discovery and tokens name. What the default auth names as the server a
-// token for this tunnel comes from.
+// authorizationServer is the provider's issuer: its origin as a URL, with the
+// trailing slash its discovery and tokens name. What the default auth names as
+// the server a token for this tunnel comes from.
 func (b *BuilderImpl) authorizationServer() string {
 	return b.origin() + "/"
 }
 
-// origin is the provider's origin, https://<host>: --provider's, else the
-// default's.
-func (b *BuilderImpl) origin() string { return router.ProviderOrigin(b.provider) }
+// origin is the provider's origin, https://<host>.
+func (b *BuilderImpl) origin() string { return router.ProviderOrigin(b.provider()) }
+
+// provider is the host minted against: v1.ProviderEnv's, a development and
+// override knob, else v1.DefaultProvider.
+func (b *BuilderImpl) provider() string {
+	return cmp.Or(os.Getenv(v1.ProviderEnv), v1.DefaultProvider)
+}
 
 // WithRun replaces what takes a run's tunnel from its spec to its end. The
 // default is run.New().
@@ -318,7 +324,9 @@ func New(opts ...Option) *BuilderImpl {
 		WithMotd(board),
 		WithAuth(auth.New(auth.WithSecret(b.secret), auth.WithOwner(b.owner), auth.WithAuthorizationServer(b.authorizationServer), auth.WithLog(log.Logger()))),
 		WithRun(run.New()),
-		WithTunnelFactory(libtunnel.From),
+		WithTunnelFactory(func(ctx context.Context, spec string, opts ...tunnel.Option) Tunnel {
+			return tunnel.New(ctx, spec, opts...)
+		}),
 		WithCache(cache.New()),
 		WithDisplay(display.New(display.WithMotd(board))),
 		WithRouter(router.New()),
@@ -347,7 +355,6 @@ func New(opts ...Option) *BuilderImpl {
 type BuilderImpl struct {
 	name      string
 	origins   []string
-	provider  string
 	logLevel  string
 	multiview bool
 	noCache   bool
@@ -392,9 +399,9 @@ type BuilderImpl struct {
 	// npm launcher; nil, the default, is neither. See WithPid.
 	pid Pid
 
-	// newTunnel is how a spec becomes a tunnel: libtunnel.From, or what a
-	// test put there so a run never reaches the edge. See WithTunnelFactory.
-	newTunnel func(spec string) libtunnel.TunnelV1
+	// newTunnel is how a run's tunnels are made: tunnel.New, or what a test
+	// put there so a run never reaches the edge. See WithTunnelFactory.
+	newTunnel func(ctx context.Context, spec string, opts ...tunnel.Option) Tunnel
 
 	// The collaborators Command's RunE composes, each behind a contract
 	// declared above. Seeded by New; a test or a contributor swaps one with

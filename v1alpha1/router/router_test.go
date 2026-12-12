@@ -32,8 +32,6 @@ import (
 	"github.com/cloudflare/cloudflared/connection"
 	"github.com/cloudflare/cloudflared/tunnelrpc"
 	"github.com/cloudflare/cloudflared/tunnelrpc/pogs"
-	"github.com/cnuss/libtunnel"
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	"github.com/google/uuid"
 	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
@@ -43,6 +41,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/websocket"
 )
@@ -2154,9 +2153,9 @@ func (r *relayRegistrar) UpdateLocalConfiguration(context.Context, []byte) error
 // relayEdge is a provider serving its tunnels from a relay of its own, as
 // tunneld.it does: a mint answering a tunnel with X-Tunnel-Relay, and the
 // relay, each WebSocket plain HTTP/2 with the edge its client, registering
-// on the control stream. It returns each registered connection's client:
-// what the edge sends a request through.
-func relayEdge(t *testing.T) <-chan *http2.ClientConn {
+// on the control stream. It returns each registered connection's client,
+// what the edge sends a request through, and the mint's URL.
+func relayEdge(t *testing.T) (<-chan *http2.ClientConn, string) {
 	t.Helper()
 	registered := make(chan *http2.ClientConn, 16)
 	relay := httptest.NewServer(websocket.Server{
@@ -2193,10 +2192,8 @@ func relayEdge(t *testing.T) <-chan *http2.ClientConn {
 		fmt.Fprint(w, spec)
 	}))
 	t.Cleanup(mint.Close)
-	t.Setenv(ltv1.CloudflareProviderEnv, mint.URL)
-	t.Setenv(ltv1.CloudflareMintWaitEnv, "0")
-	t.Setenv(ltv1.CloudflareRelayEnv, "")
-	return registered
+	t.Setenv("LIBTUNNEL__CLOUDFLARE_RELAY", "")
+	return registered, mint.URL
 }
 
 // edgeRoundTrip sends requests through an edge's connection, with auth as
@@ -2229,16 +2226,15 @@ func (e edgeRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// TestHooksCrossTheTunnel pins Exec end to end over the tunnel: a libtunnel
-// tunnel to the router, its HooksService path sent over HTTP/2 without TLS
-// as the run sets it, and from the edge's side of the tunnel Exec both ways
+// TestHooksCrossTheTunnel pins Exec end to end over the tunnel: a tunnel to
+// the router, its HooksService path sent over HTTP/2 without TLS as the
+// tunnel sets it, and from the edge's side of the tunnel Exec both ways
 // at once, stdin echoed while the caller's side is open, behind the secret.
 func TestHooksCrossTheTunnel(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("exec is not offered on Windows")
 	}
-	registered := relayEdge(t)
-	t.Setenv(ltv1.CloudflareH2CPathEnv, hooks.ServicePath)
+	registered, provider := relayEdge(t)
 	secret := []byte("s3cr3t")
 	r := New(WithCache(cacheOf{secret: secret, key: runKey}), WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithRecordsTo(io.Discard))))
 	local, err := r.Route(t.Context(), WithOrigins(listOf(t, echo(t, "solo"))))
@@ -2249,8 +2245,7 @@ func TestHooksCrossTheTunnel(t *testing.T) {
 
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()
-	tun := libtunnel.New(libtunnel.Cloudflare()).WithContext(ctx).WithLocalURL(local)
-	_ = tun.Ready()
+	tun := tunnel.New(ctx, "", tunnel.WithProvider(provider), tunnel.WithLocalURL(local))
 	var cc *http2.ClientConn
 	select {
 	case cc = <-registered:

@@ -120,3 +120,14 @@ func TestContractOptionsLand(t *testing.T) {
 		t.Error("WithCacheDir left no cache behind")
 	}
 }
+
+// TestProvider pins the host a run mints against: TUNNELD_PROVIDER's, a
+// development and override knob, and the default without it.
+func TestProvider(t *testing.T) {
+	for env, want := range map[string]string{"": v1.DefaultProvider, "p.example": "p.example", "http://192.168.127.1:8787/tunnel": "http://192.168.127.1:8787/tunnel"} {
+		t.Setenv(v1.ProviderEnv, env)
+		if got := New().provider(); got != want {
+			t.Errorf("%s=%q: provider() = %q, want %q", v1.ProviderEnv, env, got, want)
+		}
+	}
+}

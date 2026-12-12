@@ -120,7 +120,7 @@ tunneld http://localhost:3000 http://localhost:4000
 ```
 
 ```
-tunneld v0.0.68 (libtunnel v0.1.11, built go1.26.5, cache 3f1c0e2a9b7d4c68)
+tunneld v0.0.68 (built go1.26.5, cache 3f1c0e2a9b7d4c68)
 https://0t8qsb6pq3.tunneld.domain/
   -> http://localhost:3000
   -> http://localhost:4000
@@ -131,7 +131,7 @@ With `--multiview=false` the panel goes away and each origin is named by its
 own address instead:
 
 ```
-tunneld v0.0.68 (libtunnel v0.1.11, built go1.26.5, cache 3f1c0e2a9b7d4c68)
+tunneld v0.0.68 (built go1.26.5, cache 3f1c0e2a9b7d4c68)
 https://0t8qsb6pq3.tunneld.domain/?0
   -> http://localhost:3000
 https://0t8qsb6pq3.tunneld.domain/?1
@@ -230,7 +230,7 @@ That metadata URL is the origins' path, and tunneld answers it only when
 nothing else does. A `GET` or `HEAD` of `/.well-known/oauth-protected-resource`
 goes to the origin first; only a `404`, or no origin listening, is answered
 with tunneld's metadata: the tunnel's hostname as the `resource`, and the
-provider (`https://tunneld.to`, or `--provider`'s) as its authorization
+provider (`https://tunneld.to`, or `TUNNELD_PROVIDER`'s) as its authorization
 server. Its `scopes_supported` are `openid`, `profile` and `offline_access`,
 which a client registered for refresh tokens asks for to stay signed in past
 its access token's hour, and the [scopes](#scopes) that reach an origin,
@@ -664,7 +664,7 @@ are watching, and the size everyone has settled on.
 ╭─ attach://dockerd/tunneld-example ───────────────────────────────── https://0t8qsb6pq3.tunneld.domain/ ╮
 │➜  ~ ls                                                                                                 │
 │                                                                                                        │
-╰─ ^K  commands ── tunneld v0.0.68 (libtunnel v0.1.11, built go1.26.5) ── my-laptop (2 viewers) [104×2] ╯
+╰─ ^K  commands ── tunneld v0.0.68 (built go1.26.5) ───────────────────── my-laptop (2 viewers) [104×2] ╯
 ```
 
 The origin is written the way you typed it, so the same string pasted back into
@@ -678,10 +678,10 @@ show there until the tunnel is up, because a container is attached before the
 tunnel exists.
 
 The build along the bottom starts with tunneld's name, and that is a link too,
-to the provider (tunneld.to, or `--provider`'s), so whoever you sent the
+to the provider (tunneld.to, or `TUNNELD_PROVIDER`'s), so whoever you sent the
 address to can find out what is serving it. The "nothing is running" page's
 credit links there too, and a sign-in names it: "Sign in with tunneld.it"
-under `--provider=tunneld.it`. Its query says it came from a frame and which release drew it,
+under `TUNNELD_PROVIDER=tunneld.it`. Its query says it came from a frame and which release drew it,
 and nothing about the tunnel, the origin or your machine. The page opens every
 link with no `Referer` and no `opener`: the hostname is the tunnel's only
 secret, and a `Referer` would carry it to whatever site a link names.
@@ -925,7 +925,7 @@ tunnel's own address:
 tunneld :3000 :4000 :5000
 ```
 ```
-tunneld v0.0.68 (libtunnel v0.1.11, built go1.26.5, cache 5d2a7e61c0b8f394)
+tunneld v0.0.68 (built go1.26.5, cache 5d2a7e61c0b8f394)
 https://0t8qsb6pq3.tunneld.domain/
   -> http://localhost:3000
   -> http://localhost:4000
@@ -1003,7 +1003,7 @@ run, cached spec or fresh.
 On a terminal holding both, with `--multiview=false`, that reads as a map:
 
 ```
-tunneld v0.0.68 (libtunnel v0.1.11, built go1.26.5, cache 3f1c0e2a9b7d4c68)
+tunneld v0.0.68 (built go1.26.5, cache 3f1c0e2a9b7d4c68)
 https://0t8qsb6pq3.tunneld.domain/?0
   -> http://localhost:3000
 https://0t8qsb6pq3.tunneld.domain/?1
@@ -1110,7 +1110,6 @@ default.**
 | Flag | Variable | Effect |
 | ---- | -------- | ------ |
 | `--no-cache` | `TUNNELD_NO_CACHE` | Don't cache the tunnel spec: mint a fresh hostname every run. Cached, it goes to `<user cache dir>/tunneld/<key>.env` — one file per working directory and set of origins, where the key names that pairing and the banner prints it. Never the working directory by default: a spec is credentials, and a checkout is the one place they must not land. `TUNNELD_CACHE_DIR` moves it, with the run's `.pid` and `.log`, and has no flag; an embedding program's `v1alpha1.WithCacheDir` beats it. |
-| `--provider` | `TUNNELD_PROVIDER` | Provider host to mint against. Default `tunneld.to`. |
 | `--log-level` | `TUNNELD_LOG` | `debug`\|`info`\|`warn`\|`error` on stderr. Default silent. The run's log file and the terminal's log view keep info and above regardless, and debug too when this asks for it; see [Logs](#logs). |
 | `--multiview` | `TUNNELD_MULTIVIEW` | Answer the tunnel's own address with a panel framing every origin. **Default on**, and inert with a single origin, which keeps the bare address for itself. |
 | `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the panel when there is one, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for an address of 34 to 37 characters the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
@@ -1540,7 +1539,7 @@ curl -b jar -u '<app user>:<app password>' https://<host>/api
 ### Single Sign-On
 
 A tunnel can let in only the people it lists, signed in through the provider
-(tunneld.to, or `--provider`'s):
+(tunneld.to, or `TUNNELD_PROVIDER`'s):
 
 ```sh
 TUNNELD_WWW_AUTHENTICATE='Bearer realm="<host>", sub="github:1234567 github:7654321"' tunneld :3000
@@ -1671,13 +1670,13 @@ after construction still lands.
 | -------- | ------- | ------ |
 | `TUNNELD_ORIGINS` | the arguments | Local origins, comma-separated in the order argv would take them. An origin URL containing a literal comma has to arrive as an argument, which is parsed for no separator. |
 | `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip the spec cache, so every run mints a fresh hostname. Any value `strconv.ParseBool` accepts. |
-| `TUNNELD_RECORD_ID` | *(no flag)* | A provider's record to mint the hostname back by, at startup or in a microVM's `run` payload `env` ([hooks](./hooks.md)): handed to libtunnel as `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, with `TUNNELD_NO_CACHE=1`, so no cached spec hints the mint with another, `LIBTUNNEL__CLOUDFLARE_MINT_WAIT=0`, so the mint waits for no DNS to spread, and `TUNNELD_READY_ON_CONNECT=true`, so the tunnel is up at its first edge connection: a provider handing one over knows the run's environment. Neither record id reaches a program tunneld starts, `hooks.d` scripts aside, which see libtunnel's, nor a served terminal, its startup files exporting one back included. |
+| `TUNNELD_RECORD_ID` | *(no flag)* | A provider's record to mint the hostname back by, at startup or in a microVM's `run` payload `env` ([hooks](./hooks.md)): handed to libtunnel as `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, with `TUNNELD_NO_CACHE=1`, so no cached spec hints the mint with another: a provider handing one over knows the run's environment. **A record id is a credential:** a mint by a live record's id answers its secret, so whoever knows or guesses the id can take the tunnel. The ids a provider mints are random; a name you choose yourself, such as `my-demo`, is only as safe as it is hard to guess. Neither record id reaches a program tunneld starts, `hooks.d` scripts aside, which see libtunnel's, nor a served terminal, its startup files exporting one back included. |
 | `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached spec, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A spec is credentials, so one inside a checkout is one `git add` can commit. `-k` and `-l` look there too. `make clean` does not remove it. |
 | `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768` (IPv6 and IPv4), or `0.0.0.0:32768` (IPv4 alone): see [A microVM's hooks](./hooks.md). Set, the tunnel is minted only once the provider's `run` hook comes. Unset, none is opened and the tunnel starts at once. Nothing but what reaches the address guards it. |
 | `TUNNELD_HOOKS_DIR` | *(no flag)* | The directory whose executables answer a microVM's lifecycle hooks: see [A microVM's hooks](./hooks.md#lifecycle-hooks). Unset, `/etc/tunneld/hooks.d`. |
 | `TUNNELD_HOOKS_PATHS` | *(no flag)* | Lifecycle paths served beside the providers' own, comma-separated. |
 | `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | *(no flag)* | How long a lifecycle hook may take, from 1 s up to its ceiling: see [Time](./hooks.md#time). |
-| `TUNNELD_PROVIDER` | `--provider` | Quick-tunnel provider host. |
+| `TUNNELD_PROVIDER` | *(no flag)* | The provider to mint against: a host, or an endpoint URL with its scheme. A development and override knob. Default `tunneld.to`. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_QR` | `--qr` | Whether to print the address as a QR code on stderr. Any value `strconv.ParseBool` accepts. |
@@ -1726,8 +1725,8 @@ resolved (the name first, the result and its mark, `✓`, `!` or `✗`, at the
 end of the line), then the route a run would take and one sentence saying
 whether tunneld will work here and how, and it exits. It mints nothing and
 opens no tunnel: every check is a lookup, a request that changes nothing, or a
-handshake closed as soon as it completes. `--provider` picks the host checked,
-as for a run.
+handshake closed as soon as it completes. `TUNNELD_PROVIDER` picks the host
+checked, as for a run.
 
 Only the `address check`, the `GET` and `POST` to the provider's `/ping`, direct
 `HTTP/2` and the `relay` decide the route and the last line. Every other check is
