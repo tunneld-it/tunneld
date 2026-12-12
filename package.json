@@ -20,10 +20,9 @@
     "coding-agent",
     "claude-code",
     "dev-server",
-    "tunnel-pizza",
     "tunneld"
   ],
-  "homepage": "https://tunnel.pizza",
+  "homepage": "https://tunneld.it",
   "bugs": {
     "url": "https://github.com/tunneld-it/tunneld/issues"
   },

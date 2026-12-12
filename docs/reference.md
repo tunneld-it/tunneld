@@ -11,7 +11,6 @@ For embedding tunneld in a Go program, see [embedding.md](./embedding.md).
 - [The frame](#the-frame)
 - [No arguments at all](#no-arguments-at-all)
 - [The console you started it from](#the-console-you-started-it-from)
-- [Identity](#identity)
 - [Multiview](#multiview)
 - [Output contract](#output-contract)
 - [The browser](#the-browser)
@@ -231,7 +230,7 @@ That metadata URL is the origins' path, and tunneld answers it only when
 nothing else does. A `GET` or `HEAD` of `/.well-known/oauth-protected-resource`
 goes to the origin first; only a `404`, or no origin listening, is answered
 with tunneld's metadata: the tunnel's hostname as the `resource`, and the
-provider (`https://tunnel.pizza`, or `--provider`'s) as its authorization
+provider (`https://tunneld.to`, or `--provider`'s) as its authorization
 server. Its `scopes_supported` are `openid`, `profile` and `offline_access`,
 which a client registered for refresh tokens asks for to stay signed in past
 its access token's hour, and the [scopes](#scopes) that reach an origin,
@@ -276,9 +275,9 @@ too, from the tunnel's [owner](#the-owner) on any tunnel, or from a listed
 person on one set to [Single Sign-On](#single-sign-on). Whether a token is
 issued for the MCP server at all is the provider's to decide.
 
-Agents reach these tools through tunnel.pizza's MCP server, which relays
-each call here; its tool descriptions are the ones an agent reads. The
-descriptions this server lists are a line each.
+A provider's own MCP server may relay calls here, and then its tool
+descriptions are the ones an agent reads. The descriptions this server lists
+are a line each.
 
 ```sh
 claude mcp add --transport http tunneld https://<host>/_tunneld/mcp \
@@ -294,9 +293,9 @@ claude mcp add --transport http tunneld https://<host>/_tunneld/mcp
 #### The owner
 
 A mint answer may name the tunnel's owner: `X-Tunneld-Owner: github:<id>`,
-in the form a provider token's `sub` takes. On tunnel.pizza that is the
-GitHub account whose token minted the tunnel, nobody for an anonymous mint
-(tunnel.pizza#56; until it ships, no mint names an owner).
+in the form a provider token's `sub` takes: the account whose credential
+minted the tunnel, nobody for an anonymous mint. The credential goes only to
+the default provider, tunneld.to.
 tunneld takes whatever the latest mint answered: the owner counts as listed
 for the MCP server on any tunnel, and as listed on a tunnel set to Single
 Sign-On. A password tunnel still asks its owner for the password at the
@@ -679,7 +678,7 @@ show there until the tunnel is up, because a container is attached before the
 tunnel exists.
 
 The build along the bottom starts with tunneld's name, and that is a link too,
-to the provider (tunnel.pizza, or `--provider`'s), so whoever you sent the
+to the provider (tunneld.to, or `--provider`'s), so whoever you sent the
 address to can find out what is serving it. The "nothing is running" page's
 credit links there too, and a sign-in names it: "Sign in with tunneld.it"
 under `--provider=tunneld.it`. Its query says it came from a frame and which release drew it,
@@ -917,47 +916,6 @@ not.
 Pasting works as it does in any terminal, and an app that asked to be told
 the difference between pasted and typed text still is.
 
-## Identity
-
-The mint request can carry a credential, so a provider that gates minting can
-tell who is asking. tunneld does not create one — it looks where this machine
-already keeps one, and sends what it finds:
-
-```sh
-tunneld :3000                               # the default, github,anthropic
-tunneld --identity-providers=anthropic :3000
-tunneld --identity-providers= :3000         # send nothing
-```
-
-Every provider in the list is asked at once, and the first **in the list** to
-find a credential wins: the order is a preference, not a race, so which lookup
-happens to finish first never decides. Once the answer is known, the ones
-still looking are stopped. A list of several costs the slowest lookup it has
-to wait for, not their sum.
-
-`github` asks `gh auth token` first, since a logged-in `gh` is the identity the
-machine is actually using, and falls back to `GITHUB_TOKEN`, `GH_TOKEN`,
-`GITHUB_PERSONAL_ACCESS_TOKEN` and `ACTIONS_RUNTIME_TOKEN`, in that order. The
-last of those is the Actions runner's own token, scoped to the runner's
-services rather than the GitHub API; it is sent because it is the only
-credential a default Actions job has, and what it is worth is the mint
-provider's call.
-
-`anthropic` reads the OAuth token a Claude Code workspace keeps at
-`/home/claude/.claude/remote/.oauth_token`. Anywhere else there is no such
-file, and it finds nothing without a wait.
-
-Finding nothing is ordinary: the tunnel mints anonymously, as every tunnel did
-before this. A name the list carries that tunneld has no provider for is an
-error before anything is minted, so a typo does not quietly send nothing.
-
-`LIBTUNNEL_TOKEN` is the operator's own override and outranks all of it — set
-it and no provider is consulted at all.
-
-The credential never appears in a log line, an error, the origin map or the
-cached spec. `--log-level=debug` says which provider answered, never what it
-answered with.
-
 ## Multiview
 
 Several origins behind one hostname are also served as one page, at the
@@ -1152,17 +1110,16 @@ default.**
 | Flag | Variable | Effect |
 | ---- | -------- | ------ |
 | `--no-cache` | `TUNNELD_NO_CACHE` | Don't cache the tunnel spec: mint a fresh hostname every run. Cached, it goes to `<user cache dir>/tunneld/<key>.env` — one file per working directory and set of origins, where the key names that pairing and the banner prints it. Never the working directory by default: a spec is credentials, and a checkout is the one place they must not land. `TUNNELD_CACHE_DIR` moves it, with the run's `.pid` and `.log`, and has no flag; an embedding program's `v1alpha1.WithCacheDir` beats it. |
-| `--provider` | `TUNNELD_PROVIDER` | Quick-tunnel provider host to mint against. Default `tunnel.pizza`. |
+| `--provider` | `TUNNELD_PROVIDER` | Provider host to mint against. Default `tunneld.to`. |
 | `--log-level` | `TUNNELD_LOG` | `debug`\|`info`\|`warn`\|`error` on stderr. Default silent. The run's log file and the terminal's log view keep info and above regardless, and debug too when this asks for it; see [Logs](#logs). |
 | `--multiview` | `TUNNELD_MULTIVIEW` | Answer the tunnel's own address with a panel framing every origin. **Default on**, and inert with a single origin, which keeps the bare address for itself. |
-| `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the panel when there is one, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for the addresses tunnel.pizza mints the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
+| `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the panel when there is one, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for an address of 34 to 37 characters the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
 | `--mcp` | `TUNNELD_MCP` | Serve MCP on stdin and stdout, for the MCP client that started the run: a plugin's stdio server. stdout then carries JSON-RPC and nothing else, so the addresses a run would print there go to stderr, as does whatever else writes to stdout while it runs: a library, or a program the run starts, and a pipe on stdin is the client's rather than a `kubectl debug -i` session's, so no line on it stops the run: the client closing it does, as a signal would, once that client has sent something on it. A stdin that closes with nothing ever sent (`/dev/null`, or one closed from the start) has no client on it, and the run keeps serving MCP over HTTP, as does a run whose stdout can't be held for the client, which says so in its log. The tunnel's MCP server at `/_tunneld/mcp` is there either way. **Default off.** |
 | `-s`, `--silent` | `TUNNELD_SILENT` | Print only the address on stdout, once the tunnel is up, and none of tunneld's own lines on stderr: no banner, origin lines, spinner or stop hint, and no frame or tab. Errors, logs and `--qr` still reach stderr; a program's output goes where it would without `-s`, and nowhere on a terminal. See [Output contract](#output-contract). **Default off.** |
 | `-d`, `--detach` | `TUNNELD_DETACH` | Run in the background: the run is started again in a session of its own, and the prompt comes back once its address is out, with a summary on stderr (none with `-s`). The same run already going is handed back instead. Not on Windows. See [In the background](#in-the-background). **Default off.** |
 | `-l`, `--list` | `TUNNELD_LIST` | List the runs registered on this machine, a line each, and exit; with `-s`, as one JSON array. Takes no origins. See [In the background](#in-the-background). **Default off.** |
 | `-k`, `--kill` | `TUNNELD_KILL` | Stop every run registered on this machine, or the one a pid after it names, the way Ctrl+C would, and exit. See [In the background](#in-the-background). Not on Windows. **Default off.** |
 | `--preflight` | `TUNNELD_PREFLIGHT` | Check every network path a tunnel depends on, say which route a run would take, and exit; mints nothing and opens no tunnel. With `-s`, the report as JSON. See [Preflight](#preflight). **Default off.** |
-| `--identity-providers` | `TUNNELD_IDENTITY_PROVIDERS` | Identity providers to find a mint credential with, all asked at once, the first in the list to find one winning. **Default `github,anthropic`**: `gh auth token` and then the GitHub environment variables, then a Claude Code workspace's OAuth token. Empty sends no credential. A name with no provider behind it is an error before the tunnel is minted, so a typo does not quietly send nothing. `LIBTUNNEL_TOKEN` outranks all of it. |
 
 So the whole thing runs from a container with no command line at all:
 
@@ -1486,8 +1443,8 @@ TUNNELD_WWW_AUTHENTICATE='Basic pw="$pbkdf2-sha256$i=600000$<salt>$<hash>"' tunn
 
 The value is a `WWW-Authenticate` challenge whose `pw` parameter is the
 password's PBKDF2-SHA256 hash (600,000 iterations, a 16-byte salt, the
-password NFC-normalized), never the password itself. tunnel.pizza's status
-page sets it for you, hashing in your browser. `Basic` is taken once, with
+password NFC-normalized), never the password itself. A provider's status
+page can set it for you, hashing in your browser. `Basic` is taken once, with
 `pw` and optionally `realm` and `charset`; `Bearer`, once, is
 [Single Sign-On](#single-sign-on); anything else stops the run with an error
 naming the variable.
@@ -1537,10 +1494,10 @@ Changing it on a running tunnel is a `PATCH` to `/_tunneld/.env`:
   line out; or
 - with a **grant**: every `GET /_tunneld/.env` made with the secret answers an
   `X-Tunneld-Grant`, a single-use token good for a minute that may change only
-  `TUNNELD_WWW_AUTHENTICATE`, never the spec. tunnel.pizza hands it to the
+  `TUNNELD_WWW_AUTHENTICATE`, never the spec. A provider hands it to the
   owner's browser, which PATCHes the tunnel directly with
   `Authorization: Bearer <grant>`, so neither the password nor its hash passes
-  through tunnel.pizza. The answer is `204` with `X-Tunneld-Authenticate`.
+  through the provider. The answer is `204` with `X-Tunneld-Authenticate`.
   `/_tunneld/.env` answers CORS for the provider's origin
   (`https://<provider>`) and no other.
 
@@ -1556,7 +1513,7 @@ A PATCH carrying `LIBTUNNEL_SPEC` while the run is still taking the last one
 
 Every mint tells the provider what the tunnel's gate is:
 `X-Tunneld-Authenticate` with the challenge as a visitor would see it (its
-`realm` as set, if one is), absent when the tunnel is public. tunnel.pizza leaves "This tunnel is
+`realm` as set, if one is), absent when the tunnel is public, so a provider can leave "This tunnel is
 publicly accessible." out of a protected tunnel's messages. Every answer under `/_tunneld/`, `ping` among them, carries `X-Tunneld-Authenticate`
 with the challenge in public form, the same way, absent when the tunnel is
 public.
@@ -1564,7 +1521,7 @@ public.
 Every mint also says what the tunnel serves: `X-Tunneld-Origins`, each origin
 in order as scheme, host and path (`exec:///bin/bash, http://localhost:3000`).
 A query, a fragment and credentials are dropped first, since they can hold a
-secret. tunnel.pizza shows the list to the tunnel's owner and to agents the
+secret. A provider can show the list to the tunnel's owner and to agents the
 owner approves, and an origin's place in it is its `n` in `?n`. With it goes
 `X-Tunneld-Host`, the machine's hostname (the `HOSTNAME` a run saves in its
 `.env`), so `localhost` in an origin has a machine to name, and
@@ -1583,7 +1540,7 @@ curl -b jar -u '<app user>:<app password>' https://<host>/api
 ### Single Sign-On
 
 A tunnel can let in only the people it lists, signed in through the provider
-(tunnel.pizza, or `--provider`'s):
+(tunneld.to, or `--provider`'s):
 
 ```sh
 TUNNELD_WWW_AUTHENTICATE='Bearer realm="<host>", sub="github:1234567 github:7654321"' tunneld :3000
@@ -1591,7 +1548,7 @@ TUNNELD_WWW_AUTHENTICATE='Bearer realm="<host>", sub="github:1234567 github:7654
 
 `realm` is the tunnel's hostname and `sub` the people, space-separated, each
 `<provider>:<id>` (GitHub's numeric user id, which a rename never reassigns),
-at most 100. tunnel.pizza's status page writes it for you. `sub` is never sent
+at most 100. A provider's status page can write it for you. `sub` is never sent
 to a visitor; the public form is
 `Bearer realm="<host>", resource_metadata="https://<host>/.well-known/oauth-protected-resource", scope="openid profile offline_access tunnel:http"`.
 `Basic` and `Bearer` may be set together: either lets a visitor in. The
@@ -1641,8 +1598,7 @@ the app's own `Bearer` passes untouched.
 ### Tunnel tokens
 
 The tunnel's [owner](#the-owner) can have the tunnel mint a long-lived token
-for scripts and CI jobs, from tunnel.pizza's status page (⋯ → Create
-token…). It works on any protected tunnel, Password, Single Sign-On or both:
+for scripts and CI jobs, from a provider's status page. It works on any protected tunnel, Password, Single Sign-On or both:
 
 ```sh
 curl -H "Authorization: Bearer $TOKEN" https://<host>/
@@ -1675,7 +1631,7 @@ curl -H "Authorization: Bearer $TOKEN" https://<host>/
   Sign-On, with `X-Tunneld-Sub` naming the owner); a bad one is a `401`;
   before the run has a secret, a `503` with `Retry-After: 2`.
 - **Revoking.** There is no list and no per-token revoke: a new secret
-  (tunnel.pizza's Reset Tunnel) changes the key, which ends every token the
+  (a provider's reset) changes the key, which ends every token the
   tunnel ever minted, and every sign-in.
 
 ### Scopes
@@ -1724,7 +1680,6 @@ after construction still lands.
 | `TUNNELD_PROVIDER` | `--provider` | Quick-tunnel provider host. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |
-| `TUNNELD_IDENTITY_PROVIDERS` | `--identity-providers` | Identity providers to find a mint credential with, comma-separated and in order. Empty sends no credential. |
 | `TUNNELD_QR` | `--qr` | Whether to print the address as a QR code on stderr. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_MCP` | `--mcp` | Whether to serve MCP on stdin and stdout. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_SILENT` | `-s`, `--silent` | Whether to print only the address on stdout, and none of tunneld's own lines on stderr. Any value `strconv.ParseBool` accepts. |
@@ -1857,7 +1812,7 @@ line's sentence; `checks` are the lines in order, each with its `category`,
 | `GET` | The provider's `/ping`, through the proxy a run would use, with the certificate's issuer, so a TLS-intercepting proxy is visible. A certificate tunneld does not trust is named by issuer, with where its CA goes: the system store or `SSL_CERT_FILE`, which Go reads (`NODE_EXTRA_CA_CERTS` it does not). | HTTPS to the provider does not get through. |
 | `POST` | The provider's `/ping` with a POST, the mint's method, sent at the same time as the GET. The mint itself is `POST /tunnel`, which this never sends. tunnel.pizza's edge answers `/ping` for GET, HEAD and POST itself, never from its origin, so a cold start cannot time the Mint lines out; a provider without it still shows whether HTTPS and a POST get there. | A POST is refused where the GET was answered (403, 405 or 407, or any `X-Proxy-Error`, which the line repeats). |
 | `HTTP/2` | A TLS handshake with the edge on TCP 7844, as `h2.cftunnel.com`, dialed from both sources of its address at once, the SRV targets and the DoH answer, each as soon as it resolves; the first handshake to complete counts. Judged on the handshake, not the connect, which some networks accept and then drop. | TCP 7844 is blocked. A filter matching on server name has to allow `h2.cftunnel.com`, not `argotunnel.com`. |
-| `relay` | The WebSocket at `wss://<provider>/relay` (then tunnel.pizza's), through the proxy when one applies, and the edge's TLS completed inside it. | WebSocket upgrades are refused, or something answers TLS for the relay with a certificate tunneld does not trust, named by issuer as for `GET`. |
+| `relay` | The WebSocket at `wss://<provider>/relay`, through the proxy when one applies, and the edge's TLS completed inside it. | WebSocket upgrades are refused, or something answers TLS for the relay with a certificate tunneld does not trust, named by issuer as for `GET`. |
 | `release` | This platform's release binary, `https://github.com/tunneld-it/tunneld/releases/download/<version>/tunneld-<os>-<arch>` (`latest` for a build that is not a release), followed one redirect at a time with a `HEAD` on each, so nothing is downloaded: `github.com` redirects to `release-assets.githubusercontent.com`, GitHub's CDN in front of Azure Blob storage, with a signed address that expires within the hour. The line is the chain of hosts and statuses. Informational: it does not change the route. | A host on the chain does not get through, or answers anything but the file; or there is no binary for this platform. |
 | `npm` | This platform's package as `npx` fetches it: its metadata from the registry (`registry.npmjs.org`, Cloudflare, or `npm_config_registry`), then a `HEAD` on its tarball and each redirect after it. `www.npmjs.com`, the website, is never on that path. Informational. | The registry or the tarball does not get through, or there is no package for this platform. |
 

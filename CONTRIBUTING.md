@@ -52,7 +52,7 @@ Deep-link by filename; line numbers will drift.
 | The launcher's tests, under `node --test` (part of `make test`) | [`v1/v1.test.cjs`](./v1/v1.test.cjs)                  |
 | npm manifest (version stays 0.0.0; the tag is the release) | [`package.json`](./package.json)                          |
 | Claude Code plugin: its manifest (own version, bumped by hand) and MCP servers | [`claude-plugin/`](./claude-plugin)       |
-| The repo's plugin marketplace, the same as tunnel.pizza's | [`.claude-plugin/marketplace.json`](./.claude-plugin/marketplace.json) |
+| The repo's plugin marketplace | [`.claude-plugin/marketplace.json`](./.claude-plugin/marketplace.json) |
 | OpenCode plugin: the npm package's export, the Claude Code plugin's servers in OpenCode's shape (`opencode plugin add tunneld`) | [`opencode-plugin/index.ts`](./opencode-plugin/index.ts) |
 | Release + skip release regex                   | [`.github/workflows/ci.yml`](./.github/workflows/ci.yml)         |
 | The light check for a PR stacked on another branch | [`.github/workflows/pr.yml`](./.github/workflows/pr.yml)     |
@@ -423,25 +423,6 @@ Easy to get wrong from the diff alone:
   ("imposter commit"). Pin to the commit underneath (see existing entries in
   [`scorecard.yml`](./.github/workflows/scorecard.yml)).
 
-- **A mint credential is found, never made.** `v1alpha1/identity` has
-  `attach`'s shape for `attach`'s reason: a list the operator wrote, dispatched
-  by name to providers that each know a different kind of machine. The package
-  owns the `Provider` contract, the name-keyed registry, the lookup — every
-  provider asked at once, the first in the list to find one winning — and the
-  `LIBTUNNEL_TOKEN` rule; a provider is a directory under it
-  (`identity/github`, `identity/anthropic`), and adding one touches neither the builder nor either
-  contract. The builder's `Identity` contract has two methods because the two
-  questions are asked at two moments — `Known` before `Attach` opens anything, so
-  a typo costs nothing, and `Token` just before the mint, so a run that fails
-  earlier never pays for a `gh` subprocess. `Token` returns no error: a
-  provider that finds nothing has not failed, and the run mints anonymously
-  either way. The credential itself is never logged, never put in an error, and
-  never written to the spec cache — debug says which provider answered, never
-  what. The `gh` subprocess needs `Cmd.WaitDelay` and not just a context:
-  cancelling kills `gh`, but its children inherit the pipe `Output` reads, and
-  `Output` blocks until every writer closes it, so a grandchild outliving its
-  parent holds the call open for as long as it runs.
-
 ### Container origins
 
 `v1alpha1/attach/` serves an `attach://dockerd/` origin as a browser terminal, and
@@ -566,7 +547,7 @@ Two things there will bite if you change them without knowing why:
   arrive later through `Attached.Announce`.
 - **A hyperlink needs both ends.** The frame marks its address with OSC 8, the
   build line arrives with tunneld's name marked the same way (a link to
-  tunnel.pizza, built by `frameLine` in the root), and `index.html` sets
+  the provider, built by `frameLine` in the root), and `index.html` sets
   xterm's `linkHandler` — without one xterm underlines the link and does
   nothing when it is clicked, which is worse than not marking it. The handler
   opens with `noopener,noreferrer`: noopener because the container's output

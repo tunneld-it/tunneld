@@ -894,38 +894,6 @@ func (f *fakeRouter) Cancel() {
 	}
 }
 
-// fakeIdentity stands in for the identity package: it answers what it was
-// built with and records what the builder asked it, which is how a case pins
-// the list that settled.
-type fakeIdentity struct {
-	token string
-	err   error
-	known [][]string
-	asked [][]string
-}
-
-func (f *fakeIdentity) Known(names []string) error {
-	f.known = append(f.known, slices.Clone(names))
-	return f.err
-}
-
-func (f *fakeIdentity) Token(_ context.Context, names []string, _ v1.Logger) string {
-	f.asked = append(f.asked, slices.Clone(names))
-	return f.token
-}
-
-// signalIdentity is a fakeIdentity that says on asked, too, each time a
-// credential is looked for.
-type signalIdentity struct {
-	*fakeIdentity
-	asked chan struct{}
-}
-
-func (f *signalIdentity) Token(ctx context.Context, names []string, log v1.Logger) string {
-	f.asked <- struct{}{}
-	return f.fakeIdentity.Token(ctx, names, log)
-}
-
 // fakeMotd stands in for the motd package: it records what Learn was handed
 // and prints one line per message, so a case can see the run reach it and
 // where its output landed.
@@ -3025,19 +2993,17 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 }
 
 // TestRunWaitsForItsHooks pins a run whose hooks drive it: the router and
-// everything before the mint stand up, then nothing is minted, and no
-// credential looked for, until the hooks call Run, whose env the mint then
-// sees; and a run stopped before
-// that ends quietly, having minted nothing.
+// everything before the mint stand up, then nothing is minted until the hooks
+// call Run, whose env the mint then sees; and a run stopped before that ends
+// quietly, having minted nothing.
 func TestRunWaitsForItsHooks(t *testing.T) {
 	t.Run("started", func(t *testing.T) {
 		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
 		fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
-		ident := &signalIdentity{fakeIdentity: &fakeIdentity{token: "a-credential"}, asked: make(chan struct{}, 4)}
 		minted, routed := make(chan struct{}, 1), make(chan struct{})
 		var atMint string
 		h.router.onRoute = func() { close(routed) }
-		v1.Apply(h.b, WithHooks(fake), WithIdentity(ident), WithIdentityProviders("github"),
+		v1.Apply(h.b, WithHooks(fake),
 			WithTunnelFactory(func(string) libtunnel.TunnelV1 {
 				atMint = os.Getenv("LIBTUNNEL__TEST_RECORD_ID")
 				minted <- struct{}{}
@@ -3066,8 +3032,6 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		select {
 		case <-minted:
 			t.Error("minted before Run")
-		case <-ident.asked:
-			t.Error("a credential was looked for before Run")
 		case <-time.After(200 * time.Millisecond):
 		}
 		t.Setenv("LIBTUNNEL__TEST_RECORD_ID", "")
@@ -3080,8 +3044,8 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		if atMint != "abc" {
 			t.Errorf("the mint saw LIBTUNNEL__TEST_RECORD_ID = %q, want the env Run was handed", atMint)
 		}
-		if len(minted) != 1 || len(ident.asked) != 1 || h.tunnels[0].token != "a-credential" {
-			t.Errorf("after Run: minted %d, credential asked %d, token %q; want one mint with it", len(minted), len(ident.asked), h.tunnels[0].token)
+		if len(minted) != 1 {
+			t.Errorf("after Run: minted %d, want one mint", len(minted))
 		}
 	})
 	t.Run("its run hook waits for the tunnel only on ready on connect", func(t *testing.T) {
@@ -4339,137 +4303,6 @@ func TestEnvLogLevelIsStrict(t *testing.T) {
 	}
 }
 
-// TestRunCarriesTheIdentityToken pins the whole path: the list the flag
-// settled reaches Identity, and what Identity found reaches the engine — and
-// the credential reaches neither stream on the way.
-func TestRunCarriesTheIdentityToken(t *testing.T) {
-	const public = "https://foo.tunneld.domain/"
-	h := newRunHarness(t, live(public), ":3000")
-	ident := &fakeIdentity{token: "a-credential"}
-	v1.Apply(h.b, WithIdentity(ident), WithIdentityProviders("github"))
-	ctx, cancel := context.WithCancel(t.Context())
-	h.cache.onSave = cancel
-
-	if err := h.run(t, ctx); err != nil {
-		t.Fatalf("run() = %v", err)
-	}
-
-	want := [][]string{{"github"}}
-	if !slices.EqualFunc(ident.asked, want, slices.Equal) {
-		t.Errorf("Identity was asked for %v, want %v", ident.asked, want)
-	}
-	if !slices.EqualFunc(ident.known, want, slices.Equal) {
-		t.Errorf("Known was asked %v, want %v", ident.known, want)
-	}
-	if got := h.tunnels[0].token; got != "a-credential" {
-		t.Errorf("the engine got tokens %q, want one %q", got, "a-credential")
-	}
-
-	// The discipline the whole feature lives under, pinned where the
-	// credential passes through the most code: it reaches the engine, and
-	// neither stream.
-	if strings.Contains(h.stderr.String(), "a-credential") {
-		t.Errorf("the credential reached stderr: %q", h.stderr.String())
-	}
-	if strings.Contains(h.stdout.String(), "a-credential") {
-		t.Errorf("the credential reached stdout: %q", h.stdout.String())
-	}
-}
-
-// TestRunLooksForTheCredentialOnce pins the credential looked for once a
-// run, at its first mint, and carried by every tunnel it mints after.
-func TestRunLooksForTheCredentialOnce(t *testing.T) {
-	const public = "https://foo.tunneld.domain/"
-	first, next := live(public), live(public)
-	h := newRunHarness(t, first, ":3000")
-	h.tunnels = append(h.tunnels, next)
-	next.order = &h.order
-	ident := &fakeIdentity{token: "a-credential"}
-	changes := make(chan v1.Origins, 2)
-	changes <- originsOf(t, "http://localhost:3000")
-	v1.Apply(h.b, WithIdentity(ident), WithIdentityProviders("github"), WithRun(sendingOrigins{run.New(), changes}))
-	ctx, cancel := context.WithCancel(t.Context())
-	saves := 0
-	h.cache.onSave = func() {
-		if saves++; saves == 1 {
-			go func() { changes <- originsOf(t, "http://localhost:3000", "http://localhost:4000") }()
-			return
-		}
-		cancel()
-	}
-	if err := h.run(t, ctx); err != nil {
-		t.Fatalf("run() = %v", err)
-	}
-	if len(h.specs) != 2 || len(ident.asked) != 1 || first.token != "a-credential" || next.token != "a-credential" {
-		t.Errorf("minted %d, credential looked for %d times, tokens %q and %q; want two mints, one look, both carrying it", len(h.specs), len(ident.asked), first.token, next.token)
-	}
-}
-
-// TestRunRefusesAnUnknownIdentityProvider pins that a typo stops the run
-// before anything external happens — no tunnel asked for, and the message is
-// the one Identity gave.
-func TestRunRefusesAnUnknownIdentityProvider(t *testing.T) {
-	const public = "https://foo.tunneld.domain/"
-	h := newRunHarness(t, live(public), ":3000")
-	refused := fmt.Errorf("%w: %q, only %s", v1.ErrUnknownIdentity, "gitlab", "github")
-	v1.Apply(h.b, WithIdentity(&fakeIdentity{err: refused}), WithIdentityProviders("gitlab"))
-
-	err := h.run(t, t.Context())
-	if !errors.Is(err, v1.ErrUnknownIdentity) {
-		t.Fatalf("run() = %v, want it to wrap ErrUnknownIdentity", err)
-	}
-	if len(h.specs) != 0 {
-		t.Errorf("the engine was asked for %d tunnels, want 0 — the run should stop first", len(h.specs))
-	}
-}
-
-// TestIdentityProvidersSettle pins the precedence the other knobs have: the
-// flag beats the variable, which beats the seed, and what reaches Identity is
-// whichever won.
-func TestIdentityProvidersSettle(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		env  string
-		args []string
-		want []string
-	}{
-		{"the default", "", nil, []string{"github", "anthropic"}},
-		{"the variable", "kubernetes,github", nil, []string{"kubernetes", "github"}},
-		{"the flag beats it", "kubernetes", []string{"--identity-providers=github"}, []string{"github"}},
-		{"empty turns it off", "", []string{"--identity-providers="}, nil},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(v1.IdentityProvidersEnv, tc.env)
-			const public = "https://foo.tunneld.domain/"
-			h := newRunHarness(t, live(public), ":3000")
-			ident := &fakeIdentity{}
-			v1.Apply(h.b, WithIdentity(ident))
-			if err := h.b.Command().ParseFlags(tc.args); err != nil {
-				t.Fatalf("ParseFlags(%v): %v", tc.args, err)
-			}
-			ctx, cancel := context.WithCancel(t.Context())
-			h.cache.onSave = cancel
-
-			if err := h.run(t, ctx); err != nil {
-				t.Fatalf("run() = %v", err)
-			}
-			if len(ident.asked) != 1 || !slices.Equal(ident.asked[0], tc.want) {
-				t.Errorf("Identity was asked for %v, want %v", ident.asked, tc.want)
-			}
-		})
-	}
-}
-
-// TestTheDefaultProvidersAreRegistered pins the one literal this design
-// duplicates: v1.DefaultIdentityProviders names providers that v1 cannot
-// import, so nothing but a test keeps the two in step.
-func TestTheDefaultProvidersAreRegistered(t *testing.T) {
-	b := New()
-	if err := b.identity.Known(splitList(v1.DefaultIdentityProviders)); err != nil {
-		t.Errorf("the default list is not registered by New: %v", err)
-	}
-}
-
 // TestCachingIsOnUnlessItIsTurnedOff pins the switch and everything that can
 // throw it, and pins that throwing it leaves the builder alone: an embedder
 // that runs a command twice gets its cache back on the second run.
@@ -4536,18 +4369,17 @@ func TestTheCacheIsToldWhatTheRunSettledOn(t *testing.T) {
 		t.Fatalf("Getwd: %v", err)
 	}
 	for name, want := range map[string]string{
-		"PWD":                   wd,
-		"CMD":                   strings.Join(os.Args, " "),
-		"TUNNELD_VERSION":       Version(),
-		"LIBTUNNEL_VERSION":     libtunnel.Version(),
-		"SHELL":                 os.Getenv("SHELL"),
-		v1.ProviderEnv:          "example.test",
-		v1.LogEnv:               "debug",
-		v1.MultiviewEnv:         "false",
-		v1.NoCacheEnv:           "false",
-		v1.IdentityProvidersEnv: strings.Join(splitList(v1.DefaultIdentityProviders), ","),
-		v1.QREnv:                "false",
-		v1.MCPEnv:               "false",
+		"PWD":               wd,
+		"CMD":               strings.Join(os.Args, " "),
+		"TUNNELD_VERSION":   Version(),
+		"LIBTUNNEL_VERSION": libtunnel.Version(),
+		"SHELL":             os.Getenv("SHELL"),
+		v1.ProviderEnv:      "example.test",
+		v1.LogEnv:           "debug",
+		v1.MultiviewEnv:     "false",
+		v1.NoCacheEnv:       "false",
+		v1.QREnv:            "false",
+		v1.MCPEnv:           "false",
 	} {
 		if got := h.cache.tracking[name]; got != want {
 			t.Errorf("tracking[%s] = %q, want %q", name, got, want)
@@ -4908,7 +4740,7 @@ func TestEveryMintSaysTheVisibility(t *testing.T) {
 
 // TestDotenvServesNoHash pins the password on a run's .env end to end: as
 // served, it says the challenge with pw's salt and hash redacted, so nobody
-// reading it (tunnel.pizza included) receives what would crack the password.
+// reading it (tunneld.to included) receives what would crack the password.
 func TestDotenvServesNoHash(t *testing.T) {
 	const public = "https://foo.tunneld.domain/"
 	const pw = `Basic pw="$pbkdf2-sha256$i=600000$dHVubmVsLnBpenphL3YwMQ$UFtjhDQ2L2Fb/DQXWXQx19Nx2YTuaTLDIhGHp3Vdn24"`
@@ -4951,7 +4783,7 @@ func TestTheDefaultAuthNamesTheProvider(t *testing.T) {
 		opts []Option
 		want string
 	}{
-		"by default":   {nil, `"authorization_servers":["https://tunnel.pizza/"]`},
+		"by default":   {nil, `"authorization_servers":["https://tunneld.to/"]`},
 		"--provider's": {[]Option{WithProvider("p.example")}, `"authorization_servers":["https://p.example/"]`},
 	} {
 		t.Run(name, func(t *testing.T) {

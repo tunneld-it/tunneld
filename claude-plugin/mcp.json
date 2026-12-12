@@ -1,9 +1,5 @@
 {
   "mcpServers": {
-    "tunnel-pizza": {
-      "type": "http",
-      "url": "https://tunnel.pizza"
-    },
     "tunneld": {
       "command": "npx",
       "args": ["tunneld", "--mcp"]

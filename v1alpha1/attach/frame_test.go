@@ -554,7 +554,7 @@ func TestViewIsBordered(t *testing.T) {
 	// tunneld's name as a link home, and a label is drawn into a buffer of its
 	// own and copied in, which has to carry each cell's link along with its
 	// rune. The markers take no columns, so the row reads as it did without.
-	const home = "https://tunnel.pizza/?utm_source=tunneld"
+	const home = "https://tunneld.to/?utm_source=tunneld"
 	plain := stripSGR(bottomOf(h))
 	h.s.banner = ansi.SetHyperlink(home) + "tunneld" + ansi.ResetHyperlink() + strings.TrimPrefix(testBanner, "tunneld")
 	linked := bottomOf(h)

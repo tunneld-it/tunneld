@@ -205,21 +205,6 @@ func TestAgentHeader(t *testing.T) {
 	}
 }
 
-// TestWithToken pins the mint's credential: anonymous by default, what the
-// token finds once one is set, and a nil token leaving it as it was.
-func TestWithToken(t *testing.T) {
-	if got := New().token(t.Context()); got != "" {
-		t.Errorf("the default credential = %q, want anonymous", got)
-	}
-	found := WithToken(func(context.Context) string { return "c" })
-	if got := New(found).token(t.Context()); got != "c" {
-		t.Errorf("credential = %q, want the token's", got)
-	}
-	if got := New(found, WithToken(nil)).token(t.Context()); got != "c" {
-		t.Errorf("credential after WithToken(nil) = %q, want it kept", got)
-	}
-}
-
 // TestWithLifecycle pins a run told by its stage to wait: it says Serving to
 // it once it waits on Started, before anything is minted, and a run stopped
 // there ends quietly. The tunnel-up side is driven through the builder.

@@ -327,7 +327,7 @@ func TestPage(t *testing.T) {
 		{"and offers a way back", "/", http.StatusOK, "location.reload()"},
 		{"after asking whether there is one", "/", http.StatusOK, "/alive"},
 		// The hostname is the tunnel's only credential, and a Referer would
-		// carry it to whatever a link names: tunnel.pizza, from the frame's
+		// carry it to whatever a link names: tunneld.to, from the frame's
 		// own build line, or anywhere a program's output points.
 		{"the page sends no Referer", "/", http.StatusOK, `<meta name="referrer" content="no-referrer">`},
 		{"and opens a link with no Referer and no opener", "/", http.StatusOK, `'noopener,noreferrer'`},
@@ -467,15 +467,15 @@ func TestCrossOriginHandshake(t *testing.T) {
 		{"an unparsable origin is refused", "", "", func(string) string { return "://" }, false},
 		{"the page's own origin is accepted", "", "", func(host string) string { return "http://" + host }, true},
 		{"no origin at all is accepted", "", "", func(string) string { return "" }, true},
-		{"the tunnel's public hostname is accepted", "", "demo.tunnel.pizza",
+		{"the tunnel's public hostname is accepted", "", "demo.tunneld.to",
 			func(host string) string { return "https://" + host }, true},
-		{"a foreign origin through the tunnel is refused", "", "demo.tunnel.pizza",
+		{"a foreign origin through the tunnel is refused", "", "demo.tunneld.to",
 			func(string) string { return "https://evil.example" }, false},
 		{"a foreign origin on the embedded path is refused", "/attach/embedded", "",
 			func(string) string { return "https://evil.example" }, false},
 		{"the page's own origin on the embedded path is accepted", "/attach/embedded", "",
 			func(host string) string { return "http://" + host }, true},
-		{"the tunnel's public hostname on the embedded path is accepted", "/attach/embedded", "demo.tunnel.pizza",
+		{"the tunnel's public hostname on the embedded path is accepted", "/attach/embedded", "demo.tunneld.to",
 			func(host string) string { return "https://" + host }, true},
 	}
 	for _, tc := range cases {

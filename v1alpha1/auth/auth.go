@@ -173,7 +173,8 @@ func New(opts ...Option) *AuthImpl {
 
 // WithAuthorizationServer is where the authorization server the resource
 // metadata names is read from, on every request: the provider's origin, which
-// is only settled once the command has read its flags. Nil keeps tunnel.pizza.
+// is only settled once the command has read its flags. Nil keeps the default
+// provider.
 func WithAuthorizationServer(server func() string) Option {
 	return func(a *AuthImpl) {
 		if server != nil {
@@ -322,7 +323,7 @@ func (a *AuthImpl) Handler(next http.Handler) http.Handler {
 			a.pass(w, r, next, consumed || own, sub)
 			return
 		}
-		// The tunnel's own tokens (tunnel.pizza#58), on any protected tunnel:
+		// The tunnel's own tokens, on any protected tunnel:
 		// checked with the key the secret derives, so a reset ends them.
 		if token, sent := bearerToken(r); sent && selfIssued(token, r.Host) {
 			// No secret yet is no key yet: the run is starting, so a retry.

@@ -100,8 +100,8 @@ jobs:
       # The committed package.json says 0.0.0 the way the Go module carries no
       # version: the tag is the release. Rewritten in place and never
       # committed: the version, the GitHub repository's description (where it
-      # is edited; tunnel.pizza's marketplace reads it back from npm), the
-      # platform packages as optionalDependencies at this version.
+      # is edited), the platform packages as optionalDependencies at this
+      # version.
       #
       # npm-shrinkwrap.json pins the platform packages: npm leaves
       # package-lock.json out of what it publishes, and the shrinkwrap is the

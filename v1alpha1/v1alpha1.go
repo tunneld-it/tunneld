@@ -24,9 +24,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/identity"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/identity/anthropic"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/identity/github"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/kubernetes"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
@@ -164,26 +161,6 @@ type Attacher = attach.Attacher
 // else, or to draw nothing.
 func WithConsole(c Console) Option {
 	return func(b *BuilderImpl) { b.console = c }
-}
-
-// Identity resolves an ordered list of provider names to the credential a mint
-// request should carry. Nothing a run does depends on finding one: a machine
-// with no identity mints anonymously, which is what every machine did before
-// this existed.
-type Identity interface {
-	// Known reports whether every name in the list has a provider behind it,
-	// and the error a typo earns. Asked before anything external happens.
-	Known(names []string) error
-	// Token is what the first provider to answer found, or "" when none did.
-	// It is a credential: it is never logged and never put in an error.
-	Token(ctx context.Context, names []string, log v1.Logger) string
-}
-
-// WithIdentity replaces what a run resolves its mint credential through. The
-// default is identity.New(identity.WithProviders(github.New())): the providers
-// a list may name, each of which knows one kind of machine.
-func WithIdentity(i Identity) Option {
-	return func(b *BuilderImpl) { b.identity = i }
 }
 
 // Motd is motd.Motd.
@@ -338,8 +315,6 @@ func New(opts ...Option) *BuilderImpl {
 	b := &BuilderImpl{log: log}
 	b = v1.Apply(b,
 		WithMultiview(v1.DefaultMultiview),
-		WithIdentityProviders(splitList(v1.DefaultIdentityProviders)...),
-		WithIdentity(identity.New(identity.WithProviders(github.New(), anthropic.New()))),
 		WithMotd(board),
 		WithAuth(auth.New(auth.WithSecret(b.secret), auth.WithOwner(b.owner), auth.WithAuthorizationServer(b.authorizationServer), auth.WithLog(log.Logger()))),
 		WithRun(run.New()),
@@ -382,11 +357,6 @@ type BuilderImpl struct {
 	// work it out — the last of which is the one nearly every run wants, and
 	// a bool cannot hold beside the other two.
 	open *bool
-
-	// identityProviders is the ordered list a run looks for a mint credential
-	// with. Flag-backed like the knobs above; empty is the lookup turned off,
-	// and a run that finds nothing mints anonymously.
-	identityProviders []string
 
 	// qr is whether the run prints its address as a QR code on stderr once
 	// the tunnel is up. Flag-backed like the rest; off unless asked for.
@@ -432,7 +402,6 @@ type BuilderImpl struct {
 	display  Display
 	attacher Attacher
 	router   Router
-	identity Identity
 	// cache is the one collaborator allowed to be nil: that is what caching
 	// turned off looks like, and --no-cache is how a run asks for it.
 	cache Cache

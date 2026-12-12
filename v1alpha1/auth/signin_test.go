@@ -182,7 +182,7 @@ func TestSignIn(t *testing.T) {
 		rec := httptest.NewRecorder()
 		muxOf(b).ServeHTTP(rec, at("GET", "/_tunneld/login?next=/app"))
 		body := rec.Body.String()
-		if rec.Code != 200 || !strings.Contains(body, `name="password"`) || !strings.Contains(body, "Sign in with tunnel.pizza") ||
+		if rec.Code != 200 || !strings.Contains(body, `name="password"`) || !strings.Contains(body, "Sign in with tunneld.to") ||
 			!strings.Contains(body, "sso=1") {
 			t.Errorf("%d, page:\n%s", rec.Code, body)
 		}
@@ -196,7 +196,7 @@ func TestSignIn(t *testing.T) {
 		rec := httptest.NewRecorder()
 		muxOf(ssoAuth(t, o)).ServeHTTP(rec, at("GET", "/_tunneld/login?next=/app"))
 		if rec.Code != 503 || !strings.Contains(rec.Body.String(), "couldn") {
-			t.Errorf("%d %q, want a 503 page saying tunnel.pizza couldn't be reached", rec.Code, rec.Body)
+			t.Errorf("%d %q, want a 503 page saying tunneld.to couldn't be reached", rec.Code, rec.Body)
 		}
 	})
 	t.Run("the provider is named as --provider says", func(t *testing.T) {
@@ -217,7 +217,7 @@ func TestSignIn(t *testing.T) {
 			if down {
 				want = "tunneld.it couldn&#39;t be reached"
 			}
-			if body := rec.Body.String(); !strings.Contains(body, want) || strings.Contains(body, "tunnel.pizza") {
+			if body := rec.Body.String(); !strings.Contains(body, want) || strings.Contains(body, "tunneld.to") {
 				t.Errorf("down %v: page %q, want it saying %q and naming no other provider", down, body, want)
 			}
 		}
@@ -230,7 +230,7 @@ func TestSignIn(t *testing.T) {
 		if rec.Code != 503 || rec.Header().Get("Retry-After") != "2" {
 			t.Errorf("%d, Retry-After %q; want 503, 2", rec.Code, rec.Header().Get("Retry-After"))
 		}
-		if !strings.Contains(rec.Body.String(), "Sign in with tunnel.pizza") {
+		if !strings.Contains(rec.Body.String(), "Sign in with tunneld.to") {
 			t.Errorf("the page offers no way to try again:\n%s", rec.Body)
 		}
 	})
@@ -239,7 +239,7 @@ func TestSignIn(t *testing.T) {
 		muxOf(a).ServeHTTP(rec, at("GET", "/_tunneld/logout?next=/app"))
 		body := rec.Body.String()
 		if rec.Code != 200 || rec.Header().Get("Location") != "" || !strings.Contains(body, "Signed out of "+ssoHost+".") ||
-			!strings.Contains(body, "Sign in with tunnel.pizza") || !strings.Contains(body, "sso=1") {
+			!strings.Contains(body, "Sign in with tunneld.to") || !strings.Contains(body, "sso=1") {
 			t.Errorf("%d to %q, page:\n%s", rec.Code, rec.Header().Get("Location"), body)
 		}
 		for _, c := range rec.Result().Cookies() {

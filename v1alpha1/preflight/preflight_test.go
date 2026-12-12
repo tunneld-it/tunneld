@@ -730,17 +730,17 @@ func TestEdgeAccessibilityLeavesTheRouteAlone(t *testing.T) {
 // (left out when none) and decides; never Direct, which is the report's own
 // working.
 func TestReportJSON(t *testing.T) {
-	r := Report{Provider: "tunnel.pizza", Route: RouteRelay, Assessment: "tunneld will work here using …", Checks: []Check{
+	r := Report{Provider: "tunneld.to", Route: RouteRelay, Assessment: "tunneld will work here using …", Checks: []Check{
 		{Category: "Edge", Name: "HTTP/2", Detail: "dial tcp: i/o timeout", Hint: "allow TCP 7844", Decides: true, Direct: true},
-		{Category: "DNS", Name: "tunnel.pizza", OK: true, Detail: "104.21.0.1"},
+		{Category: "DNS", Name: "tunneld.to", OK: true, Detail: "104.21.0.1"},
 	}}
 	got, err := json.Marshal(r)
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"provider":"tunnel.pizza","route":"relay","assessment":"tunneld will work here using …","checks":[` +
+	want := `{"provider":"tunneld.to","route":"relay","assessment":"tunneld will work here using …","checks":[` +
 		`{"category":"Edge","name":"HTTP/2","ok":false,"warn":false,"detail":"dial tcp: i/o timeout","hint":"allow TCP 7844","decides":true},` +
-		`{"category":"DNS","name":"tunnel.pizza","ok":true,"warn":false,"detail":"104.21.0.1","decides":false}]}`
+		`{"category":"DNS","name":"tunneld.to","ok":true,"warn":false,"detail":"104.21.0.1","decides":false}]}`
 	if string(got) != want {
 		t.Errorf("Report as JSON =\n%s\nwant\n%s", got, want)
 	}

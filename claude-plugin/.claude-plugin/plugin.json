@@ -1,16 +1,15 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "tunneld",
-  "version": "0.0.3",
+  "version": "0.0.4",
   "description": "Slice and share your machine on a public URL: a port, a shell, a coding agent, a container, or your whole workspace. One command, no account.",
   "author": {
     "name": "Scaffoldly",
     "email": "legal@scaffold.ly",
     "url": "https://github.com/scaffoldly"
   },
-  "homepage": "https://tunnel.pizza",
+  "homepage": "https://tunneld.it",
   "repository": "https://github.com/tunneld-it/tunneld",
   "license": "FSL-1.1-MIT",
-  "privacyPolicyUrl": "https://tunnel.pizza/privacy/",
   "mcpServers": "./mcp.json"
 }

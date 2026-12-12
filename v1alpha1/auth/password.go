@@ -12,9 +12,8 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// Iteration bounds: tunnel.pizza writes 600,000. The ceiling keeps a value
-// from making every login burn a CPU; the floor keeps one from being cheap
-// to guess against.
+// Iteration bounds. The ceiling keeps a value from making every login burn a
+// CPU; the floor keeps one from being cheap to guess against.
 const (
 	minIter = 100_000
 	maxIter = 2_000_000

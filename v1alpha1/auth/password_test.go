@@ -8,8 +8,8 @@ import (
 )
 
 // nfd is the interop vector's password typed decomposed: "ü" as u + U+0308.
-// tunnel.pizza's password.test.ts asserts the same vector; if the two sides
-// ever disagree on the format or the normalization, one goes red.
+// A provider that writes passwords has to produce the same format and
+// normalization for it.
 const nfd = "Pizza für alle \U0001F355"
 
 func TestInteropVector(t *testing.T) {

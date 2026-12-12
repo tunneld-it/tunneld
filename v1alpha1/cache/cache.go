@@ -683,7 +683,7 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 			// written below, since WithSpec only runs inside Save, under it.
 			c.mu.Lock()
 			defer c.mu.Unlock()
-			// A read-then-write caller (tunnel.pizza's messages sync) names the
+			// A read-then-write caller names the
 			// file it read; if a respec replaced it in between, writing back
 			// what was read would send the old credential as a new spec.
 			// Every field line: a list may come split over several.
@@ -929,7 +929,7 @@ func (c *CacheImpl) renderFor(served bool) string {
 		value := c.mutable[name]
 		// Served, the password says its challenges with pw's salt and hash
 		// redacted: those stay in the file on disk, so a restart is
-		// protected, and never go to whoever reads .env, tunnel.pizza
+		// protected, and never go to whoever reads .env, the provider
 		// included. A value that does not parse says only that it is set.
 		if served && name == v1.WWWAuthenticateEnv && value != "" {
 			public := "(set)"

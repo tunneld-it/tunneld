@@ -16,7 +16,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/cnuss/libtunnel"
@@ -74,15 +73,6 @@ func WithProvider(host string) Option {
 // unset too.
 func WithLogLevel(level string) Option {
 	return func(b *BuilderImpl) { b.logLevel = level }
-}
-
-// WithIdentityProviders seeds the providers a run looks for a mint credential
-// with, in order. The flag and v1.IdentityProvidersEnv both beat it.
-//
-// An empty list turns the lookup off, and a run that finds no credential mints
-// anonymously — which is what every run did before there was anything to find.
-func WithIdentityProviders(names ...string) Option {
-	return func(b *BuilderImpl) { b.identityProviders = names }
 }
 
 // WithOpen settles whether a public URL is opened in a browser once the tunnel
@@ -218,8 +208,6 @@ var flagEnv = map[string]string{
 	"no-cache":  v1.NoCacheEnv,
 	"log-level": v1.LogEnv,
 	"multiview": v1.MultiviewEnv,
-
-	"identity-providers": v1.IdentityProvidersEnv,
 
 	"qr":        v1.QREnv,
 	"mcp":       v1.MCPEnv,
@@ -365,12 +353,7 @@ to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
 		cmd.Flags().BoolVar(&b.noCache, "no-cache", b.noCache,
 			"don't cache the tunnel spec: mint a fresh hostname every run [$"+v1.NoCacheEnv+"]")
 		cmd.Flags().StringVar(&b.provider, "provider", cmp.Or(b.provider, v1.DefaultProvider),
-			"quick-tunnel provider host to mint against [$"+v1.ProviderEnv+"]")
-		// StringSlice rather than StringArray: applyEnv hands a variable's
-		// value to pflag.SliceValue.Replace, and only the slice type splits
-		// the comma-separated list the mirror carries.
-		cmd.Flags().StringSliceVar(&b.identityProviders, "identity-providers", b.identityProviders,
-			"identity providers to find a mint credential with, in order; empty sends none [$"+v1.IdentityProvidersEnv+", comma-separated]")
+			"provider host to mint against [$"+v1.ProviderEnv+"]")
 		cmd.Flags().StringVar(&b.logLevel, "log-level", b.logLevel,
 			"tunnel log level on stderr: debug, info, warn, error (default: silent) [$"+v1.LogEnv+"]")
 		cmd.Flags().BoolVar(&b.multiview, "multiview", b.multiview,
@@ -621,13 +604,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	defer func() { stage.Ended(err) }()
 	ctx = stage.Context()
 
-	// A misspelled provider is an error, and it is worth finding out now:
-	// everything below this opens something — a daemon connection, a
-	// listener, a tunnel — and a typo should cost none of it.
-	if err := b.identity.Known(b.identityProviders); err != nil {
-		return err
-	}
-
 	// Registered once the run is known to be one, and before the mint, so
 	// -k can end a run that is still coming up. Released last, after
 	// everything below has torn down: the file is gone only once the run is.
@@ -718,20 +694,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// two-way stream needs; every other request stays HTTP/1.1. By
 	// environment too, for the same reason.
 	_ = os.Setenv(ltv1.CloudflareH2CPathEnv, hooks.ServicePath)
-
-	// The credential the mint request carries, looked for at the first mint,
-	// not here: a run that waits for its start must not carry one from
-	// before. Once, since looking costs a subprocess. Nothing found is the
-	// ordinary case: the mint is anonymous, as every mint was before this
-	// existed.
-	var credential struct {
-		once  sync.Once
-		token string
-	}
-	token := func(ctx context.Context) string {
-		credential.once.Do(func() { credential.token = b.identity.Token(ctx, b.identityProviders, log) })
-		return credential.token
-	}
 
 	// Several origins share one hostname, and which one a request reaches is
 	// decided here rather than in the tunnel: the router serves ?n, the +ws
@@ -852,7 +814,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	return b.run.Run(ctx,
 		run.WithSpec(loaded),
 		run.WithTunnel(b.newTunnel),
-		run.WithToken(token),
 		run.WithLifecycle(stage),
 		run.WithUserAgent(UserAgent()),
 		run.WithLocalURL(local),
@@ -1030,18 +991,17 @@ func (b *BuilderImpl) logger() (*slog.Logger, error) {
 // origins' directory is the one case where the two differ, and this line is
 // then what the process was doing rather than what the key was made of.
 //
-// No credential belongs in this map. The mint token is the account's where a
-// spec is one tunnel's, and nothing that names one is a knob a run settled.
+// No credential belongs in this map: nothing that names one is a knob a run
+// settled.
 func (b *BuilderImpl) tracking() map[string]string {
 	out := map[string]string{
-		v1.ProviderEnv:          b.provider,
-		v1.LogEnv:               b.logLevel,
-		v1.MultiviewEnv:         strconv.FormatBool(b.multiview),
-		v1.NoCacheEnv:           strconv.FormatBool(b.noCache),
-		v1.IdentityProvidersEnv: strings.Join(b.identityProviders, ","),
-		v1.QREnv:                strconv.FormatBool(b.qr),
-		v1.MCPEnv:               strconv.FormatBool(b.mcp),
-		v1.SilentEnv:            strconv.FormatBool(b.silent),
+		v1.ProviderEnv:  b.provider,
+		v1.LogEnv:       b.logLevel,
+		v1.MultiviewEnv: strconv.FormatBool(b.multiview),
+		v1.NoCacheEnv:   strconv.FormatBool(b.noCache),
+		v1.QREnv:        strconv.FormatBool(b.qr),
+		v1.MCPEnv:       strconv.FormatBool(b.mcp),
+		v1.SilentEnv:    strconv.FormatBool(b.silent),
 	}
 	// Facts about the run rather than knobs, so they carry no v1 constant and
 	// nothing reads them back: which build wrote the file, and where it was

@@ -152,7 +152,7 @@ func plainText(body string) string {
 // newTab customizes goldmark's HTML rendering for the panel: links open in a
 // new tab, since the panel is a page of frames, with no Referer, since the
 // panel's hostname is the tunnel's only credential and a message's links lead
-// off the tunnel (tunnel.pizza's own, on every mint); and raw HTML is escaped
+// off the tunnel (the provider's own, say); and raw HTML is escaped
 // rather than served. goldmark's own "safe" mode drops raw HTML behind an
 // "<!-- raw HTML omitted -->" comment; that hides a message's markup instead
 // of neutralizing it, so a provider's <script> stays visible as inert text.
