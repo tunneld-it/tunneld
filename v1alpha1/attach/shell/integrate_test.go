@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
@@ -75,7 +75,7 @@ func TestIntegrated(t *testing.T) {
 func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
 	t.Setenv(v1.RecordIDEnv, "rec")
 	t.Setenv(v1.ProviderEnv, "prov")
-	t.Setenv(ltv1.HostnameEnv, "host")
+	t.Setenv(tunnel.HostnameEnv, "host")
 	t.Setenv(v1.SpecPathEnv, "/spec.env")
 	const exportBack = "export TUNNELD_RECORD_ID=back TUNNELD_PROVIDER=back\n"
 	const script = `printf 'rec=%s prov=%s host=%s spec=%s unset=%s' "${TUNNELD_RECORD_ID-gone}" "${TUNNELD_PROVIDER-gone}" "${LIBTUNNEL_HOSTNAME-gone}" "${TUNNELD_ENV-gone}" "${TUNNELD_UNSET-gone}"`

@@ -47,16 +47,6 @@ func build(t *testing.T) string {
 // until the suite's timeout with a public shell open the whole time.
 //
 // Cases set SHELL back through runEnv when they want one.
-//
-// The identity variables the github provider reads — GITHUB_TOKEN, GH_TOKEN,
-// GITHUB_PERSONAL_ACCESS_TOKEN — and LIBTUNNEL_TOKEN, which CI sets from the
-// runner's OIDC identity and which libtunnel reads ahead of anything the
-// binary resolves for itself, are deliberately left in. A run under CI should
-// mint the way a run on a laptop with gh logged in does, which means carrying
-// whatever credential the machine has; stripping them would make every e2e
-// mint anonymous and hide a provider that had stopped working. They are not
-// TUNNELD_ variables, so the prefix rule below does not reach them, and
-// nothing should be added that does.
 func strippedEnv() []string {
 	env := make([]string, 0, len(os.Environ()))
 	for _, kv := range os.Environ() {
@@ -131,8 +121,8 @@ func TestSucceedingInvocations(t *testing.T) {
 		args  []string
 		wants []string
 	}{
-		{"version names both builds", []string{"version"}, []string{"tunneld ", "libtunnel "}},
-		{"help documents every flag", []string{"--help"}, []string{"--provider", "--log-level", "--multiview", "--qr", "tunneld [flags] [origin ...]", "tunneld :3000"}},
+		{"version names the build", []string{"version"}, []string{"tunneld ", "built "}},
+		{"help documents every flag", []string{"--help"}, []string{"--log-level", "--multiview", "--qr", "tunneld [flags] [origin ...]", "tunneld :3000"}},
 	}
 
 	for _, tc := range cases {
@@ -624,7 +614,7 @@ func awaitBanner() func(t *testing.T, r *runner) {
 		// to key one by, which every example here does — it is what says which
 		// spec this run would replay.
 		r.await(t, r.stderr, "waiting for the build banner on stderr",
-			regexp.MustCompile(`^tunneld \S+ \(libtunnel \S+, built \S+(, cache [0-9a-f]{16})?\)$`))
+			regexp.MustCompile(`^tunneld \S+ \(built \S+(, cache [0-9a-f]{16})?\)$`))
 		r.await(t, r.stderr, "waiting for the opening log entry on stderr",
 			regexp.MustCompile(`level=INFO msg="tunneld starting"`))
 	}

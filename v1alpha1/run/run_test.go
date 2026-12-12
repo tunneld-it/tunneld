@@ -10,13 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cnuss/libtunnel"
+	"net/http"
+
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
-	"net/http"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
 
 // TestPublicURL pins the routing contract: with more than one origin every
@@ -219,7 +220,7 @@ func TestWithLifecycle(t *testing.T) {
 			WithLifecycle(stage),
 			WithRouter(cancelRouter{}),
 			WithOrigins(set),
-			WithTunnel(func(string) libtunnel.TunnelV1 {
+			WithTunnel(func(context.Context, string, ...tunnel.Option) tunnel.Tunnel {
 				t.Error("minted before Started")
 				return nil
 			}),

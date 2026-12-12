@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
 
 // envelope is the shape a real spec has: a tagged JSON envelope, so it carries
@@ -497,7 +497,7 @@ func TestSave(t *testing.T) {
 	// An operator's own configuration is not a cache. Capturing it would pin a
 	// choice made once into every run afterwards.
 	t.Run("only the spec and its hostname are saved", func(t *testing.T) {
-		t.Setenv(ltv1.LogEnv, "debug")
+		t.Setenv("LIBTUNNEL_LOG", "debug")
 		c, o, path := fixed(t, "http://localhost:3000")
 
 		c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
@@ -506,8 +506,8 @@ func TestSave(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read: %v", err)
 		}
-		if strings.Contains(string(body), ltv1.LogEnv) {
-			t.Errorf("file carries %s, want only the spec and hostname:\n%s", ltv1.LogEnv, body)
+		if strings.Contains(string(body), "LIBTUNNEL_LOG") {
+			t.Errorf("file carries %s, want only the spec and hostname:\n%s", "LIBTUNNEL_LOG", body)
 		}
 	})
 }
@@ -529,7 +529,7 @@ func TestLoad(t *testing.T) {
 	t.Run("a file with no spec is nothing", func(t *testing.T) {
 		dir := t.TempDir()
 		o := run(t, "http://localhost:3000")
-		write(t, dir, o, ltv1.HostnameEnv+"='brave-otter.tunneld.domain'\n")
+		write(t, dir, o, tunnel.HostnameEnv+"='brave-otter.tunneld.domain'\n")
 
 		if got := cache.New(cache.WithDir(dir)).Load(cache.WithOrigins(o), cache.WithLog(discard())); got != "" {
 			t.Errorf("Load() = %q, want nothing", got)
@@ -562,7 +562,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 	// run reads it off the tunnel and hands it in — so it sorts among them
 	// rather than leading with the spec.
 	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithTracking(map[string]string{
-		ltv1.HostnameEnv:             "brave-otter.tunneld.domain",
+		tunnel.HostnameEnv:           "brave-otter.tunneld.domain",
 		"PWD":                        "/work/project",
 		"TUNNELD_LOG":                "debug",
 		"TUNNELD_PROVIDER":           "tunneld.to",
@@ -578,8 +578,8 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 	got := string(body)
 
 	for _, want := range []string{
-		ltv1.SpecEnv + "='" + envelope + "'",
-		ltv1.HostnameEnv + "='brave-otter.tunneld.domain'",
+		tunnel.SpecEnv + "='" + envelope + "'",
+		tunnel.HostnameEnv + "='brave-otter.tunneld.domain'",
 		"PWD='/work/project'",
 		"TUNNELD_ORIGINS='http://localhost:3000'",
 		"TUNNELD_LOG='debug'",
@@ -599,7 +599,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 
 	// The spec leads, because it is the only line that does anything. The rest
 	// is sorted, so two files of the same run diff as the same file.
-	if !strings.HasPrefix(got, ltv1.SpecEnv+"=") {
+	if !strings.HasPrefix(got, tunnel.SpecEnv+"=") {
 		t.Errorf("cache file does not open with the spec:\n%s", got)
 	}
 	tracking := strings.Split(strings.TrimSpace(got), "\n")[1:]

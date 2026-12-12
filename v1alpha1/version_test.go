@@ -96,7 +96,8 @@ func TestVersionLineNamesTheCache(t *testing.T) {
 // hostname above all is its only credential, and a link on every shared page
 // is the last place it may go.
 func TestBannerLinksTheNameHome(t *testing.T) {
-	line := (&BuilderImpl{provider: "tunneld.it"}).banner()
+	t.Setenv(v1.ProviderEnv, "tunneld.it")
+	line := (&BuilderImpl{}).banner()
 	if got, want := ansi.Strip(line), VersionLine(nil); got != want {
 		t.Errorf("banner() reads %q, want VersionLine's %q", got, want)
 	}

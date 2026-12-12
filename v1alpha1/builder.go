@@ -1,7 +1,6 @@
 package v1alpha1
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -18,8 +17,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/cnuss/libtunnel"
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
@@ -30,7 +27,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
@@ -39,6 +35,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/preflight"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/run"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/netutil"
 	"golang.org/x/term"
@@ -60,12 +57,6 @@ func WithName(name string) Option {
 // ":8000", "localhost:8000" and "http://localhost:8000" name one origin.
 func WithOrigin(origins ...string) Option {
 	return func(b *BuilderImpl) { b.origins = append(b.origins, origins...) }
-}
-
-// WithProvider sets the quick-tunnel provider host to mint against. Unset,
-// the provider is v1.DefaultProvider.
-func WithProvider(host string) Option {
-	return func(b *BuilderImpl) { b.provider = host }
 }
 
 // WithLogLevel sets the tunnel's log level (debug|info|warn|error) on
@@ -204,7 +195,6 @@ func splitList(value string) []string {
 }
 
 var flagEnv = map[string]string{
-	"provider":  v1.ProviderEnv,
 	"no-cache":  v1.NoCacheEnv,
 	"log-level": v1.LogEnv,
 	"multiview": v1.MultiviewEnv,
@@ -352,8 +342,6 @@ to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
 		// default should not have to read a negation twice.
 		cmd.Flags().BoolVar(&b.noCache, "no-cache", b.noCache,
 			"don't cache the tunnel spec: mint a fresh hostname every run [$"+v1.NoCacheEnv+"]")
-		cmd.Flags().StringVar(&b.provider, "provider", cmp.Or(b.provider, v1.DefaultProvider),
-			"provider host to mint against [$"+v1.ProviderEnv+"]")
 		cmd.Flags().StringVar(&b.logLevel, "log-level", b.logLevel,
 			"tunnel log level on stderr: debug, info, warn, error (default: silent) [$"+v1.LogEnv+"]")
 		cmd.Flags().BoolVar(&b.multiview, "multiview", b.multiview,
@@ -460,9 +448,9 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	if b.preflight {
 		out := cmd.OutOrStdout()
 		if b.silent {
-			return json.NewEncoder(out).Encode(preflight.New(b.provider, Version()).Run(ctx, nil))
+			return json.NewEncoder(out).Encode(preflight.New(b.provider(), Version()).Run(ctx, nil))
 		}
-		if err := preflight.New(b.provider, Version()).Run(ctx, out).Close(out); err != nil {
+		if err := preflight.New(b.provider(), Version()).Run(ctx, out).Close(out); err != nil {
 			fmt.Fprintf(stderr, "%s: %v\n", cmd.Name(), err)
 		}
 		return nil
@@ -596,7 +584,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		lifecycle.WithMcp(b.mcp),
 		lifecycle.WithKubernetes(b.kubernetes),
 		lifecycle.WithHooks(b.hooks),
-		lifecycle.WithReadyOnConnect(os.Getenv(v1.ReadyOnConnectEnv) == "true"),
 		lifecycle.WithLogs(b.log),
 		lifecycle.WithPid(b.pid),
 		lifecycle.WithOrigins(origins),
@@ -669,7 +656,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	}
 	defer attached.Close()
 
-	log.Info("tunneld starting", "version", Version(), "libtunnel", libtunnel.Version(), "origins", origins.Len())
+	log.Info("tunneld starting", "version", Version(), "origins", origins.Len())
 
 	// The banner goes out before the tunnel is asked for a URL, not after it
 	// answers. Minting is the slow part and the part that fails, and tying
@@ -680,20 +667,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	if !b.silent {
 		fmt.Fprintln(stderr, VersionLine(b.cached(func() Origins { return origins })))
 	}
-
-	// The provider travels by environment. From builds its own backend, so
-	// there is no handle to set it on, and it is the same knob either way:
-	// libtunnel reads the variable over a code-set host. Best effort — a
-	// provider that cannot be set falls back to the default, which is where
-	// an unset one would have gone anyway.
-	if b.provider != "" {
-		_ = os.Setenv(ltv1.CloudflareProviderEnv, b.provider)
-	}
-
-	// HooksService reaches the router over HTTP/2 without TLS, which Exec's
-	// two-way stream needs; every other request stays HTTP/1.1. By
-	// environment too, for the same reason.
-	_ = os.Setenv(ltv1.CloudflareH2CPathEnv, hooks.ServicePath)
 
 	// Several origins share one hostname, and which one a request reaches is
 	// decided here rather than in the tunnel: the router serves ?n, the +ws
@@ -813,7 +786,10 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// over with it, and so is everything a tunnel is shown through.
 	return b.run.Run(ctx,
 		run.WithSpec(loaded),
-		run.WithTunnel(b.newTunnel),
+		// The provider minted against.
+		run.WithTunnel(func(ctx context.Context, spec string, opts ...tunnel.Option) tunnel.Tunnel {
+			return b.newTunnel(ctx, spec, append([]tunnel.Option{tunnel.WithProvider(b.provider())}, opts...)...)
+		}),
 		run.WithLifecycle(stage),
 		run.WithUserAgent(UserAgent()),
 		run.WithLocalURL(local),
@@ -835,7 +811,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		run.WithSpinner(b.logLevel == "" && !b.silent),
 		run.WithSilent(b.silent),
 		run.WithAuth(b.auth),
-		run.WithReadyOnConnect(os.Getenv(v1.ReadyOnConnectEnv) == "true"),
 	)
 }
 
@@ -995,7 +970,7 @@ func (b *BuilderImpl) logger() (*slog.Logger, error) {
 // settled.
 func (b *BuilderImpl) tracking() map[string]string {
 	out := map[string]string{
-		v1.ProviderEnv:  b.provider,
+		v1.ProviderEnv:  b.provider(),
 		v1.LogEnv:       b.logLevel,
 		v1.MultiviewEnv: strconv.FormatBool(b.multiview),
 		v1.NoCacheEnv:   strconv.FormatBool(b.noCache),
@@ -1009,11 +984,6 @@ func (b *BuilderImpl) tracking() map[string]string {
 	// about the build that minted it, and the file is the only place left
 	// holding the answer.
 	out["TUNNELD_VERSION"] = Version()
-	// libtunnel's number as well as tunneld's, for the reason the banner
-	// carries both: it is what actually speaks to the edge, and a spec that
-	// stops replaying is as likely to be its credential chain changing under
-	// the file as anything in this repo.
-	out["LIBTUNNEL_VERSION"] = libtunnel.Version()
 	// Which machine wrote it. The key is the working directory and the
 	// origins, so the same project path on two machines is the same filename:
 	// on a synced directory, an NFS home or a volume mounted from more than

@@ -34,10 +34,10 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	"github.com/spf13/viper"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/cacheutil"
 )
 
@@ -380,7 +380,7 @@ func (c *CacheImpl) issueGrant() string {
 	token := base64.RawURLEncoding.EncodeToString(b)
 	var vars []string
 	for name := range MUTABLE_VARS {
-		if name != ltv1.SpecEnv {
+		if name != tunnel.SpecEnv {
 			vars = append(vars, name)
 		}
 	}
@@ -505,7 +505,7 @@ func (c *CacheImpl) Load(opts ...Option) string {
 	}
 
 	// viper lower-cases the keys it parses.
-	spec := v.GetString(strings.ToLower(ltv1.SpecEnv))
+	spec := v.GetString(strings.ToLower(tunnel.SpecEnv))
 	if spec == "" {
 		log.Warn("the tunnel cache names no spec", "path", path)
 		return ""
@@ -513,7 +513,7 @@ func (c *CacheImpl) Load(opts ...Option) string {
 	// The mutables the file holds, present-and-empty included: a bare line is
 	// a choice of public, distinct from a file that never named the variable.
 	for name := range MUTABLE_VARS {
-		if name == ltv1.SpecEnv {
+		if name == tunnel.SpecEnv {
 			continue
 		}
 		if key := strings.ToLower(name); v.InConfig(key) {
@@ -719,9 +719,9 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 				return !MUTABLE_VARS[name]
 			})
 			slices.Sort(ignored)
-			spec, hasSpec := vars[ltv1.SpecEnv]
+			spec, hasSpec := vars[tunnel.SpecEnv]
 			for _, name := range slices.Sorted(maps.Keys(vars)) {
-				if name == ltv1.SpecEnv {
+				if name == tunnel.SpecEnv {
 					continue
 				}
 				m, ok := c.mutables[name]
@@ -745,7 +745,7 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 			// Apply: nothing below can fail.
 			applied := false
 			for name, value := range vars {
-				if name == ltv1.SpecEnv {
+				if name == tunnel.SpecEnv {
 					continue
 				}
 				c.mutables[name].apply(value)
@@ -812,7 +812,7 @@ const maxDotenv = 64 << 10
 
 // MUTABLE_VARS is every variable a PATCH may change: the handler keeps these
 // from what parseDotenv read and drops the rest.
-var MUTABLE_VARS = map[string]bool{ltv1.SpecEnv: true, v1.WWWAuthenticateEnv: true}
+var MUTABLE_VARS = map[string]bool{tunnel.SpecEnv: true, v1.WWWAuthenticateEnv: true}
 
 // dotenvName is what a variable may be called: a letter or an underscore, then
 // letters, digits and underscores — a name a shell can export.
@@ -879,7 +879,7 @@ func (c *CacheImpl) renderFor(served bool) string {
 	if c.spec == "" {
 		return ""
 	}
-	lines := []string{assign(ltv1.SpecEnv, c.spec)}
+	lines := []string{assign(tunnel.SpecEnv, c.spec)}
 	// Never read back: the owner is the latest mint's answer, not the file's.
 	if c.owner != "" {
 		lines = append(lines, assign(v1.OwnerEnv, c.owner))

@@ -52,6 +52,14 @@ agent-specific framing.
   the builder in `v1alpha1`, so tunneld embeds as another program's subcommand.
   A feature that only works when tunneld is `os.Args[0]` is in the wrong
   package.
+- **Nothing is public for a test's sake.** An exported accessor, option or
+  helper that only a test or a fake in another package calls is a design
+  smell, not a seam: test the behaviour where it lives (the package's own
+  tests, a fake server it talks to) or drop the assertion. A helper that is
+  opaque outside its package (a `Same`, a `MessagesOnly`) stays unexported
+  beside its one caller. Name a function by what it returns: what `WithX`
+  sets reads back as `X()`, never a synonym; a clash means the two methods
+  are one.
 - **Every change is a branch + PR**; an issue is optional. A PR may carry
   several fixes, with a `Closes #<n>` line per issue it settles,
   and PRs may be stacked. Don't push to `main`. Full flow in

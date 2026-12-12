@@ -82,7 +82,6 @@ func NewOrigin(u *url.URL) Origin           // u as an origin: its scheme, provi
 // The builder's options. Each seeds a flag's default, so argv still wins.
 func WithName(name string) Option                  // command name; default "tunneld"
 func WithOrigin(origins ...string) Option          // origins, in order; appends across options
-func WithProvider(host string) Option              // provider host; default tunneld.to
 func WithCacheDir(dir string) Option               // cache specs, and the hooks' command records, here instead of the user's cache directory; beats TUNNELD_CACHE_DIR
 func WithLogLevel(level string) Option             // debug|info|warn|error on stderr
 func WithOpen(open bool) Option                    // force the browser decision; unset means derived
@@ -99,8 +98,8 @@ shape changes `New().WithURL(u).Build()` to `New(WithOrigin(u)).Command()`.
 
 `BuilderImpl` also takes `WithCache`, `WithDisplay`, `WithAttacher`,
 `WithRouter`, `WithConsole`, `WithMotd`, `WithAuth`, `WithHooks` and `WithRun`, which swap the collaborators the
-tunnel run composes, and `WithTunnelFactory`, which replaces `libtunnel.From`
-as how a spec becomes a tunnel — `WithCache(nil)` being how an embedder turns
+tunnel run composes, and `WithTunnelFactory`, which replaces `tunnel.New` as
+how a run's tunnels are made — `WithCache(nil)` being how an embedder turns
 caching off, and what `--no-cache` leaves a run in. They are a contributor's
 and a test's concern, not an embedder's — see
 [CONTRIBUTING.md → Design conventions](../CONTRIBUTING.md#design-conventions).

@@ -25,7 +25,7 @@ npx tunneld :3000
 ```
 
 ```
-tunneld v0.0.68 (libtunnel v0.1.11, built go1.26.5, cache 99053a798931fe97)
+tunneld v0.0.68 (built go1.26.5, cache 99053a798931fe97)
 https://0t8qsb6pq3.tunneld.domain/
   -> http://localhost:3000
 Press Ctrl+C to stop the tunnel...
@@ -112,7 +112,7 @@ session.
 ╭─ exec:///usr/local/bin/claude ─────────────────────────────────── https://0t8qsb6pq3.tunneld.domain/ ╮
 │ >                                                                                                    │
 │                                                                                                      │
-╰─ ^K  commands ─ tunneld v0.0.68 (libtunnel v0.1.11, built go1.26.5) ── my-laptop (2 viewers) [102×2] ╯
+╰─ ^K  commands ─ tunneld v0.0.68 (built go1.26.5) ───────────────────── my-laptop (2 viewers) [102×2] ╯
 ```
 
 **Several origins** (`npx tunneld :3000 bash`): the address opens a panel with
@@ -217,7 +217,6 @@ flag has a `TUNNELD_*` environment variable, and the flag wins.
 | `-d` | `TUNNELD_DETACH` | Run in the background and give the prompt back once the address is out. See [In the background](#in-the-background). |
 | `-l` | `TUNNELD_LIST` | List every run on this machine; with `-s`, as JSON. |
 | `--log-level debug` | `TUNNELD_LOG` | Log to stderr. Silent by default. |
-| `--provider <host>` | `TUNNELD_PROVIDER` | Mint against another provider. Default `tunneld.to`. |
 | *(the arguments)* | `TUNNELD_ORIGINS` | Origins, comma-separated. |
 | — | `TUNNELD_WWW_AUTHENTICATE` | Password-protect the tunnel, or let in only the people it lists (Single Sign-On). Environment only: a command line is readable by every user. See [Protection](./docs/reference.md#protection). |
 

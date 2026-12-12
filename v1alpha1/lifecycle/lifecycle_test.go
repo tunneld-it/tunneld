@@ -17,7 +17,6 @@ import (
 	"testing"
 	"time"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	"github.com/spf13/cobra"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
@@ -25,6 +24,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
@@ -99,16 +99,16 @@ func TestRunSetsEnv(t *testing.T) {
 }
 
 // TestRunShortCircuitsARecordID pins a run payload's TUNNELD_RECORD_ID
-// mapped as one at startup is, before the run mints: libtunnel's record id,
-// the cache off, no DNS wait, up at first connection.
+// mapped as one at startup is, before the run mints: the engine's record id,
+// and the cache off.
 func TestRunShortCircuitsARecordID(t *testing.T) {
-	for _, name := range []string{v1.RecordIDEnv, ltv1.CloudflareRecordIDEnv, v1.NoCacheEnv, ltv1.CloudflareMintWaitEnv, v1.ReadyOnConnectEnv} {
+	for _, name := range []string{v1.RecordIDEnv, tunnel.RecordIDEnv, v1.NoCacheEnv} {
 		t.Setenv(name, "")
 	}
 	l := New()
 	_ = l.Run(t.Context(), map[string]string{v1.RecordIDEnv: "rec-payload"})
 	<-l.Started()
-	for name, want := range map[string]string{ltv1.CloudflareRecordIDEnv: "rec-payload", v1.NoCacheEnv: "1", ltv1.CloudflareMintWaitEnv: "0", v1.ReadyOnConnectEnv: "true"} {
+	for name, want := range map[string]string{tunnel.RecordIDEnv: "rec-payload", v1.NoCacheEnv: "1"} {
 		if got := os.Getenv(name); got != want {
 			t.Errorf("%s = %q once started, want %q", name, got, want)
 		}
@@ -135,7 +135,7 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	stage := New(WithReadyOnConnect(true), WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithHooksDir(dir), hooks.WithListener(l))))
+	stage := New(WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithHooksDir(dir), hooks.WithListener(l))))
 	if err := stage.Serve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -159,13 +159,13 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	}
 }
 
-// TestRunHookWaitsForTheTunnel pins Run as served hooks are handed it with
-// WithReadyOnConnect: it returns once the tunnel is up, at once when it
-// already is, and with an error when the hook's limit comes first; without
-// it, or for hooks never served, Run itself, which never waits.
+// TestRunHookWaitsForTheTunnel pins Run as served hooks are handed it: it
+// returns once the tunnel is up, at once when it already is, and with an
+// error when the hook's limit comes first; for hooks never served, Run
+// itself, which never waits.
 func TestRunHookWaitsForTheTunnel(t *testing.T) {
 	h := &fakeHooks{addr: &net.TCPAddr{}}
-	l := New(WithHooks(h), WithReadyOnConnect(true))
+	l := New(WithHooks(h))
 	if err := l.Serve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
@@ -198,27 +198,16 @@ func TestRunHookWaitsForTheTunnel(t *testing.T) {
 	}
 
 	never := &fakeHooks{}
-	if err := New(WithHooks(never), WithReadyOnConnect(true)).Serve(t.Context()); err != nil {
+	if err := New(WithHooks(never)).Serve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	if err := never.start(t.Context(), nil); err != nil {
 		t.Errorf("hooks never served: Run = %v, want nil at once", err)
 	}
-
-	served := &fakeHooks{addr: &net.TCPAddr{}}
-	if err := New(WithHooks(served)).Serve(t.Context()); err != nil {
-		t.Fatal(err)
-	}
-	quick, cancel := context.WithTimeout(t.Context(), time.Second)
-	defer cancel()
-	if err := served.start(quick, nil); err != nil {
-		t.Errorf("served without WithReadyOnConnect: Run = %v, want nil at once", err)
-	}
 }
 
-// TestRunHookScriptsSeeAPayloadOrigin pins a run hook that doesn't wait for
-// the tunnel: HTTP_ORIGIN in its payload's env is set before its scripts
-// start, so a script sees it.
+// TestRunHookScriptsSeeAPayloadOrigin pins HTTP_ORIGIN in a run hook's
+// payload env set before its scripts start, so a script sees it.
 func TestRunHookScriptsSeeAPayloadOrigin(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no hooks.d scripts on Windows")
@@ -237,6 +226,10 @@ func TestRunHookScriptsSeeAPayloadOrigin(t *testing.T) {
 	if err := stage.Serve(t.Context()); err != nil {
 		t.Fatal(err)
 	}
+	go func() {
+		<-stage.Started()
+		stage.TunnelUp()
+	}()
 	payload := base64.StdEncoding.EncodeToString([]byte(`{"env":{"HTTP_ORIGIN":"https://foo.tunneld.domain"}}`))
 	res, err := http.Post("http://"+l.Addr().String()+hooks.LifecyclePaths["aws.microvm"]+"run", "application/json", strings.NewReader(`{"microvmId":"vm-1","runHookPayload":"`+payload+`"}`))
 	if err != nil {

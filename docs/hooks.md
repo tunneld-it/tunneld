@@ -194,13 +194,9 @@ above) before that hook's scripts run, so the mint and the scripts go on
 together. On every other hook it runs the scripts and answers for them.
 
 **`run` starts the tunnel, then runs its scripts,** and answers once they're
-done. Whether its scripts see `HTTP_ORIGIN=https://<hostname>`:
-- **With `TUNNELD_READY_ON_CONNECT=true`,** where the tunnel counts as up at
-  its first edge connection, `run` waits for that before its scripts start,
-  so they see it.
-- **Otherwise** `run` doesn't wait for the tunnel. Its scripts see
-  `HTTP_ORIGIN` if the `run` payload's `env` carries it, which a provider that
-  knows the hostname can put there. Every hook after `run` sees it.
+done. Its scripts see `HTTP_ORIGIN=https://<hostname>`:
+- **`run` waits for the tunnel** to be up, at its first edge connection,
+  before its scripts start, so they see it, and so does every hook after it.
 - **A `run` payload's `HTTP_ORIGIN` wins** over the `https://<hostname>`
   tunneld would set once the tunnel is up: the provider knows the address its
   sandboxes answer on, a local one's `http://<name>.localhost:<port>` among

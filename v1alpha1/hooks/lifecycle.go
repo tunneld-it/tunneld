@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	ltv1 "github.com/cnuss/libtunnel/v1"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
@@ -429,7 +429,7 @@ func lsbsysinit(name string) bool {
 // scriptEnv are the names a script sees that no other program tunneld starts
 // does: the hooks' address, so a script can reach the hooks' listener, and
 // the tunnel's record, a run payload's included.
-var scriptEnv = []string{v1.HooksAddrEnv, ltv1.CloudflareRecordIDEnv}
+var scriptEnv = []string{v1.HooksAddrEnv, tunnel.RecordIDEnv}
 
 // hookEnviron is a script's environment: tunneld's for a program it starts,
 // without any TUNNELD_HOOK* of its own, with scriptEnv; then TUNNELD_HOOK,

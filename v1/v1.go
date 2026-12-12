@@ -212,17 +212,10 @@ const (
 	// argument, which is parsed for no separator at all.
 	OriginsEnv = "TUNNELD_ORIGINS"
 
-	// ProviderEnv names the quick-tunnel provider host to mint against — the
-	// mirror of --provider, which beats it. Unset, the provider is
-	// DefaultProvider.
+	// ProviderEnv names the provider to mint against: a host, or an endpoint
+	// URL with its scheme. A development and override knob, not a flag.
+	// Unset, the provider is DefaultProvider.
 	ProviderEnv = "TUNNELD_PROVIDER"
-
-	// ReadyOnConnectEnv, set to "true", has a run take its tunnel as up once an
-	// edge connection registers, without waiting for the public address to
-	// answer from this machine. For a provider whose addresses this machine
-	// cannot reach: elsewhere an address announced this early may not work yet.
-	// Internal: not a flag.
-	ReadyOnConnectEnv = "TUNNELD_READY_ON_CONNECT"
 
 	// NoCacheEnv turns the spec cache off — the mirror of --no-cache, which
 	// beats it. Any value strconv.ParseBool reads as true turns it off; unset
@@ -238,12 +231,10 @@ const (
 	NoCacheEnv = "TUNNELD_NO_CACHE"
 
 	// RecordIDEnv names a provider's record to mint a hostname back by, from
-	// a provider that knows the run's environment: the run hands it to
-	// libtunnel as LIBTUNNEL__CLOUDFLARE_RECORD_ID, caches no spec, as
-	// NoCacheEnv does, so no cached hint mints another, has the mint hand the
-	// hostname back at once (LIBTUNNEL__CLOUDFLARE_MINT_WAIT=0), and takes
-	// its tunnel as up at its first edge connection, as ReadyOnConnectEnv
-	// does. Internal: not a flag.
+	// a provider that knows the run's environment: the run hands it to the
+	// engine as LIBTUNNEL__CLOUDFLARE_RECORD_ID and caches no spec, as
+	// NoCacheEnv does, so no cached hint mints another. Whoever knows a
+	// record's id can mint by it. Internal: not a flag.
 	RecordIDEnv = "TUNNELD_RECORD_ID"
 
 	// CacheDirEnv names the directory a run's files go in: its cached spec,
@@ -409,8 +400,8 @@ const (
 	// WithName so an embedding program can mount it under its own verb.
 	CommandName = "tunneld"
 
-	// DefaultProvider is the service tunneld mints against. Naming it here puts
-	// it in --help and makes it overridable with WithProvider.
+	// DefaultProvider is the service tunneld mints against when ProviderEnv
+	// names none.
 	DefaultProvider = "tunneld.to"
 
 	// The origin package's constants, here so a caller of this package names
