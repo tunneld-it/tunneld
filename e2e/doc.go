@@ -3,7 +3,7 @@
 // banner, and each way a bad invocation is refused. Run with:
 // go test -count=1 ./e2e
 //
-// Nothing here mints a tunnel. Bringing one up needs the public internet and a
+// Nothing here creates a tunnel. Bringing one up needs the public internet and a
 // live provider, which would make the lane flaky and slow; the binary's job up
 // to that point — parse, validate, refuse or proceed — is exactly what these
 // cases pin. The tunnel itself is covered by the underlying library's own live

@@ -987,7 +987,7 @@ func (s *session) negotiate() remotecommand.TerminalSize {
 	s.size = remotecommand.TerminalSize{Width: w, Height: h}
 
 	// Decided by the pane, not the window. The banner can grow between the
-	// first stream and the first viewer — the messages come with the mint,
+	// first stream and the first viewer — the messages come with the create request,
 	// after the session has started — so a window the session already
 	// settled on can still need a shorter pane, and a guard on the window
 	// alone would leave the screen taller than the box drawn around it.
@@ -1255,7 +1255,7 @@ func (s *session) titles() (title, subtitle string) {
 // frame say so.
 //
 // It arrives after the servers do, and cannot not: a container is attached before
-// the tunnel is minted, because the binding is what the tunnel is given to
+// the tunnel is created, because the binding is what the tunnel is given to
 // proxy to. So a frame drawn in between has nothing to put in its corner, and
 // this is what fills it in when there is finally something to say.
 func (s *session) announce(public string) {

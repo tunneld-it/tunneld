@@ -83,7 +83,7 @@ func (*TargetsImpl) Provider() v1.Provider { return "" }
 //
 // Nothing is run here. What the resolution buys is the same thing docker's
 // inspect buys: everything that can fail about the origin fails before the
-// tunnel is minted, rather than as a page that answers an error to whoever was
+// tunnel is created, rather than as a page that answers an error to whoever was
 // handed the URL. The two failures have different levers, so they are worded
 // apart — a name that resolves to nothing is the origin's fault (fix it, or
 // install the program).

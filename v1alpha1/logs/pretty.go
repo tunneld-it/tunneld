@@ -15,7 +15,7 @@ import (
 // it, one record per line.
 //
 //	06:46:12 INFO  "next dev" interpolated into exec:///…/next?arg=dev
-//	06:46:13 WARN  mint asked us to wait, retrying... nextAttemptIn=2s
+//	06:46:13 WARN  create asked us to wait, retrying... nextAttemptIn=2s
 //
 // Records below level are dropped. The text handler's logfmt is kept for a
 // stderr that is not a terminal — a file, a supervisor, a pipe into grep —

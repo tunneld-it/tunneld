@@ -12,13 +12,13 @@ import (
 )
 
 // TestEnviron pins the environment a program starts from: tunneld's own,
-// without the tunnel's password, the mint token, the tunnel's spec or the
+// without the tunnel's password, the create request token, the tunnel's spec or the
 // hooks' address, which a tunneld it starts would bind again, under
 // any spelling a case-blind environment would read as it. The hostname,
 // which is no secret, stays.
 func TestEnviron(t *testing.T) {
 	t.Setenv(v1.WWWAuthenticateEnv, "Basic pw=x")
-	t.Setenv(tunnel.TokenEnv, "a.mint.token")
+	t.Setenv(tunnel.TokenEnv, "a.create.token")
 	t.Setenv(tunnel.SpecEnv, `{"backend":"cloudflare"}`)
 	t.Setenv(tunnel.HostnameEnv, "0t8qsb6pq3.tunneld.domain")
 	t.Setenv(v1.HooksAddrEnv, ":32768")

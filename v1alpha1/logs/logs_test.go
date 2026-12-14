@@ -167,7 +167,7 @@ func TestTheFileKeepsTheWholeRun(t *testing.T) {
 	first := New(WithDir(dir))
 	first.Logger().Info("settling origins")
 	first.Open(o)
-	first.Logger().Info("minted")
+	first.Logger().Info("created")
 	first.Close()
 
 	second := New(WithDir(dir))
@@ -180,7 +180,7 @@ func TestTheFileKeepsTheWholeRun(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := string(body)
-	order := []string{"--- ", "settling origins", "minted", "--- ", "restarted"}
+	order := []string{"--- ", "settling origins", "created", "--- ", "restarted"}
 	at := 0
 	for _, want := range order {
 		i := strings.Index(got[at:], want)

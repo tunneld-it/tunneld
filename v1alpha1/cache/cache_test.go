@@ -282,7 +282,7 @@ func TestSecret(t *testing.T) {
 }
 
 // TestOwner pins the tunnel's owner: what the latest save was given, which
-// the run takes from the mint's answer. The file says it as TUNNELD_OWNER,
+// the run takes from the create request's answer. The file says it as TUNNELD_OWNER,
 // for whoever opens it, and drops the line when a save names nobody: the
 // owner is whatever the provider last said, nothing kept from before.
 func TestOwner(t *testing.T) {
@@ -640,7 +640,7 @@ func TestSaveRecordsAddedOrigins(t *testing.T) {
 // an argument may hold a single quote — which, unescaped, ends the value early
 // and leaves the rest of the line as garbage. viper fails the whole file on
 // that, so a malformed tracking line would take the one line that matters with
-// it and the next run would mint instead of resuming.
+// it and the next run would create instead of resuming.
 func TestSaveSurvivesAQuoteInAValue(t *testing.T) {
 	c, o, path := fixed(t, "http://localhost:3000")
 
@@ -883,7 +883,7 @@ func TestConcurrentPatches(t *testing.T) {
 
 // TestASpecBeingAppliedRefusesAnother pins a spec PATCHed while the run is
 // still applying the last one: taken off Spec but not yet saved (a respec
-// minting it). It is refused with a 429 rather than answered 200 and then
+// creating it). It is refused with a 429 rather than answered 200 and then
 // replaced by the save's echo; the save that settles the spec, WithSpec or
 // WithSavedSpec, opens the way again. A PATCH without a spec still lands.
 func TestASpecBeingAppliedRefusesAnother(t *testing.T) {

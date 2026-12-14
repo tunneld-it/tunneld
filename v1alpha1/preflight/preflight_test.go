@@ -131,8 +131,8 @@ func TestHTTPS(t *testing.T) {
 			if !strings.Contains(post.Detail, tc.inDetail) {
 				t.Errorf("POST detail %q does not mention %q", post.Detail, tc.inDetail)
 			}
-			if !tc.postOK && !strings.Contains(post.Hint, "the mint is a POST") {
-				t.Errorf("POST hint %q does not say the mint is a POST", post.Hint)
+			if !tc.postOK && !strings.Contains(post.Hint, "the create request is a POST") {
+				t.Errorf("POST hint %q does not say the create request is a POST", post.Hint)
 			}
 		})
 	}
@@ -221,7 +221,7 @@ func TestRelay(t *testing.T) {
 		t.Fatalf("relay failed: %s", c.Detail)
 	}
 
-	// The relay's host is checked against the same trust set as the mint; a
+	// The relay's host is checked against the same trust set as the create request; a
 	// certificate outside it is named by issuer, not as a blocked network.
 	p.rootCAs = x509.NewCertPool()
 	c := p.relay(context.Background())
@@ -234,7 +234,7 @@ func TestRelay(t *testing.T) {
 }
 
 // TestRunSettlesTheRoute pins the order a run tries: HTTP/2 to the edge,
-// then the relay, and none when the mint's request cannot get through. A
+// then the relay, and none when the create request cannot get through. A
 // run never uses QUIC, so the report neither checks it nor names it.
 func TestRunSettlesTheRoute(t *testing.T) {
 	server := provider(t, ok)
@@ -352,7 +352,7 @@ func TestRunBoundsEveryCheck(t *testing.T) {
 
 // TestRunGroupsTheReport pins where each line sits: the ping and its GET and
 // POST with the routes to the edge, the address check with the DNS it is
-// settled from, and no group of the mint's own.
+// settled from, and no group of the create request's own.
 func TestRunGroupsTheReport(t *testing.T) {
 	server := provider(t, ok)
 	p := local(t, server, edgeTCP(t, server))
@@ -373,7 +373,7 @@ func TestRunGroupsTheReport(t *testing.T) {
 }
 
 // TestRunDecidesFromTheRouteChecks pins which checks settle the verdict: the
-// mint's, the address check and the two routes to the edge. Every other one
+// create's, the address check and the two routes to the edge. Every other one
 // is informational, and failing changes nothing.
 func TestRunDecidesFromTheRouteChecks(t *testing.T) {
 	server := provider(t, ok)
@@ -447,7 +447,7 @@ func pinged(tunnelHost string) *task[string] {
 }
 
 // TestAddressDialUsesTheTunnelZone pins that the address check dials the name
-// the provider's ping gave in the zone mints go to, where a run dials its
+// the provider's ping gave in the zone created tunnels go to, where a run dials its
 // tunnel's own name, rather than the provider's.
 func TestAddressDialUsesTheTunnelZone(t *testing.T) {
 	p := local(t, provider(t, ok), 0)
@@ -477,7 +477,7 @@ func TestAssessment(t *testing.T) {
 
 	t.Run("direct", func(t *testing.T) {
 		r := local(t, server, port).Run(context.Background(), nil)
-		want := "tunneld will work here using a direct HTTPS mint to " + local(t, server, port).provider +
+		want := "tunneld will work here using a direct HTTPS create request to " + local(t, server, port).provider +
 			", the system resolver, and an address check on HTTPS 443, over direct HTTP/2 (TCP 7844)."
 		if r.Assessment != want {
 			t.Errorf("assessment\n got %q\nwant %q", r.Assessment, want)
@@ -495,7 +495,7 @@ func TestAssessment(t *testing.T) {
 		c := p.addressCheck(proxy, get, Check{})
 		r := Report{Route: RouteRelay}
 		got := p.assess(r, proxy, c)
-		want := "tunneld will work here using an HTTPS mint through the proxy at proxy.internal:3128, the proxy's resolver, and an address check through the proxy, over the relay (a WebSocket on HTTPS 443)."
+		want := "tunneld will work here using an HTTPS create request through the proxy at proxy.internal:3128, the proxy's resolver, and an address check through the proxy, over the relay (a WebSocket on HTTPS 443)."
 		if got != want {
 			t.Errorf("assessment\n got %q\nwant %q", got, want)
 		}
@@ -642,7 +642,7 @@ func noPortal(t *testing.T) []portalProbe {
 }
 
 // TestEdgeAccessibility pins the provider's own verdict on this address: ok
-// when its edge answers and the mint's blocklist does not list it, a warning
+// when its edge answers and the create request's blocklist does not list it, a warning
 // when it does or the provider offers no such answer, a failure otherwise,
 // and never the path it asked in what it prints.
 func TestEdgeAccessibility(t *testing.T) {
@@ -667,7 +667,7 @@ func TestEdgeAccessibility(t *testing.T) {
 		says     string
 	}{
 		{"clean", answer(http.StatusOK, "false"), true, false, "reachable, 203.0.113.9 not on a blocklist"},
-		{"listed", answer(http.StatusOK, "true"), true, true, "203.0.113.9 is on a blocklist 127.0.0.1 enforces at the mint"},
+		{"listed", answer(http.StatusOK, "true"), true, true, "203.0.113.9 is on a blocklist 127.0.0.1 enforces at the create request"},
 		// Unknown is a failure: an answer with no verdict, or no such answer.
 		{"no verdict", answer(http.StatusOK, ""), false, false, "no blocklist verdict"},
 		{"not offered", answer(http.StatusNotFound, ""), false, false, "not offered"},

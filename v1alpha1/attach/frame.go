@@ -1163,7 +1163,7 @@ func (f frame) row(buf uv.ScreenBuffer, y int, left, centre string, right ...str
 //
 // The top border's two corners are the origin and the address, and they are
 // not worth the same. The origin is a string somebody typed, and the frame
-// says it again as the page's own title; the address is the tunnel's, minted
+// says it again as the page's own title; the address is the tunnel's, created
 // for this run, and appears nowhere else on the screen. So when the row cannot
 // hold both, the one that can be recovered is the one that goes.
 //

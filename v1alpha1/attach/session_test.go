@@ -156,7 +156,7 @@ func TestNegotiateTakesTheSmallestWindow(t *testing.T) {
 }
 
 // TestNegotiateResizesForALateBanner pins the banner that arrives after the
-// session sized itself. The messages come with the mint, after the session
+// session sized itself. The messages come with the create request, after the session
 // has started, so a viewer of exactly the size the session began at still
 // has to shrink the pane by their rows — or the screen is drawn taller than
 // the box it sits in.

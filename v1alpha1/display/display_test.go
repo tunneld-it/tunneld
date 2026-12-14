@@ -291,7 +291,7 @@ func TestURL(t *testing.T) {
 
 // TestServeShell renders the panel and pins what the page has to carry: a tile
 // per origin, each addressed by its routing index, and the host the visitor
-// actually used rather than one baked in at mint time.
+// actually used rather than one baked in at create time.
 func TestServeShell(t *testing.T) {
 	shown, err := mustOrigins([]string{"http://localhost:3000", "http://localhost:4000", "http://localhost:5000"})
 	if err != nil {

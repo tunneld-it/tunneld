@@ -1,7 +1,7 @@
 // Package lifecycle is a run's stage: the points a run passes from its log
 // file opening to its end, and who holds the process at each. The run and the
 // builder say where it is; the lifecycle serves a microVM's hooks and holds
-// the first mint until a provider's run hook starts it, because a microVM image
+// the first create request until a provider's run hook starts it, because a microVM image
 // is built from a snapshot of the process, and hands the process's streams
 // over: a handed-off run's terminal, a -d run's launcher.
 package lifecycle
@@ -56,16 +56,16 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 //     their address, none without one, and Run handed to them; a run hook
 //     answered once the tunnel is up, so its scripts see HTTP_ORIGIN. A run
 //     with no hooks is started at once.
-//   - Run: the run's tunnel may be minted. It is the hooks.Start Serve hands
+//   - Run: the run's tunnel may be created. It is the hooks.Start Serve hands
 //     the hooks, so a provider's run hook calls it, beside the scripts in
 //     hooks.d, and answers once it has returned; hooks never served call it
 //     at once. env is what the provider handed this microVM for tunneld (its
 //     run payload's env), set in this process's environment before Run
-//     returns: the first mint is made with it rather than made and thrown
+//     returns: the first create request is made with it rather than made and thrown
 //     away, and the run hook's scripts see it. Names starting LIBTUNNEL_ or
 //     TUNNELD_ are kept from the programs it starts (envutil.Hide); a name
 //     the environment won't take is skipped, and said. nil for none.
-//   - Serving: everything before the mint is up and the run waits on
+//   - Serving: everything before the create request is up and the run waits on
 //     Started, or, started already, its tunnel is up. A handed-off run's log
 //     lines leave the command's terminal for its log.
 //   - Started: closed once Run has returned.
@@ -286,7 +286,7 @@ func (l *LifecycleImpl) runHook(ctx context.Context, env map[string]string) erro
 	}
 }
 
-// Run implements Lifecycle: env set and the first mint let go ahead, once
+// Run implements Lifecycle: env set and the first create request let go ahead, once
 // however often it is called. It returns once it may, not once the tunnel is
 // up.
 func (l *LifecycleImpl) Run(_ context.Context, env map[string]string) error {

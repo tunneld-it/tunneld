@@ -2151,10 +2151,10 @@ func (r *relayRegistrar) UnregisterConnection(context.Context) {}
 func (r *relayRegistrar) UpdateLocalConfiguration(context.Context, []byte) error { return nil }
 
 // relayEdge is a provider serving its tunnels from a relay of its own, as
-// tunneld.it does: a mint answering a tunnel with X-Tunnel-Relay, and the
+// tunneld.it does: a create request answering a tunnel with X-Tunnel-Relay, and the
 // relay, each WebSocket plain HTTP/2 with the edge its client, registering
 // on the control stream. It returns each registered connection's client,
-// what the edge sends a request through, and the mint's URL.
+// what the edge sends a request through, and the create request's URL.
 func relayEdge(t *testing.T) (<-chan *http2.ClientConn, string) {
 	t.Helper()
 	registered := make(chan *http2.ClientConn, 16)
@@ -2187,13 +2187,13 @@ func relayEdge(t *testing.T) (<-chan *http2.ClientConn, string) {
 	})
 	t.Cleanup(relay.Close)
 	spec := fmt.Sprintf(`{"success":true,"result":{"id":%q,"name":"relay","hostname":"relay.test","account_tag":"tag","secret":"c2VjcmV0"}}`, uuid.New())
-	mint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	create := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("X-Tunnel-Relay", "ws://"+relay.Listener.Addr().String()+"/relay")
 		fmt.Fprint(w, spec)
 	}))
-	t.Cleanup(mint.Close)
+	t.Cleanup(create.Close)
 	t.Setenv("LIBTUNNEL__CLOUDFLARE_RELAY", "")
-	return registered, mint.URL
+	return registered, create.URL
 }
 
 // edgeRoundTrip sends requests through an edge's connection, with auth as

@@ -1,6 +1,6 @@
 // Package preflight checks every network path a tunnel depends on, all at
 // once, and reports which route a run would take and the first thing in its
-// way. It mints nothing and opens no tunnel: every check is a lookup, a
+// way. It creates nothing and opens no tunnel: every check is a lookup, a
 // request that changes nothing, or a handshake closed as soon as it
 // completes.
 package preflight
@@ -28,7 +28,7 @@ import (
 
 	"github.com/cloudflare/cloudflared/connection"
 	"github.com/cnuss/libtunnel/v1alpha1/cloudflare/probe"
-	"github.com/cnuss/libtunnel/v1alpha1/cloudflare/trust"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/trustutil"
 	"golang.org/x/net/http/httpproxy"
 	"golang.org/x/net/websocket"
 )
@@ -71,18 +71,18 @@ type Report struct {
 	Checks     []Check `json:"checks"`
 }
 
-// mintSteps are the checks a run's mint stands on, in the order it takes
+// createSteps are the checks a run's create stands on, in the order it takes
 // them: the first of them failing is what is in its way.
-var mintSteps = []string{"GET", "POST", "address check"}
+var createSteps = []string{"GET", "POST", "address check"}
 
 // Failed names what stops a run when the route is RouteNone, or is empty
-// when a route works: the mint's first step in the way, otherwise every
+// when a route works: the create request's first step in the way, otherwise every
 // route to the edge, since a run tries each.
 func (r Report) Failed() []string {
 	if r.Route != RouteNone {
 		return nil
 	}
-	for _, step := range mintSteps {
+	for _, step := range createSteps {
 		for _, c := range r.Checks {
 			if c.Name == step && !c.OK {
 				return []string{phrase(c)}
@@ -144,7 +144,7 @@ func New(provider, version string) *Preflight {
 	return &Preflight{
 		provider: provider,
 		bridges:  bridges,
-		rootCAs:  trust.Pool(),
+		rootCAs:  trustutil.Pool(),
 		http2:    configs[connection.HTTP2],
 		lookupHost: func(ctx context.Context, host string) ([]string, error) {
 			return net.DefaultResolver.LookupHost(ctx, host)
@@ -425,7 +425,7 @@ func (r Report) Close(w io.Writer) error {
 	return newPrinter(w, r.Provider).close(r)
 }
 
-// addressCheck is the step after the mint: a run asks for its new address
+// addressCheck is the step after the create request: a run asks for its new address
 // from here, and prints it only once that comes back through the tunnel. It
 // takes the proxy when one applies, which resolves the name; otherwise it is
 // dialed, the provider standing in for the tunnel's name, which does not
@@ -446,7 +446,7 @@ func (p *Preflight) addressCheck(proxy *url.URL, get, dialed Check) Check {
 }
 
 // addressDial makes the address check as a run does, at the name the ping
-// gave in the zone mints go to, standing in for the tunnel's own name there,
+// gave in the zone created tunnels go to, standing in for the tunnel's own name there,
 // or at host when it gave none: its addresses over DNS-over-HTTPS, or from
 // the system resolver when DoH cannot be reached, dialed in that order, IPv4
 // first, with a handshake for that name, each but the last for at most
@@ -515,7 +515,7 @@ func (p *Preflight) assess(r Report, proxy *url.URL, address Check) string {
 		failed := r.Failed()
 		if len(failed) == 1 {
 			for _, c := range r.Checks {
-				if slices.Contains(mintSteps, c.Name) && phrase(c) == failed[0] {
+				if slices.Contains(createSteps, c.Name) && phrase(c) == failed[0] {
 					return "tunneld will not work here: " + phrase(c) + " failed (" + c.Detail + "). " + capitalize(c.Hint) + "."
 				}
 			}
@@ -524,11 +524,11 @@ func (p *Preflight) assess(r Report, proxy *url.URL, address Check) string {
 			askFor(r) + "."
 	}
 
-	mint := "a direct HTTPS mint to " + p.provider
+	create := "a direct HTTPS create request to " + p.provider
 	names := "DNS-over-HTTPS"
 	check := "an address check on HTTPS 443"
 	if proxy != nil {
-		mint = "an HTTPS mint through the proxy at " + proxy.Host
+		create = "an HTTPS create request through the proxy at " + proxy.Host
 		names = "the proxy's resolver"
 		check = "an address check through the proxy"
 	} else if strings.Contains(address.Detail, "system resolver") {
@@ -538,7 +538,7 @@ func (p *Preflight) assess(r Report, proxy *url.URL, address Check) string {
 		RouteHTTP2: "direct HTTP/2 (TCP 7844)",
 		RouteRelay: "the relay (a WebSocket on HTTPS 443)",
 	}[r.Route]
-	return "tunneld will work here using " + mint + ", " + names + ", and " + check + ", over " + over + "."
+	return "tunneld will work here using " + create + ", " + names + ", and " + check + ", over " + over + "."
 }
 
 // askFor is the hint of the route a run would try last: the relay's, since
@@ -638,7 +638,7 @@ func (p *Preflight) pingClient() *http.Client {
 }
 
 // askPing sends method to the provider's ping and reads what little of the
-// answer it needs. Neither method mints: the mint is POST /tunnel.
+// answer it needs. Neither method creates: the create request is POST /tunnel.
 func (p *Preflight) askPing(ctx context.Context, method string) (*http.Response, error) {
 	client := p.pingClient()
 	defer client.CloseIdleConnections()
@@ -679,7 +679,7 @@ func (p *Preflight) pingGET(ctx context.Context, host string) (Check, int) {
 	return c, g.StatusCode
 }
 
-// pingPOST asks the provider's ping with a POST, the mint's method, at the
+// pingPOST asks the provider's ping with a POST, the create request's method, at the
 // same time as get asks with a GET, then weighs its answer against the GET's:
 // a POST turned away where the GET got through is a method limit.
 func (p *Preflight) pingPOST(ctx context.Context, host string, get *task[int]) Check {
@@ -696,7 +696,7 @@ func (p *Preflight) pingPOST(ctx context.Context, host string, get *task[int]) C
 	}
 	if err != nil {
 		c.Detail = err.Error()
-		c.Hint = "allow POST to " + host + "; the mint is a POST"
+		c.Hint = "allow POST to " + host + "; the create request is a POST"
 		return c
 	}
 	c.Detail = ps.Status
@@ -704,7 +704,7 @@ func (p *Preflight) pingPOST(ctx context.Context, host string, get *task[int]) C
 		if reason := ps.Header.Get("X-Proxy-Error"); reason != "" {
 			c.Detail += ", x-proxy-error: " + reason
 		}
-		c.Hint = "allow POST to " + host + "; the mint is a POST"
+		c.Hint = "allow POST to " + host + "; the create request is a POST"
 		return c
 	}
 	c.OK = true
@@ -717,14 +717,14 @@ const pingLine = " ping"
 // pingPath is what the ping and its GET and POST ask: the provider's edge
 // answers there ahead of every gate, never from its origin, so a cold origin
 // cannot time them out, and its HEAD carries x-ip, the address it saw, and
-// x-dnsbl, whether the mint's blocklist lists it. A provider without it still
+// x-dnsbl, whether the create request's blocklist lists it. A provider without it still
 // shows whether HTTPS and a POST get there.
 const pingPath = "/ping"
 
 // edgeAccessibility is the ping: a HEAD asking the provider's edge, through
 // the proxy a run uses, which address it sees this machine at and whether a
-// mint from there gets past its blocklist: a listed one is held and refused.
-// Its value is x-tunnel-host, a name always there in the zone mints go to,
+// create from there gets past its blocklist: a listed one is held and refused.
+// Its value is x-tunnel-host, a name always there in the zone created tunnels go to,
 // for the address check to dial.
 // Early signal only: the route stays the GET's, the POST's and the routes'.
 func (p *Preflight) edgeAccessibility(ctx context.Context, host string) (Check, string) {
@@ -766,20 +766,20 @@ func (p *Preflight) edgeAccessibility(ctx context.Context, host string) (Check, 
 	switch {
 	case resp.StatusCode == http.StatusNotFound:
 		c.Detail = "not offered by " + host
-		c.Hint = "nothing to read here; the mint's own checks below still apply"
+		c.Hint = "nothing to read here; the create request's own checks below still apply"
 	case resp.StatusCode != http.StatusOK:
 		c.Detail = "answered " + resp.Status
 		c.Hint = "allow HTTPS to " + host
 	case resp.Header.Get("X-Dnsbl") == "true":
 		c.OK, c.Warn = true, true
-		c.Detail = address + " is on a blocklist " + host + " enforces at the mint"
-		c.Hint = "a mint from here is held about 30 s and refused unless it carries a token " + host + " signed: create_tunnel's LIBTUNNEL_TOKEN"
+		c.Detail = address + " is on a blocklist " + host + " enforces at the create request"
+		c.Hint = "a create request from here is held about 30 s and refused unless it carries a token " + host + " signed: create_tunnel's LIBTUNNEL_TOKEN"
 	case resp.Header.Get("X-Dnsbl") == "false":
 		c.OK = true
 		c.Detail = "reachable, " + address + " not on a blocklist"
 	default:
 		c.Detail = "reachable, but " + host + " gave no blocklist verdict"
-		c.Hint = "whether a mint from here is held is not known; the mint's own checks below still apply"
+		c.Hint = "whether a create request from here is held is not known; the create request's own checks below still apply"
 	}
 	return c, tunnelHost
 }
@@ -947,7 +947,7 @@ func dialViaProxy(ctx context.Context, proxy *url.URL, target string, timeout ti
 func phrase(c Check) string {
 	switch c.Name {
 	case "GET", "POST":
-		return "the mint's " + c.Name
+		return "the create request's " + c.Name
 	case "HTTP/2":
 		return "direct " + c.Name
 	}

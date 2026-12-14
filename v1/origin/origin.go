@@ -36,7 +36,7 @@ const (
 	// ExecScheme is also what a bare argument becomes when this machine can
 	// run it. A word that names a command on $PATH is rewritten while origins
 	// are settled, so `tunneld htop` says what somebody meant rather than
-	// becoming http://htop — a hostname that resolves nowhere, minted and
+	// becoming http://htop — a hostname that resolves nowhere, created and
 	// published before anyone finds out. The check is the host's own PATH
 	// lookup, so the same argument is a program on one machine and a hostname
 	// on another; that is the cost of the shorthand, and the reason an

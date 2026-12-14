@@ -62,7 +62,7 @@ type Motd interface {
 // Option configures a MotdImpl.
 type Option = v1.Option[*MotdImpl]
 
-// MotdImpl is the Motd contract: what was learned from the mint, kept for every
+// MotdImpl is the Motd contract: what was learned from the create request, kept for every
 // surface that shows it.
 type MotdImpl struct {
 	messages atomic.Pointer[[]Message]

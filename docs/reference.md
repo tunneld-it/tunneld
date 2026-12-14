@@ -245,7 +245,7 @@ is out of reach, so the gate answers it with tunneld's. A run with
 metadata, with `https://<host>/_tunneld/mcp` as the `resource`. It names
 tunneld's own server, so tunneld answers it and the origin is never asked.
 It exists only where a token can open the MCP server: a tunnel set to
-[Single Sign-On](#single-sign-on), one whose mint named an
+[Single Sign-On](#single-sign-on), one whose create request named an
 [owner](#the-owner), or one with neither an owner nor any protection. That
 last one takes a token from anyone signed in at the provider, whoever they
 are: its terminals are open in a browser to anyone with the hostname
@@ -292,15 +292,15 @@ claude mcp add --transport http tunneld https://<host>/_tunneld/mcp
 
 #### The owner
 
-A mint answer may name the tunnel's owner: `X-Tunneld-Owner: github:<id>`,
+A create answer may name the tunnel's owner: `X-Tunneld-Owner: github:<id>`,
 in the form a provider token's `sub` takes: the account whose credential
-minted the tunnel, nobody for an anonymous mint. The credential goes only to
+created the tunnel, nobody for an anonymous create request. The credential goes only to
 the default provider, tunneld.to.
-tunneld takes whatever the latest mint answered: the owner counts as listed
+tunneld takes whatever the latest create answered: the owner counts as listed
 for the MCP server on any tunnel, and as listed on a tunnel set to Single
 Sign-On. A password tunnel still asks its owner for the password at the
 gate. The run writes the owner into the cache file as `TUNNELD_OWNER`, for
-whoever opens it, and drops the line when a mint names nobody; the line is
+whoever opens it, and drops the line when a create request names nobody; the line is
 never read back, and setting `TUNNELD_OWNER` yourself does nothing.
 
 It offers these tools so far:
@@ -458,7 +458,7 @@ The program starts with `HTTP_ORIGIN` set to the tunnel's origin,
 knows its hostname from the spec it resumes and starts the program at once; an
 uncached one starts it once the tunnel is up and its spec is saved, so the
 program never starts without it. If the tunnel comes up on another hostname
-than the cache named (the cached spec was refused and a new one minted, or a
+than the cache named (the cached spec was refused and a new one created, or a
 new spec arrived mid-run), the run logs a warning and the program keeps the
 old value until it is restarted (`Ctrl+K` then `q`, `r`). A signal would not
 do: a running program's environment cannot be changed from outside it.
@@ -470,10 +470,10 @@ unset. Neither variable is ever inherited from a run this one was started
 under.
 
 The rest of the run's environment reaches it, but never
-`TUNNELD_WWW_AUTHENTICATE` (the password's hash), `LIBTUNNEL_TOKEN` (the mint
+`TUNNELD_WWW_AUTHENTICATE` (the password's hash), `LIBTUNNEL_TOKEN` (the create request
 credential) or `LIBTUNNEL_SPEC` (the tunnel's spec, secret included, which
 libtunnel exports into tunneld's own environment). So a tunneld started in a
-run's terminal mints a tunnel of its own rather than being handed this one.
+run's terminal creates a tunnel of its own rather than being handed this one.
 That keeps them out of `env` and of what the program starts; a program
 running as the same user can still read tunneld's own environment from
 `/proc/<pid>/environ`, and the run's spec file.
@@ -699,7 +699,7 @@ it last said.
 
 A narrow window drops what it cannot hold, in order: the build first, then the
 counts, and the keys last. Above the frame, centred and one row each, sit the
-messages the provider sent with the mint, as text with their links by name.
+messages the provider sent with the create request, as text with their links by name.
 They can change while the run is up: a spec sent to `/_tunneld/.env` that
 differs from the running one only in its messages is taken in place, with no
 reconnect, and every frame redraws (and resizes, when the number of rows
@@ -940,7 +940,7 @@ link into a tab of its own, and chips on the bottom border for what the page
 can do for the frame: reload it where it is, and once it has gone somewhere,
 step it back. The border goes white on the tile that has the keyboard, the way
 a console marks its active pane, so a keystroke's destination is never a
-guess. Anything the provider said with the mint sits in a bar above the
+guess. Anything the provider said with the create request sits in a bar above the
 tiles, the same bar the frame draws, in the colour of how loudly it was said.
 When a browser is opened at all, this is the page it lands on.
 
@@ -996,7 +996,7 @@ reaches, a line for an origin [nothing is listening
 on](#when-nothing-is-listening), with `--qr` the address as a QR code, and the
 tunnel's own logs at `--log-level`. With the panel on there is one address, and
 every origin it serves is listed beneath it. Whatever the provider said with the
-mint — a note, a warning or a caution — is not printed here: it is shown on
+create — a note, a warning or a caution — is not printed here: it is shown on
 every terminal frame and above the panel's tiles, where the reader is, every
 run, cached spec or fresh.
 
@@ -1109,7 +1109,7 @@ default.**
 
 | Flag | Variable | Effect |
 | ---- | -------- | ------ |
-| `--no-cache` | `TUNNELD_NO_CACHE` | Don't cache the tunnel spec: mint a fresh hostname every run. Cached, it goes to `<user cache dir>/tunneld/<key>.env` — one file per working directory and set of origins, where the key names that pairing and the banner prints it. Never the working directory by default: a spec is credentials, and a checkout is the one place they must not land. `TUNNELD_CACHE_DIR` moves it, with the run's `.pid` and `.log`, and has no flag; an embedding program's `v1alpha1.WithCacheDir` beats it. |
+| `--no-cache` | `TUNNELD_NO_CACHE` | Don't cache the tunnel spec: create a fresh hostname every run. Cached, it goes to `<user cache dir>/tunneld/<key>.env` — one file per working directory and set of origins, where the key names that pairing and the banner prints it. Never the working directory by default: a spec is credentials, and a checkout is the one place they must not land. `TUNNELD_CACHE_DIR` moves it, with the run's `.pid` and `.log`, and has no flag; an embedding program's `v1alpha1.WithCacheDir` beats it. |
 | `--log-level` | `TUNNELD_LOG` | `debug`\|`info`\|`warn`\|`error` on stderr. Default silent. The run's log file and the terminal's log view keep info and above regardless, and debug too when this asks for it; see [Logs](#logs). |
 | `--multiview` | `TUNNELD_MULTIVIEW` | Answer the tunnel's own address with a panel framing every origin. **Default on**, and inert with a single origin, which keeps the bare address for itself. |
 | `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the panel when there is one, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for an address of 34 to 37 characters the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
@@ -1118,7 +1118,7 @@ default.**
 | `-d`, `--detach` | `TUNNELD_DETACH` | Run in the background: the run is started again in a session of its own, and the prompt comes back once its address is out, with a summary on stderr (none with `-s`). The same run already going is handed back instead. Not on Windows. See [In the background](#in-the-background). **Default off.** |
 | `-l`, `--list` | `TUNNELD_LIST` | List the runs registered on this machine, a line each, and exit; with `-s`, as one JSON array. Takes no origins. See [In the background](#in-the-background). **Default off.** |
 | `-k`, `--kill` | `TUNNELD_KILL` | Stop every run registered on this machine, or the one a pid after it names, the way Ctrl+C would, and exit. See [In the background](#in-the-background). Not on Windows. **Default off.** |
-| `--preflight` | `TUNNELD_PREFLIGHT` | Check every network path a tunnel depends on, say which route a run would take, and exit; mints nothing and opens no tunnel. With `-s`, the report as JSON. See [Preflight](#preflight). **Default off.** |
+| `--preflight` | `TUNNELD_PREFLIGHT` | Check every network path a tunnel depends on, say which route a run would take, and exit; creates nothing and opens no tunnel. With `-s`, the report as JSON. See [Preflight](#preflight). **Default off.** |
 
 So the whole thing runs from a container with no command line at all:
 
@@ -1254,7 +1254,7 @@ through `TUNNELD_NOTIFY_PID`, the starting process's pid, so it never
 detaches again. It sends `SIGUSR2` only to a parent with that pid, since
 `SIGUSR2` ends a process that has not asked for it.
 
-A run that ends before it is up (a bad origin, a mint that fails) has already
+A run that ends before it is up (a bad origin, a create that fails) has already
 said so on the caller's streams, and its exit status is passed on. Ctrl+C
 while `-d` is waiting ends the run, since nothing has been handed back yet.
 
@@ -1327,7 +1327,7 @@ reaped it, as a shell that is PID 1 may not, counts as stopped.
 
 **How `-k` finds a run.** The binary registers every run as `<key>.pid` in the
 cache directory, beside the `<key>.env` its spec is cached in — whether or
-not the spec is, since `--no-cache` is about the hostname and a run that mints
+not the spec is, since `--no-cache` is about the hostname and a run that creates
 a fresh one is still a run. It holds the file open for as long as it runs and
 removes it after teardown, and locks it. `-k` signals the pid written in each
 file whose lock is held, and nothing else: the kernel drops the lock however a
@@ -1337,7 +1337,7 @@ clears it without signalling anything.
 
 **The same run twice is refused.** The file is locked as well as held, so a
 second run of the same thing — the same directory, origins and arguments,
-which is the same key — finds the lock taken and stops before it mints
+which is the same key — finds the lock taken and stops before it creates
 anything, with `ErrRunning` and exit status 75. The binary names the pid; the
 launcher, seeing 75, says what to do about it:
 
@@ -1507,25 +1507,12 @@ so a caller that read the file and writes it back cannot overwrite a newer
 one. `If-Match` takes `*`, a list, and the tag weakened (`W/"…"`), as a
 compressing hop would return it.
 A PATCH carrying `LIBTUNNEL_SPEC` while the run is still taking the last one
-(waiting to be read, or a new tunnel being minted from it) is a `429` with
+(waiting to be read, or a new tunnel being created from it) is a `429` with
 `Retry-After: 1` that changes nothing, never a `200` the run then drops.
 
-Every mint tells the provider what the tunnel's gate is:
-`X-Tunneld-Authenticate` with the challenge as a visitor would see it (its
-`realm` as set, if one is), absent when the tunnel is public, so a provider can leave "This tunnel is
-publicly accessible." out of a protected tunnel's messages. Every answer under `/_tunneld/`, `ping` among them, carries `X-Tunneld-Authenticate`
-with the challenge in public form, the same way, absent when the tunnel is
-public.
-
-Every mint also says what the tunnel serves: `X-Tunneld-Origins`, each origin
-in order as scheme, host and path (`exec:///bin/bash, http://localhost:3000`).
-A query, a fragment and credentials are dropped first, since they can hold a
-secret. A provider can show the list to the tunnel's owner and to agents the
-owner approves, and an origin's place in it is its `n` in `?n`. With it goes
-`X-Tunneld-Host`, the machine's hostname (the `HOSTNAME` a run saves in its
-`.env`), so `localhost` in an origin has a machine to name, and
-`X-Tunneld-Agent`, the `AI_AGENT` of the agent host that started the run
-(`claude-code_2-1-309_agent`, `opencode`), empty when none did.
+Every answer under `/_tunneld/`, `ping` among them, carries
+`X-Tunneld-Authenticate` with the challenge as a visitor would see it, in
+public form (its `realm` as set, if one is), absent when the tunnel is public.
 
 **An app with its own Basic auth.** A request carries one `Authorization`, so
 a client cannot send the tunnel's password and the app's at once. Get the
@@ -1551,7 +1538,7 @@ at most 100. A provider's status page can write it for you. `sub` is never sent
 to a visitor; the public form is
 `Bearer realm="<host>", resource_metadata="https://<host>/.well-known/oauth-protected-resource", scope="openid profile offline_access tunnel:http"`.
 `Basic` and `Bearer` may be set together: either lets a visitor in. The
-tunnel's [owner](#the-owner), when its mint named one, counts as listed
+tunnel's [owner](#the-owner), when its create request named one, counts as listed
 without being in `sub`.
 
 What a visitor gets:
@@ -1603,7 +1590,7 @@ for scripts and CI jobs, from a provider's status page. It works on any protecte
 curl -H "Authorization: Bearer $TOKEN" https://<host>/
 ```
 
-- **Minting.** The owner's browser asks the provider for a 60-second subject
+- **Creating.** The owner's browser asks the provider for a 60-second subject
   token, then sends it to `POST /_tunneld/token` as a form:
   `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,
   `subject_token`, `subject_token_type=urn:ietf:params:oauth:token-type:access_token`
@@ -1625,13 +1612,13 @@ curl -H "Authorization: Bearer $TOKEN" https://<host>/
   Ed25519 key derived from the tunnel's secret (HKDF-SHA256, info
   `tunneld token key`).
 - **At the gate**, a Bearer token whose `iss` is the tunnel itself is checked
-  with that key: unexpired, for the owner the mint named. A good one reaches
+  with that key: unexpired, for the owner the create request named. A good one reaches
   what its [scopes](#scopes) reach, without `Authorization` (on Single
   Sign-On, with `X-Tunneld-Sub` naming the owner); a bad one is a `401`;
   before the run has a secret, a `503` with `Retry-After: 2`.
 - **Revoking.** There is no list and no per-token revoke: a new secret
   (a provider's reset) changes the key, which ends every token the
-  tunnel ever minted, and every sign-in.
+  tunnel ever created, and every sign-in.
 
 ### Scopes
 
@@ -1669,14 +1656,14 @@ after construction still lands.
 | Variable | Mirrors | Effect |
 | -------- | ------- | ------ |
 | `TUNNELD_ORIGINS` | the arguments | Local origins, comma-separated in the order argv would take them. An origin URL containing a literal comma has to arrive as an argument, which is parsed for no separator. |
-| `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip the spec cache, so every run mints a fresh hostname. Any value `strconv.ParseBool` accepts. |
-| `TUNNELD_RECORD_ID` | *(no flag)* | A provider's record to mint the hostname back by, at startup or in a microVM's `run` payload `env` ([hooks](./hooks.md)): handed to libtunnel as `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, with `TUNNELD_NO_CACHE=1`, so no cached spec hints the mint with another: a provider handing one over knows the run's environment. **A record id is a credential:** a mint by a live record's id answers its secret, so whoever knows or guesses the id can take the tunnel. The ids a provider mints are random; a name you choose yourself, such as `my-demo`, is only as safe as it is hard to guess. Neither record id reaches a program tunneld starts, `hooks.d` scripts aside, which see libtunnel's, nor a served terminal, its startup files exporting one back included. |
+| `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip the spec cache, so every run creates a fresh hostname. Any value `strconv.ParseBool` accepts. |
+| `TUNNELD_RECORD_ID` | *(no flag)* | A provider's record to create the hostname back by, at startup or in a microVM's `run` payload `env` ([hooks](./hooks.md)): handed to libtunnel as `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, with `TUNNELD_NO_CACHE=1`, so no cached spec hints the create request with another: a provider handing one over knows the run's environment. **A record id is a credential:** a create by a live record's id answers its secret, so whoever knows or guesses the id can take the tunnel. The ids a provider creates are random; a name you choose yourself, such as `my-demo`, is only as safe as it is hard to guess. Neither record id reaches a program tunneld starts, `hooks.d` scripts aside, which see libtunnel's, nor a served terminal, its startup files exporting one back included. |
 | `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached spec, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A spec is credentials, so one inside a checkout is one `git add` can commit. `-k` and `-l` look there too. `make clean` does not remove it. |
-| `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768` (IPv6 and IPv4), or `0.0.0.0:32768` (IPv4 alone): see [A microVM's hooks](./hooks.md). Set, the tunnel is minted only once the provider's `run` hook comes. Unset, none is opened and the tunnel starts at once. Nothing but what reaches the address guards it. |
+| `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768` (IPv6 and IPv4), or `0.0.0.0:32768` (IPv4 alone): see [A microVM's hooks](./hooks.md). Set, the tunnel is created only once the provider's `run` hook comes. Unset, none is opened and the tunnel starts at once. Nothing but what reaches the address guards it. |
 | `TUNNELD_HOOKS_DIR` | *(no flag)* | The directory whose executables answer a microVM's lifecycle hooks: see [A microVM's hooks](./hooks.md#lifecycle-hooks). Unset, `/etc/tunneld/hooks.d`. |
 | `TUNNELD_HOOKS_PATHS` | *(no flag)* | Lifecycle paths served beside the providers' own, comma-separated. |
 | `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | *(no flag)* | How long a lifecycle hook may take, from 1 s up to its ceiling: see [Time](./hooks.md#time). |
-| `TUNNELD_PROVIDER` | *(no flag)* | The provider to mint against: a host, or an endpoint URL with its scheme. A development and override knob. Default `tunneld.to`. |
+| `TUNNELD_PROVIDER` | *(no flag)* | The provider to create against: a host, or an endpoint URL with its scheme. A development and override knob. Default `tunneld.to`. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_QR` | `--qr` | Whether to print the address as a QR code on stderr. Any value `strconv.ParseBool` accepts. |
@@ -1687,7 +1674,7 @@ after construction still lands.
 | `TUNNELD_KILL` | `-k`, `--kill` | Whether to stop the runs registered on this machine and exit. Any value `strconv.ParseBool` accepts. Not on Windows. |
 | `TUNNELD_PREFLIGHT` | `--preflight` | Whether to check the network and exit instead of running. Any value `strconv.ParseBool` accepts. |
 | `HTTP_ORIGIN` | *(no flag)* | Written, never read: set for the programs a run starts to the tunnel's origin, `https://<hostname>`; see [Programs](#programs). |
-| `TUNNELD_OWNER` | *(no flag)* | Written, never read: the tunnel's owner as its latest mint named it; see [The owner](#the-owner). Absent when the mint named nobody. |
+| `TUNNELD_OWNER` | *(no flag)* | Written, never read: the tunnel's owner as its latest create named it; see [The owner](#the-owner). Absent when the create request named nobody. |
 | `TUNNELD_WWW_AUTHENTICATE` | *(no flag)* | Password protection or Single Sign-On; see [Protection](#protection). Environment only: a command line is readable by every user on the machine. Set and empty means public, deliberately. Unset once read, and left out of the environment of every program the run starts, so none inherits it. |
 
 Binding is [spf13/viper](https://github.com/spf13/viper), one instance per
@@ -1723,7 +1710,7 @@ failure, never a pass. The lines keep a fixed order, grouped under Network,
 DNS, Edge and Install, each printed once it and every line above it have
 resolved (the name first, the result and its mark, `✓`, `!` or `✗`, at the
 end of the line), then the route a run would take and one sentence saying
-whether tunneld will work here and how, and it exits. It mints nothing and
+whether tunneld will work here and how, and it exits. It creates nothing and
 opens no tunnel: every check is a lookup, a request that changes nothing, or a
 handshake closed as soon as it completes. `TUNNELD_PROVIDER` picks the host
 checked, as for a run.
@@ -1768,11 +1755,11 @@ Install  this platform's binary
   npm                registry.npmjs.org 200 → registry.npmjs.org 200 (Cloudflare)  ✓
 
 route: relay
-tunneld will work here using an HTTPS mint through the proxy at proxy.internal:3128, the proxy's resolver, and an address check through the proxy, over the relay (a WebSocket on HTTPS 443).  ✓
+tunneld will work here using an HTTPS create request through the proxy at proxy.internal:3128, the proxy's resolver, and an address check through the proxy, over the relay (a WebSocket on HTTPS 443).  ✓
 ```
 
 On an open network the last line is "tunneld will work here using a direct
-HTTPS mint to tunnel.pizza, DNS-over-HTTPS, and an address check on HTTPS 443,
+HTTPS create request to tunnel.pizza, DNS-over-HTTPS, and an address check on HTTPS 443,
 over direct HTTP/2 (TCP 7844)". When it cannot, the sentence names the first
 thing in the way and what to ask for: "tunneld will not work here: the address
 check failed (...). A run cannot confirm its address without one of them:
@@ -1793,30 +1780,30 @@ line's sentence; `checks` are the lines in order, each with its `category`,
 `decides`, true for the checks the route rests on:
 
 ```json
-{"provider":"tunnel.pizza","route":"direct HTTP/2","assessment":"tunneld will work here using a direct HTTPS mint to tunnel.pizza, DNS-over-HTTPS, and an address check on HTTPS 443, over direct HTTP/2 (TCP 7844).","checks":[{"category":"Network","name":"proxy","ok":true,"warn":false,"detail":"none: tunnel.pizza:443 goes direct","decides":false},…]}
+{"provider":"tunnel.pizza","route":"direct HTTP/2","assessment":"tunneld will work here using a direct HTTPS create request to tunnel.pizza, DNS-over-HTTPS, and an address check on HTTPS 443, over direct HTTP/2 (TCP 7844).","checks":[{"category":"Network","name":"proxy","ok":true,"warn":false,"detail":"none: tunnel.pizza:443 goes direct","decides":false},…]}
 ```
 
 | Check | What it asks | When it fails |
 | ----- | ------------ | ------------- |
-| `proxy` | The proxy variables set (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, either case, passwords left out) and whether the provider goes through one. A run takes it for the mint, the relay and the address check, and dials the edge on 7844 directly. | Never; a warning (`!`) when upper and lower case differ (Go reads the upper), when only `HTTP_PROXY` is set (HTTPS goes direct), when only `ALL_PROXY` is set (tunneld does not read it), or when the proxy is SOCKS (the relay speaks HTTP CONNECT only). |
-| `without proxy` | With a proxy only: the provider's `/ping` asked directly, so a proxy refusing it can be told apart from a network that does. When the proxy fails and this gets through, the mint's hint says to set `NO_PROXY=<provider>`. | Only when it cannot be asked at all; blocked without the proxy is an answer. |
+| `proxy` | The proxy variables set (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, either case, passwords left out) and whether the provider goes through one. A run takes it for the create request, the relay and the address check, and dials the edge on 7844 directly. | Never; a warning (`!`) when upper and lower case differ (Go reads the upper), when only `HTTP_PROXY` is set (HTTPS goes direct), when only `ALL_PROXY` is set (tunneld does not read it), or when the proxy is SOCKS (the relay speaks HTTP CONNECT only). |
+| `without proxy` | With a proxy only: the provider's `/ping` asked directly, so a proxy refusing it can be told apart from a network that does. When the proxy fails and this gets through, the create request's hint says to set `NO_PROXY=<provider>`. | Only when it cannot be asked at all; blocked without the proxy is an answer. |
 | `captive portal` | The pages devices ask for to tell whether a network wants a sign-in, all at once over plain HTTP: Apple's (`captive.apple.com/hotspot-detect.html`, and older iOS's `www.apple.com/library/test/success.html`, both `Success`), Android and Chrome's (`connectivitycheck.gstatic.com/generate_204`, a 204), Windows' (`www.msftconnecttest.com/connecttest.txt`, `Microsoft Connect Test`) and Firefox's (`detectportal.firefox.com/success.txt`, `success`). Some portals let one through, often Apple's so a phone shows its sign-in sheet, and hold the rest. | Any of them answers otherwise, a redirect to a sign-in page above all, and the line names which and where it was sent; or none gets out over plain HTTP, since no portal can then be seen. |
 | `<provider>` | The provider's addresses from the system resolver. | The resolver cannot find it. |
-| `interception` | Whether the system resolver's answer for the provider really is the provider: a private address never is, and any other has to present the provider's certificate. Answers differing from DNS-over-HTTPS prove nothing, since a CDN answers by where it is asked from. Through a proxy the answer is only reported, since a run does not use it. When the mint's GET fails after this, its hint names the interception. | The answer is private, or cannot present the provider's certificate: a hotel's or airport's portal, or a filtering resolver. Also when there is nothing to check, the system resolver not having answered, or the address does not answer. |
+| `interception` | Whether the system resolver's answer for the provider really is the provider: a private address never is, and any other has to present the provider's certificate. Answers differing from DNS-over-HTTPS prove nothing, since a CDN answers by where it is asked from. Through a proxy the answer is only reported, since a run does not use it. When the create request's GET fails after this, its hint names the interception. | The answer is private, or cannot present the provider's certificate: a hotel's or airport's portal, or a filtering resolver. Also when there is nothing to check, the system resolver not having answered, or the address does not answer. |
 | `made-up name` | A name that cannot exist, `tunneld-preflight-<random>.example.com`, from the system resolver. | A warning when it answers: the resolver answers every name, as a captive portal or an advertising resolver does, and none of its answers can be trusted. A failure when the resolver does not answer at all. |
 | `edge SRV` | The edge's SRV record, `_v2-origintunneld._tcp.argotunnel.com`, and its targets' addresses. | SRV lookups are refused; a run falls back to DNS-over-HTTPS. |
 | `DoH` | `region1.v2.argotunnel.com` over DNS-over-HTTPS, from `cloudflare-dns.com` and `dns.google` at pinned addresses. Its answer is the edge address when SRV gives none. | DoH is blocked. |
-| `address check` | The step after the mint: a run asks for its new address from here and prints it only once that comes back through the tunnel. Through the proxy when one applies, which resolves the tunnel's name; otherwise the name over DNS-over-HTTPS, or the system resolver when DoH cannot be reached, and HTTPS 443 directly. No tunnel exists to ask for, so a name always there in the zone mints go to stands in for it, the one the ping names in `x-tunnel-host` (`ping.tunneld.to` for tunnel.pizza), or the provider itself when the ping names none: a network that lets the provider through and not the tunnel zone fails here, as a run would. Its addresses are dialed as a run dials the tunnel's, in order, IPv4 first, each but the last for at most 2 s, with a TLS handshake, and the line names the one that answered. A warning when an address failed before another answered, naming it: a machine with no working IPv6 that drops packets to an IPv6 address is the usual one, and a run spends those 2 s on it each time it checks. | There is no proxy, and neither DNS-over-HTTPS nor the system resolver answers, or none of the addresses answers on 443: a run would mint and never print its address. |
-| `<provider> ping` | Under Edge. Whether the provider's edge lets this address through to its mint: a HEAD to `/ping`, which its edge answers ahead of every gate, through the proxy a run uses. tunnel.pizza's answer names the address it saw this machine at (`x-ip`, which a proxy or NAT makes different from any address the machine has) and says whether the mint's blocklist (DroneBL, Barracuda) lists it (`x-dnsbl`), and names the tunnel zone's always-present host the address check dials (`x-tunnel-host`). Early signal only: the route and the last line stay the mint's and the edge's own checks. | A warning when the address is listed (a mint from here is held about 30 s and refused unless it carries a token the provider signed, as `create_tunnel`'s `LIBTUNNEL_TOKEN` is); a failure when it does not answer, does not offer the check, answers without a verdict, or answers anything else. |
+| `address check` | The step after the create request: a run asks for its new address from here and prints it only once that comes back through the tunnel. Through the proxy when one applies, which resolves the tunnel's name; otherwise the name over DNS-over-HTTPS, or the system resolver when DoH cannot be reached, and HTTPS 443 directly. No tunnel exists to ask for, so a name always there in the zone created tunnels go to stands in for it, the one the ping names in `x-tunnel-host` (`ping.tunneld.to` for tunnel.pizza), or the provider itself when the ping names none: a network that lets the provider through and not the tunnel zone fails here, as a run would. Its addresses are dialed as a run dials the tunnel's, in order, IPv4 first, each but the last for at most 2 s, with a TLS handshake, and the line names the one that answered. A warning when an address failed before another answered, naming it: a machine with no working IPv6 that drops packets to an IPv6 address is the usual one, and a run spends those 2 s on it each time it checks. | There is no proxy, and neither DNS-over-HTTPS nor the system resolver answers, or none of the addresses answers on 443: a run would create and never print its address. |
+| `<provider> ping` | Under Edge. Whether the provider's edge lets this address through to its create request: a HEAD to `/ping`, which its edge answers ahead of every gate, through the proxy a run uses. tunnel.pizza's answer names the address it saw this machine at (`x-ip`, which a proxy or NAT makes different from any address the machine has) and says whether the create request's blocklist (DroneBL, Barracuda) lists it (`x-dnsbl`), and names the tunnel zone's always-present host the address check dials (`x-tunnel-host`). Early signal only: the route and the last line stay the create request's and the edge's own checks. | A warning when the address is listed (a create request from here is held about 30 s and refused unless it carries a token the provider signed, as `create_tunnel`'s `LIBTUNNEL_TOKEN` is); a failure when it does not answer, does not offer the check, answers without a verdict, or answers anything else. |
 | `GET` | The provider's `/ping`, through the proxy a run would use, with the certificate's issuer, so a TLS-intercepting proxy is visible. A certificate tunneld does not trust is named by issuer, with where its CA goes: the system store or `SSL_CERT_FILE`, which Go reads (`NODE_EXTRA_CA_CERTS` it does not). | HTTPS to the provider does not get through. |
-| `POST` | The provider's `/ping` with a POST, the mint's method, sent at the same time as the GET. The mint itself is `POST /tunnel`, which this never sends. tunnel.pizza's edge answers `/ping` for GET, HEAD and POST itself, never from its origin, so a cold start cannot time the Mint lines out; a provider without it still shows whether HTTPS and a POST get there. | A POST is refused where the GET was answered (403, 405 or 407, or any `X-Proxy-Error`, which the line repeats). |
+| `POST` | The provider's `/ping` with a POST, the create request's method, sent at the same time as the GET. The create itself is `POST /tunnel`, which this never sends. tunnel.pizza's edge answers `/ping` for GET, HEAD and POST itself, never from its origin, so a cold start cannot time the Create lines out; a provider without it still shows whether HTTPS and a POST get there. | A POST is refused where the GET was answered (403, 405 or 407, or any `X-Proxy-Error`, which the line repeats). |
 | `HTTP/2` | A TLS handshake with the edge on TCP 7844, as `h2.cftunnel.com`, dialed from both sources of its address at once, the SRV targets and the DoH answer, each as soon as it resolves; the first handshake to complete counts. Judged on the handshake, not the connect, which some networks accept and then drop. | TCP 7844 is blocked. A filter matching on server name has to allow `h2.cftunnel.com`, not `argotunnel.com`. |
 | `relay` | The WebSocket at `wss://<provider>/relay`, through the proxy when one applies, and the edge's TLS completed inside it. | WebSocket upgrades are refused, or something answers TLS for the relay with a certificate tunneld does not trust, named by issuer as for `GET`. |
 | `release` | This platform's release binary, `https://github.com/tunneld-it/tunneld/releases/download/<version>/tunneld-<os>-<arch>` (`latest` for a build that is not a release), followed one redirect at a time with a `HEAD` on each, so nothing is downloaded: `github.com` redirects to `release-assets.githubusercontent.com`, GitHub's CDN in front of Azure Blob storage, with a signed address that expires within the hour. The line is the chain of hosts and statuses. Informational: it does not change the route. | A host on the chain does not get through, or answers anything but the file; or there is no binary for this platform. |
 | `npm` | This platform's package as `npx` fetches it: its metadata from the registry (`registry.npmjs.org`, Cloudflare, or `npm_config_registry`), then a `HEAD` on its tarball and each redirect after it. `www.npmjs.com`, the website, is never on that path. Informational. | The registry or the tarball does not get through, or there is no package for this platform. |
 
 The route is the first of direct HTTP/2 and the relay that works, in the order
-a run tries them; `none` when neither does, when the mint's GET or POST cannot
+a run tries them; `none` when neither does, when the create request's GET or POST cannot
 get through, or when the address check cannot succeed. A run never uses QUIC:
 it reaches the edge over HTTP/2 on TCP only, since some networks drop UDP to
 the edge while cloudflared retries QUIC there forever, so there is no QUIC

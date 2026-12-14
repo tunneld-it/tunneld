@@ -1302,7 +1302,7 @@ func TestAttachPicksTheProviderByScheme(t *testing.T) {
 }
 
 // TestAttachRefusesAnUnservedScheme pins that a scheme no provider answers is an
-// error rather than an origin: dialing "exec:///usr/bin/htop" as an address would mint
+// error rather than an origin: dialing "exec:///usr/bin/htop" as an address would create
 // a public hostname in front of nothing at all.
 func TestAttachRefusesAnUnservedScheme(t *testing.T) {
 	display := shown(t, "exec:///usr/bin/htop")

@@ -1,6 +1,6 @@
 // Package cache carries a tunnel's identity between runs.
 //
-// libtunnel mints a fresh hostname on every start unless it is told which
+// libtunnel creates a fresh hostname on every start unless it is told which
 // tunnel this is, and what it takes is the spec of one it already had. So
 // persisting one is all a cache has to be: a file of variables, written when a
 // tunnel comes up and read back on the next start.
@@ -68,7 +68,7 @@ const ext = ".env"
 // the cache takes, the run's own saves among them: a new one while the run
 // waits is a new tunnel. Bearer is whether a request's Bearer credential is a
 // live, unused grant the cache issued on GET .env, for the router to let that
-// one PATCH through. Owner is who the mint said owns the running tunnel, as
+// one PATCH through. Owner is who the create request said owns the running tunnel, as
 // the run last saved it, "" for nobody: whose token the auth admits to the
 // MCP server. Mutable is what the file said about a variable a PATCH may
 // change, set says whether it said anything at all (an empty line is a
@@ -127,7 +127,7 @@ type CacheImpl struct {
 	// tunnel. Kept in memory only, never written: the file's spec already
 	// carries it, inside its envelope.
 	secret []byte
-	// owner is who the mint said owns the running tunnel, "" for nobody.
+	// owner is who the create request said owns the running tunnel, "" for nobody.
 	owner string
 	log   v1.Logger
 	// auth answers a PATCH refused for its grant, so the 401 says what a
@@ -273,7 +273,7 @@ func WithSecret(secret []byte) Option {
 	}
 }
 
-// WithOwner sets the running tunnel's owner, as its mint answered it: ""
+// WithOwner sets the running tunnel's owner, as its create request answered it: ""
 // for nobody, which drops the file's TUNNELD_OWNER line.
 func WithOwner(owner string) Option {
 	return func(c *CacheImpl) { c.owner = owner }
@@ -329,8 +329,8 @@ func (None) Path(v1.Origins) string                     { return "" }
 // Spec is never a new spec: a run with caching off keeps its tunnel.
 func (None) Spec() <-chan string { return nil }
 
-// Owner is who the mint said owns the running tunnel, as the run last saved
-// it; "" before then, and when the mint named nobody.
+// Owner is who the create request said owns the running tunnel, as the run last saved
+// it; "" before then, and when the create request named nobody.
 func (c *CacheImpl) Owner() string {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -372,7 +372,7 @@ func (c *CacheImpl) liveGrant(bearer string) (grant, bool) {
 	return g, ok
 }
 
-// issueGrant mints one; callers hold c.mu. Only its hash is kept, so a dump
+// issueGrant creates one; callers hold c.mu. Only its hash is kept, so a dump
 // of the map holds nothing usable.
 func (c *CacheImpl) issueGrant() string {
 	b := make([]byte, 32)
@@ -472,7 +472,7 @@ func (c *CacheImpl) path(origins v1.Origins) string {
 //
 // It returns the envelope rather than setting LIBTUNNEL_SPEC, which is what
 // this used to do. Both reach libtunnel's one credential chain, where a spec is
-// a hint that rides the mint request, but the variable outranks a spec handed
+// a hint that rides the create request, but the variable outranks a spec handed
 // to From — so writing it here would put a cached tunnel above the live parent
 // of a handoff, which is the one case where the caller knows better than the
 // cache does.
@@ -481,7 +481,7 @@ func (c *CacheImpl) path(origins v1.Origins) string {
 // what they set stays for the next call.
 //
 // Nothing here fails a tunnel. An unreadable or malformed file costs the
-// hostname continuity it would have provided, and a fresh mint is the correct
+// hostname continuity it would have provided, and a fresh create request is the correct
 // behaviour without it.
 func (c *CacheImpl) Load(opts ...Option) string {
 	c.mu.Lock()
@@ -525,7 +525,7 @@ func (c *CacheImpl) Load(opts ...Option) string {
 }
 
 // Save writes the running tunnel's spec under this run's name, so the next run
-// of the same thing resumes this hostname instead of minting a new one.
+// of the same thing resumes this hostname instead of creating a new one.
 //
 // One file, where this used to write one per directory in a list. What a run
 // is and where its spec goes are now the same question, so there is nothing
@@ -536,7 +536,7 @@ func (c *CacheImpl) Load(opts ...Option) string {
 // it has to be asked for then rather than being the one that was replayed. Nothing has to fail
 // for the two to differ: a reclaim can hold the hostname and replace the
 // tunnel behind it, and a reservation that lapsed entirely is adopted on
-// whatever hostname was minted in its place — a new name, no error, and a
+// whatever hostname was created in its place — a new name, no error, and a
 // stored spec that now points at nothing.
 //
 // It is the one line that is read back. The file's key for it is the name
@@ -880,7 +880,7 @@ func (c *CacheImpl) renderFor(served bool) string {
 		return ""
 	}
 	lines := []string{assign(tunnel.SpecEnv, c.spec)}
-	// Never read back: the owner is the latest mint's answer, not the file's.
+	// Never read back: the owner is the latest create's answer, not the file's.
 	if c.owner != "" {
 		lines = append(lines, assign(v1.OwnerEnv, c.owner))
 	}

@@ -205,7 +205,7 @@ func WithSecret(secret func() []byte) Option {
 }
 
 // WithOwner is where the tunnel's owner is read from, on every request: who
-// its mint named ("github:<id>"), "" for nobody, which changes with every
+// its create request named ("github:<id>"), "" for nobody, which changes with every
 // new tunnel. The owner counts as listed: their token opens the MCP server
 // on any tunnel, and the gate on one set to Single Sign-On. Nil keeps the
 // one it has.
@@ -263,7 +263,7 @@ func (a *AuthImpl) Set(value string) error {
 // Value is the challenge as last Set, private params and all.
 func (a *AuthImpl) Value() string { return a.state.Load().value }
 
-// Header is the gate as a mint request and the control path carry it:
+// Header is the gate as a create request and the control path carry it:
 // X-Tunneld-Authenticate, each challenge in public form, its realm as stored,
 // comma-joined as one field value (RFC 9110 §11.6.1); empty when public.
 // Never the value as stored: that is Value's.
@@ -290,7 +290,7 @@ func (s *state) verifyAny(password string) bool {
 // (the router keeps its control path outside it). A visitor's own
 // X-Tunneld-Sub is removed first, always. Then, in order: nothing set
 // passes; the RFC 9728 metadata passes; a valid cookie passes; a token this
-// tunnel minted for its owner passes, whatever the protection; with a Bearer
+// tunnel created for its owner passes, whatever the protection; with a Bearer
 // challenge, a Bearer credential is judged and passes or is refused by what
 // went wrong; with a Basic one, Basic that verifies passes and gets the
 // cookie; anything else is a 303 to the login page for a browser page load,
@@ -440,7 +440,7 @@ func bearerToken(r *http.Request) (string, bool) {
 }
 
 // Bearer is the subject behind r's access token when the value holds a
-// Bearer challenge, the mint named an owner, or the tunnel is unowned and
+// Bearer challenge, the create request named an owner, or the tunnel is unowned and
 // asks nothing of visitors; the provider says the token is its own for
 // resource (RFC 9068 §4); and its sub is listed or the owner, which an
 // unowned public tunnel does not ask: anyone with its hostname reaches its
@@ -466,15 +466,15 @@ func (a *AuthImpl) Bearer(r *http.Request, resource string) (access Access, ok b
 }
 
 // byToken is whether a provider token can open anything here: the value
-// holds a Bearer challenge, the mint named an owner, or the tunnel is
+// holds a Bearer challenge, the create request named an owner, or the tunnel is
 // unowned and public.
 func (a *AuthImpl) byToken(s *state) bool { return s.bearer || a.owner() != "" || a.unowned(s) }
 
-// unowned is a tunnel no mint named an owner for that asks nothing of
+// unowned is a tunnel no create request named an owner for that asks nothing of
 // visitors: anyone signed in at the provider may use its MCP server.
 func (a *AuthImpl) unowned(s *state) bool { return len(s.challenges) == 0 && a.owner() == "" }
 
-// listed is who may sign in: the value's sub, and the owner the mint named.
+// listed is who may sign in: the value's sub, and the owner the create request named.
 func (a *AuthImpl) listed(s *state) []string {
 	if owner := a.owner(); owner != "" {
 		return append(slices.Clip(s.subs), owner)
@@ -571,7 +571,7 @@ const MCPMetadataPath = MetadataPath + v1.ControlPath + "mcp"
 // ControlPath's and a lost grant's: RFC 9110 has every 401 carry a challenge,
 // and this one is RFC 9728's, a Bearer naming this tunnel's resource
 // metadata (the MCP server's own, for it, where a token can open it: a
-// tunnel set to Single Sign-On, or one whose mint named an owner), which
+// tunnel set to Single Sign-On, or one whose create request named an owner), which
 // names the provider as the
 // authorization server; with error="invalid_token" when a Bearer credential
 // was sent (RFC 6750 §3.1). Password or not: the password opens the origins,

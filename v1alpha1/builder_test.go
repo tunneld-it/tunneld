@@ -387,7 +387,7 @@ type fakeTunnel struct {
 	err   error
 	done  chan struct{}
 	order *[]string
-	// hint is the spec the run minted from.
+	// hint is the spec the run created from.
 	hint string
 	// messages is what Messages hands back: what the provider said with the
 	// spec.
@@ -395,7 +395,7 @@ type fakeTunnel struct {
 	// serialized, when set, is what Spec hands back: a real envelope, for a
 	// case about envelopes.
 	serialized string
-	// answered is what Headers hands back: the mint's response header.
+	// answered is what Headers hands back: the create request's response header.
 	answered http.Header
 	// ctx is the context the tunnel was made on. Like a real tunnel, it ends
 	// when that does — unless it lingers, still draining, until the test
@@ -896,7 +896,7 @@ func originsOf(t *testing.T, urls ...string) v1.Origins {
 // what the assertions check. order records the effects that matter in the
 // sequence they landed.
 type runHarness struct {
-	// tunnels are handed out in order through the run's one seam — a remint
+	// tunnels are handed out in order through the run's one seam — a re-create
 	// after a refused replay gets the second — and specs records what each
 	// was asked to hint with.
 	tunnels  []*fakeTunnel
@@ -1097,7 +1097,7 @@ func captureStderr(t *testing.T) func() string {
 func TestRun(t *testing.T) {
 	const public = "https://foo.tunneld.domain/"
 
-	t.Run("a mint reports, opens the panel, then saves", func(t *testing.T) {
+	t.Run("a create request reports, opens the panel, then saves", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000", ":4000")
 		v1.Apply(h.b, WithOpen(true)) // its streams are buffers; say so out loud
 		ctx, cancel := context.WithCancel(t.Context())
@@ -1107,7 +1107,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("run() = %v, want nil after a signal", err)
 		}
 		if want := []string{""}; !slices.Equal(h.specs, want) {
-			t.Errorf("engine asked for specs %q, want a single mint", h.specs)
+			t.Errorf("engine asked for specs %q, want a single create", h.specs)
 		}
 		// And what the tunnel serialized once it was up is what was cached.
 		if want := h.tunnels[0].Spec(); h.cache.spec != want {
@@ -1167,7 +1167,7 @@ func TestRun(t *testing.T) {
 
 	// A new spec while the run waits — a PATCH to the control path, or any
 	// other spec the cache takes — is a new tunnel: the one up is stopped
-	// and drained, the next is minted from the spec, and everything a tunnel
+	// and drained, the next is created from the spec, and everything a tunnel
 	// that comes up does happens again.
 	t.Run("a new spec replaces the tunnel, and it is all shown again", func(t *testing.T) {
 		const second = "https://bar.tunneld.domain/"
@@ -1195,7 +1195,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("run() = %v, want nil after a signal", err)
 		}
 		if want := []string{"", "patched"}; !slices.Equal(h.specs, want) {
-			t.Errorf("minted from %q, want the cached spec then the new one", h.specs)
+			t.Errorf("created from %q, want the cached spec then the new one", h.specs)
 		}
 		if firstAtSecondSave == nil {
 			t.Error("the first tunnel was still live when the second came up, want it stopped first")
@@ -1220,7 +1220,7 @@ func TestRun(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		// The save lands its spec on the channel; the signal waits until the
 		// run has taken it off, so a run that mistook it for a new one has
-		// already minted again by then.
+		// already created again by then.
 		h.cache.onSave = func() {
 			go func() {
 				for len(h.cache.specs) > 0 {
@@ -1234,7 +1234,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("run() = %v", err)
 		}
 		if want := []string{""}; !slices.Equal(h.specs, want) {
-			t.Errorf("minted from %q, want once: the run's own save is the tunnel it has", h.specs)
+			t.Errorf("created from %q, want once: the run's own save is the tunnel it has", h.specs)
 		}
 	})
 
@@ -1270,7 +1270,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("run() = %v", err)
 		}
 		if want := []string{""}; !slices.Equal(h.specs, want) {
-			t.Errorf("minted from %q, want once", h.specs)
+			t.Errorf("created from %q, want once", h.specs)
 		}
 		const kept = "the spec sent is the one this tunnel already has; keeping the tunnel"
 		if n := strings.Count(h.stderr.String(), kept); n != 2 {
@@ -1278,7 +1278,7 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	// A new set of origins while the run waits is a new tunnel too, minted
+	// A new set of origins while the run waits is a new tunnel too, created
 	// from the spec the run saved, so the hostname stays: the provider is
 	// told the new set, and every address is shown again.
 	t.Run("a new set of origins replaces the tunnel from its saved spec", func(t *testing.T) {
@@ -1303,7 +1303,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("run() = %v, want nil after a signal", err)
 		}
 		if want := []string{"", first.Spec()}; !slices.Equal(h.specs, want) {
-			t.Errorf("minted from %q, want the cached spec then the one the run saved", h.specs)
+			t.Errorf("created from %q, want the cached spec then the one the run saved", h.specs)
 		}
 		if want := public + "\n" + public + "\n"; h.stdout.String() != want {
 			t.Errorf("stdout = %q, want %q: the address, then the panel's", h.stdout.String(), want)
@@ -1313,8 +1313,8 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	// A set with no origin in it is thrown away, before the first mint and
-	// while the run waits: the run mints with the next set that has one.
+	// A set with no origin in it is thrown away, before the first create request and
+	// while the run waits: the run creates with the next set that has one.
 	t.Run("an empty set of origins is thrown away", func(t *testing.T) {
 		first, next := live(public), live(public)
 		h := newRunHarness(t, first, ":3000")
@@ -1341,7 +1341,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("run() = %v, want nil after a signal", err)
 		}
 		if len(h.specs) != 2 {
-			t.Errorf("minted %d times (%q), want twice: once per set with an origin", len(h.specs), h.specs)
+			t.Errorf("created %d times (%q), want twice: once per set with an origin", len(h.specs), h.specs)
 		}
 	})
 
@@ -1355,7 +1355,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("run() = %v, want the new tunnel's %v", err, cause)
 		}
 		if want := []string{"", "bad"}; !slices.Equal(h.specs, want) {
-			t.Errorf("minted from %q, want the new spec tried", h.specs)
+			t.Errorf("created from %q, want the new spec tried", h.specs)
 		}
 	})
 
@@ -1381,7 +1381,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("run() = %v, want nil: a signal is a clean stop", err)
 		}
 		if want := []string{""}; !slices.Equal(h.specs, want) {
-			t.Errorf("minted from %q, want nothing minted after the signal", h.specs)
+			t.Errorf("created from %q, want nothing created after the signal", h.specs)
 		}
 	})
 
@@ -1416,7 +1416,7 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	t.Run("the same run already going is refused before the mint", func(t *testing.T) {
+	t.Run("the same run already going is refused before the create request", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000")
 		refusal := fmt.Errorf("%w as pid 42", v1.ErrRunning)
 		v1.Apply(h.b, WithPid(&fakePid{order: &h.order, running: refusal}))
@@ -1470,7 +1470,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("-k <pid> = %v", err)
 		}
 		if want := "stopped pid " + strconv.Itoa(sleeper.Process.Pid) + " (k1)"; !strings.Contains(h.stderr.String(), want) || len(h.specs) != 0 || len(h.order) != 0 {
-			t.Errorf("stderr %q, minted %q, effects %v; want %q and nothing else", h.stderr.String(), h.specs, h.order, want)
+			t.Errorf("stderr %q, created %q, effects %v; want %q and nothing else", h.stderr.String(), h.specs, h.order, want)
 		}
 
 		for args, says := range map[string]string{"1 2": "at most one pid", "x": `"x" is not a pid`, "0": `"0" is not a pid`} {
@@ -1500,7 +1500,7 @@ func TestRun(t *testing.T) {
 				t.Fatalf("%s: run() = %v", args, err)
 			}
 			if h.stdout.String() != want || len(h.order) != 0 || len(h.specs) != 0 {
-				t.Errorf("%s: stdout %q, effects %v, minted %q; want %q and nothing else", args, h.stdout.String(), h.order, h.specs, want)
+				t.Errorf("%s: stdout %q, effects %v, created %q; want %q and nothing else", args, h.stdout.String(), h.order, h.specs, want)
 			}
 		}
 		h := newRunHarness(t, live(public), ":3000")
@@ -1552,7 +1552,7 @@ func TestRun(t *testing.T) {
 					t.Fatalf("run() = %v", err)
 				}
 				if len(asked) == 0 || len(h.specs) != 0 || len(h.order) != 0 {
-					t.Fatalf("background asked %q, minted %q, effects %v; want it started again and nothing here", asked, h.specs, h.order)
+					t.Fatalf("background asked %q, created %q, effects %v; want it started again and nothing here", asked, h.specs, h.order)
 				}
 				if h.stdout.String() != tc.stdout {
 					t.Errorf("stdout = %q, want %q", h.stdout.String(), tc.stdout)
@@ -1586,7 +1586,7 @@ func TestRun(t *testing.T) {
 					t.Fatalf("run() = %v", err)
 				}
 				if !slices.Equal(ran, tc.run) || !slices.Equal(command, tc.command) || len(h.specs) != 0 || len(h.order) != 0 {
-					t.Errorf("handed %q off, the run started with %q, minted %q, effects %v; want %q, %q, nothing here", command, ran, h.specs, h.order, tc.command, tc.run)
+					t.Errorf("handed %q off, the run started with %q, created %q, effects %v; want %q, %q, nothing here", command, ran, h.specs, h.order, tc.command, tc.run)
 				}
 				if !slices.Equal(hooks.calls, []string{"close"}) {
 					t.Errorf("hooks asked %q, want closed before the hand-off", hooks.calls)
@@ -1933,7 +1933,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("terminal_sessions machine = %+v, want PID %s and PWD %q from the run's tracking", machine, h.cache.tracking["PID"], h.cache.tracking["PWD"])
 		}
 	})
-	t.Run("the run saves the owner the mint named, and none when it named none", func(t *testing.T) {
+	t.Run("the run saves the owner the create request named, and none when it named none", func(t *testing.T) {
 		for _, owner := range []string{"github:7", ""} {
 			tun := live(public)
 			if owner != "" {
@@ -1947,7 +1947,7 @@ func TestRun(t *testing.T) {
 				t.Fatalf("run() = %v", err)
 			}
 			if h.cache.owner != owner || h.b.owner() != owner {
-				t.Errorf("mint named %q: the run saved %q, the builder reads %q", owner, h.cache.owner, h.b.owner())
+				t.Errorf("create named %q: the run saved %q, the builder reads %q", owner, h.cache.owner, h.b.owner())
 			}
 		}
 	})
@@ -2028,9 +2028,9 @@ func TestRun(t *testing.T) {
 	})
 
 	// A failed replay is returned as it is: no second attempt and no discard.
-	// From asks the edge about a hint before minting, so a dead spec is
-	// already a fresh mint by the time it reaches here — the one failure left
-	// is a provider that could not be reached, which a remint could not reach
+	// From asks the edge about a hint before creating, so a dead spec is
+	// already a fresh create by the time it reaches here — the one failure left
+	// is a provider that could not be reached, which a re-create could not reach
 	// either, and which a stale file cannot make worse next time.
 	t.Run("a replay failure is returned and the cache kept", func(t *testing.T) {
 		boom := errors.New("provider unreachable")
@@ -2045,7 +2045,7 @@ func TestRun(t *testing.T) {
 			t.Error("a tunnel that never came up was cached")
 		}
 		if want := []string{"good"}; !slices.Equal(h.specs, want) {
-			t.Errorf("asked for %q, want one replay and no remint", h.specs)
+			t.Errorf("asked for %q, want one replay and no re-create", h.specs)
 		}
 	})
 
@@ -2909,20 +2909,20 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 }
 
 // TestRunWaitsForItsHooks pins a run whose hooks drive it: the router and
-// everything before the mint stand up, then nothing is minted until the hooks
-// call Run, whose env the mint then sees; and a run stopped before that ends
-// quietly, having minted nothing.
+// everything before the create request stand up, then nothing is created until the hooks
+// call Run, whose env the create request then sees; and a run stopped before that ends
+// quietly, having created nothing.
 func TestRunWaitsForItsHooks(t *testing.T) {
 	t.Run("started", func(t *testing.T) {
 		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
 		fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
-		minted, routed := make(chan struct{}, 1), make(chan struct{})
-		var atMint string
+		created, routed := make(chan struct{}, 1), make(chan struct{})
+		var atCreate string
 		h.router.onRoute = func() { close(routed) }
 		v1.Apply(h.b, WithHooks(fake),
 			WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
-				atMint = os.Getenv("LIBTUNNEL__TEST_RECORD_ID")
-				minted <- struct{}{}
+				atCreate = os.Getenv("LIBTUNNEL__TEST_RECORD_ID")
+				created <- struct{}{}
 				return h.tunnels[0].start(ctx, spec)
 			}))
 		ctx, cancel := context.WithCancel(t.Context())
@@ -2940,14 +2940,14 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		}
 		select {
 		case <-routed:
-		case <-minted:
-			t.Fatal("minted before the router was up and Run")
+		case <-created:
+			t.Fatal("created before the router was up and Run")
 		case <-time.After(5 * time.Second):
 			t.Fatal("the router never came up while the run waited")
 		}
 		select {
-		case <-minted:
-			t.Error("minted before Run")
+		case <-created:
+			t.Error("created before Run")
 		case <-time.After(200 * time.Millisecond):
 		}
 		t.Setenv("LIBTUNNEL__TEST_RECORD_ID", "")
@@ -2957,11 +2957,11 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		if err := <-done; err != nil {
 			t.Fatalf("run() = %v", err)
 		}
-		if atMint != "abc" {
-			t.Errorf("the mint saw LIBTUNNEL__TEST_RECORD_ID = %q, want the env Run was handed", atMint)
+		if atCreate != "abc" {
+			t.Errorf("the create request saw LIBTUNNEL__TEST_RECORD_ID = %q, want the env Run was handed", atCreate)
 		}
-		if len(minted) != 1 {
-			t.Errorf("after Run: minted %d, want one mint", len(minted))
+		if len(created) != 1 {
+			t.Errorf("after Run: created %d, want one create request", len(created))
 		}
 	})
 	t.Run("its run hook waits for the tunnel", func(t *testing.T) {
@@ -3018,7 +3018,7 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		}
 		cancel()
 		if err := <-done; err != nil || len(h.specs) != 0 {
-			t.Errorf("a run stopped before Run = %v, minted %d; want nil and nothing", err, len(h.specs))
+			t.Errorf("a run stopped before Run = %v, created %d; want nil and nothing", err, len(h.specs))
 		}
 	})
 }
@@ -3140,7 +3140,7 @@ func TestReportNamesAProgramWithoutItsArguments(t *testing.T) {
 // machine interface while a terminal holding both still reads as a map.
 //
 // Multiview is turned off so the report falls into its per-origin branch —
-// TestRun's "mint" case already pins the panel branch, folding in
+// TestRun's "create" case already pins the panel branch, folding in
 // TestReportNamesTheMultiviewPanel's doc.
 func TestReportSplitsTheAddressFromItsOrigin(t *testing.T) {
 	const public = "https://foo.tunneld.domain/"
@@ -3321,7 +3321,7 @@ func TestMirroringOutlivesARespec(t *testing.T) {
 		t.Fatalf("run() = %v", err)
 	}
 	if want := []string{"", "patched"}; !slices.Equal(h.specs, want) {
-		t.Fatalf("minted from %q, want a respec", h.specs)
+		t.Fatalf("created from %q, want a respec", h.specs)
 	}
 	const spinner = "Creating tunnel..."
 	if !strings.Contains(h.stderr.String()[:mark], spinner) {
@@ -3643,7 +3643,7 @@ func TestProgramsLearnTheOrigin(t *testing.T) {
 	}{
 		{"uncached", "", []string{"https://foo.tunneld.domain"}, false},
 		{"cached", `{"hostname":"foo.tunneld.domain"}`, []string{"https://foo.tunneld.domain", "https://foo.tunneld.domain"}, false},
-		{"cached, then minted elsewhere", `{"hostname":"bar.tunneld.domain"}`, []string{"https://bar.tunneld.domain", "https://foo.tunneld.domain"}, true},
+		{"cached, then created elsewhere", `{"hostname":"bar.tunneld.domain"}`, []string{"https://bar.tunneld.domain", "https://foo.tunneld.domain"}, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			h := newRunHarness(t, live(public), "http://localhost:3000")
@@ -4312,7 +4312,7 @@ func TestTheCacheIsToldWhatTheRunSettledOn(t *testing.T) {
 	if got := h.cache.tracking[tunnel.HostnameEnv]; got != "foo.tunneld.domain" {
 		t.Errorf("tracking[%s] = %q, want the tunnel's hostname", tunnel.HostnameEnv, got)
 	}
-	// The one value that must never be here: the mint token is the account's
+	// The one value that must never be here: the create request token is the account's
 	// where a spec is one tunnel's, and a map of "everything the run settled
 	// on" is one careless entry away from carrying it.
 	if _, ok := h.cache.tracking[tunnel.TokenEnv]; ok {
@@ -4477,7 +4477,7 @@ func TestWWWAuthenticateIsEnvironmentOnly(t *testing.T) {
 
 // TestRunLearnsAMessagesOnlySpec pins the provider rewording what it says
 // about a running tunnel (the "publicly accessible" warning following a
-// password): learned and saved in place, with no stop and no mint, and the
+// password): learned and saved in place, with no stop and no create request, and the
 // save's own echo through the spec channel passed over quietly.
 func TestRunLearnsAMessagesOnlySpec(t *testing.T) {
 	const public = "https://foo.tunneld.domain/"
@@ -4508,7 +4508,7 @@ func TestRunLearnsAMessagesOnlySpec(t *testing.T) {
 		t.Fatalf("run() = %v", err)
 	}
 	if len(h.specs) != 1 {
-		t.Errorf("minted %d times (%q), want once: no respec", len(h.specs), h.specs)
+		t.Errorf("created %d times (%q), want once: no respec", len(h.specs), h.specs)
 	}
 	if !slices.Equal(h.motd.learned, []string{"tip"}) {
 		t.Errorf("motd learned %q, want the new messages", h.motd.learned)
@@ -4562,7 +4562,7 @@ func TestAMessagesOnlySaveKeepsAWaitingSpec(t *testing.T) {
 		t.Fatalf("run() = %v", err)
 	}
 	if len(h.specs) != 2 || h.specs[1] != respec {
-		t.Errorf("minted from %q, want the waiting respec applied", h.specs)
+		t.Errorf("created from %q, want the waiting respec applied", h.specs)
 	}
 }
 
@@ -4599,7 +4599,7 @@ func TestAReSentSpecSettlesTheCache(t *testing.T) {
 		t.Errorf("saves = %d, cached %q; want the re-sent spec settled by a second save", saves, h.cache.spec)
 	}
 	if len(h.specs) != 1 {
-		t.Errorf("minted %d times, want once: the same spec is no respec", len(h.specs))
+		t.Errorf("created %d times, want once: the same spec is no respec", len(h.specs))
 	}
 }
 
@@ -4692,11 +4692,11 @@ func urlsOf(origins v1.Origins) []*url.URL {
 	return out
 }
 
-// TestPayloadRecordIDMints pins a run payload's TUNNELD_RECORD_ID, the only
-// record id the run has, minting by it: at the mint the engine's record id is
+// TestPayloadRecordIDCreates pins a run payload's TUNNELD_RECORD_ID, the only
+// record id the run has, creating by it: at the create request the engine's record id is
 // the payload's and no cached spec hints it; without one, the cached spec
 // does, as before.
-func TestPayloadRecordIDMints(t *testing.T) {
+func TestPayloadRecordIDCreates(t *testing.T) {
 	for name, record := range map[string]string{"a payload record": "rec-payload", "none": ""} {
 		t.Run(name, func(t *testing.T) {
 			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan struct{})}
@@ -4705,11 +4705,11 @@ func TestPayloadRecordIDMints(t *testing.T) {
 				t.Setenv(name, "")
 			}
 			h.cache.cached = "cached-spec"
-			var minted struct{ spec, record string }
+			var created struct{ spec, record string }
 			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
 			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
 				fake.start(ctx, spec)
-				minted.spec, minted.record = fake.hint, os.Getenv(tunnel.RecordIDEnv)
+				created.spec, created.record = fake.hint, os.Getenv(tunnel.RecordIDEnv)
 				return fake
 			}))
 			ctx, cancel := context.WithCancel(t.Context())
@@ -4730,8 +4730,8 @@ func TestPayloadRecordIDMints(t *testing.T) {
 			if record != "" {
 				want = struct{ spec, record string }{"", record}
 			}
-			if minted != want {
-				t.Errorf("minted with spec %q, record id %q; want %q, %q", minted.spec, minted.record, want.spec, want.record)
+			if created != want {
+				t.Errorf("created with spec %q, record id %q; want %q, %q", created.spec, created.record, want.spec, want.record)
 			}
 		})
 	}

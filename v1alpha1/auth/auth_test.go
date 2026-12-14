@@ -144,7 +144,7 @@ func (o *oidcOf) VerifyID(_ context.Context, token, clientID, nonce string) (oid
 	return oidc.IDClaims{Subject: o.sub, PreferredUsername: o.username}, nil
 }
 
-// owned is a with owner as the tunnel's owner, as its mint named it.
+// owned is a with owner as the tunnel's owner, as its create request named it.
 func owned(a *AuthImpl, owner string) *AuthImpl {
 	WithOwner(func() string { return owner })(a)
 	return a
@@ -270,7 +270,7 @@ func TestProtectedResource(t *testing.T) {
 		})
 	}
 	// The MCP server's metadata only where a token can open it: on a tunnel
-	// set to Single Sign-On, one the mint named an owner for, or one with
+	// set to Single Sign-On, one the create request named an owner for, or one with
 	// neither an owner nor any protection. Anywhere else a client would sign
 	// in for a token the tunnel then refuses.
 	req := httptest.NewRequest("GET", MCPMetadataPath, nil)
@@ -286,7 +286,7 @@ func TestProtectedResource(t *testing.T) {
 	if got := mcp["scopes_supported"]; !reflect.DeepEqual(got, []any{"openid", "profile", "offline_access", "tunnel:exec", "tunnel:origins"}) {
 		t.Errorf("MCP scopes_supported = %v, want tunnel:exec and tunnel:origins beside the sign-in's", got)
 	}
-	// Or wherever the mint named an owner, whose token opens it on any tunnel.
+	// Or wherever the create request named an owner, whose token opens it on any tunnel.
 	rec = httptest.NewRecorder()
 	owned(protected(t), "github:9").ResourceMetadata(rec, req)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"resource":"https://h.example/_tunneld/mcp"`) {
@@ -794,7 +794,7 @@ func TestBearer(t *testing.T) {
 		"another resource": {ssoAuth(t, fakeOidc()), "Bearer listed", site + "/_tunneld/mcp", "", false, ErrInvalidToken},
 		"not a token":      {ssoAuth(t, fakeOidc()), "Bearer g00d", site, "", false, ErrInvalidToken},
 		"the issuer down":  {ssoAuth(t, down), "Bearer listed", site, "", false, ErrUnavailable},
-		// The owner the mint named counts as listed, on any tunnel.
+		// The owner the create request named counts as listed, on any tunnel.
 		"the owner, public":   {owned(New(WithOidc(fakeOidc())), "github:9"), "Bearer unlisted", site, "github:9", true, nil},
 		"the owner, password": {owned(pwAuth(t, fakeOidc()), "github:2"), "Bearer also", site + "/_tunneld/mcp", "github:2", true, nil},
 		"the owner, sso":      {owned(ssoAuth(t, fakeOidc()), "github:9"), "Bearer unlisted", site, "github:9", true, nil},

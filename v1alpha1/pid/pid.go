@@ -159,7 +159,7 @@ func (p *PidImpl) file(origins v1.Origins, ext string) string {
 // same directory, origins and arguments, so the same key — finds the lock
 // taken and is refused with an ExitError of v1.RunningCode wrapping
 // v1.ErrRunning, naming the pid it read, before it
-// mints anything: two of them would answer on one hostname, and one could end
+// creates anything: two of them would answer on one hostname, and one could end
 // and take the registration of the other with it. The lock is released by the
 // kernel as the file is closed, however that happens, so a run that died
 // leaves nothing to refuse the next. The file is opened without truncating and

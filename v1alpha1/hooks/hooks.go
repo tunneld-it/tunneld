@@ -48,7 +48,7 @@ type Hooks interface {
 	Handler() http.Handler
 }
 
-// Start starts a run's tunnel, with env set before its first mint (a run
+// Start starts a run's tunnel, with env set before its first create request (a run
 // payload's env); nil for none.
 type Start func(ctx context.Context, env map[string]string) error
 

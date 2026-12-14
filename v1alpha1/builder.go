@@ -341,7 +341,7 @@ to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
 		// what is unusual about this run, and an embedder configuring a
 		// default should not have to read a negation twice.
 		cmd.Flags().BoolVar(&b.noCache, "no-cache", b.noCache,
-			"don't cache the tunnel spec: mint a fresh hostname every run [$"+v1.NoCacheEnv+"]")
+			"don't cache the tunnel spec: create a fresh hostname every run [$"+v1.NoCacheEnv+"]")
 		cmd.Flags().StringVar(&b.logLevel, "log-level", b.logLevel,
 			"tunnel log level on stderr: debug, info, warn, error (default: silent) [$"+v1.LogEnv+"]")
 		cmd.Flags().BoolVar(&b.multiview, "multiview", b.multiview,
@@ -351,7 +351,7 @@ to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
 		cmd.Flags().BoolVar(&b.mcp, "mcp", b.mcp,
 			"serve MCP on stdin and stdout, for the MCP client that started this run [$"+v1.MCPEnv+"]")
 		cmd.Flags().BoolVar(&b.preflight, "preflight", b.preflight,
-			"check every network path a tunnel needs and exit, minting nothing [$"+v1.PreflightEnv+"]")
+			"check every network path a tunnel needs and exit, creating nothing [$"+v1.PreflightEnv+"]")
 		cmd.Flags().BoolVarP(&b.silent, "silent", "s", b.silent,
 			"print only the address on stdout, once the tunnel is up, and nothing else of tunneld's own [$"+v1.SilentEnv+"]")
 		cmd.Flags().BoolVarP(&b.detach, "detach", "d", b.detach,
@@ -591,12 +591,12 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	defer func() { stage.Ended(err) }()
 	ctx = stage.Context()
 
-	// Registered once the run is known to be one, and before the mint, so
+	// Registered once the run is known to be one, and before the create request, so
 	// -k can end a run that is still coming up. Released last, after
 	// everything below has torn down: the file is gone only once the run is.
 	// Whether or not the spec is cached: --no-cache is about the hostname,
-	// and a run that mints a fresh one is still a run -k should find. The
-	// same run already going is refused here, before anything is minted.
+	// and a run that creates a fresh one is still a run -k should find. The
+	// same run already going is refused here, before anything is created.
 	if b.pid != nil {
 		release, err := b.pid.Register(origins, log)
 		// A silent run started by -d says nothing of its own: what it was
@@ -659,7 +659,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	log.Info("tunneld starting", "version", Version(), "origins", origins.Len())
 
 	// The banner goes out before the tunnel is asked for a URL, not after it
-	// answers. Minting is the slow part and the part that fails, and tying
+	// answers. Creating is the slow part and the part that fails, and tying
 	// the banner to success meant a start that failed printed nothing at all
 	// — no version, no sign the program had run. Everything above this line
 	// is configuration, so a bad flag or an origin that cannot be reached
@@ -786,7 +786,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// over with it, and so is everything a tunnel is shown through.
 	return b.run.Run(ctx,
 		run.WithSpec(loaded),
-		// The provider minted against.
+		// The provider created against.
 		run.WithTunnel(func(ctx context.Context, spec string, opts ...tunnel.Option) tunnel.Tunnel {
 			return b.newTunnel(ctx, spec, append([]tunnel.Option{tunnel.WithProvider(b.provider())}, opts...)...)
 		}),
@@ -810,7 +810,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		// gets the lines instead.
 		run.WithSpinner(b.logLevel == "" && !b.silent),
 		run.WithSilent(b.silent),
-		run.WithAuth(b.auth),
 	)
 }
 
@@ -981,7 +980,7 @@ func (b *BuilderImpl) tracking() map[string]string {
 	// Facts about the run rather than knobs, so they carry no v1 constant and
 	// nothing reads them back: which build wrote the file, and where it was
 	// standing. A spec that stops replaying after an upgrade is a question
-	// about the build that minted it, and the file is the only place left
+	// about the build that created it, and the file is the only place left
 	// holding the answer.
 	out["TUNNELD_VERSION"] = Version()
 	// Which machine wrote it. The key is the working directory and the

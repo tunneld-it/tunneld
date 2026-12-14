@@ -22,13 +22,13 @@ Deep-link by filename; line numbers will drift.
 | Spec cache, one file per run (`Cache`)         | [`v1alpha1/cache/`](./v1alpha1/cache)                            |
 | Choosing a tab or a console, browser launch, multiview panel, framing headers, template (`Display`) | [`v1alpha1/display/`](./v1alpha1/display) |
 | Several origins behind one loopback address: `?n`, the `+ws` origin, Referer, the sticky cookie, the page for an origin nothing answers on, and the MCP server `WithMcp` puts on the control path (`Router`) | [`v1alpha1/router/`](./v1alpha1/router) |
-| A run's tunnel from its spec to its end: the mint, the addresses and the map, the browser or the console, the save, the wait (`Run`) | [`v1alpha1/run/`](./v1alpha1/run) |
+| A run's tunnel from its spec to its end: the create request, the addresses and the map, the browser or the console, the save, the wait (`Run`) | [`v1alpha1/run/`](./v1alpha1/run) |
 | `Target`, `Targets`, `Server`, the terminal frame, `Terminal` (a session as an agent types into and reads it), and the `Attacher` implementation | [`v1alpha1/attach/`](./v1alpha1/attach) |
 | Docker provider of `Target` and `Targets`      | [`v1alpha1/attach/docker/`](./v1alpha1/attach/docker)            |
 | Local-program provider, pty settings, the terminal shim (`ttyshim/`, rebuilt by `make ttyshim`), and pipes on a machine with no pseudo-terminals | [`v1alpha1/attach/shell/`](./v1alpha1/attach/shell)             |
 | The MCP server served to agents on the control path | [`v1alpha1/mcp/`](./v1alpha1/mcp) |
 | A microVM's hooks (`HooksService`: exec, run, output, files; the lifecycle hooks and `hooks.d`) on a listener of their own, and `HooksService` on the router too, behind the tunnel's secret, documented in [`docs/hooks.md`](./docs/hooks.md); the proto, and the Go and JavaScript generated from it by `make proto` (which needs Node, for `npx`), the JavaScript published as `@tunnel-pizza/tunneld-proto` | [`v1alpha1/hooks/`](./v1alpha1/hooks), [`proto/`](./proto), [`gen/`](./gen) |
-| A run as a microVM's lifecycle hooks drive it: `Lifecycle`, which the hooks call and the run implements (`LifecycleImpl`), holding the first mint until the `run` hook | [`v1alpha1/lifecycle/`](./v1alpha1/lifecycle) |
+| A run as a microVM's lifecycle hooks drive it: `Lifecycle`, which the hooks call and the run implements (`LifecycleImpl`), holding the first create request until the `run` hook | [`v1alpha1/lifecycle/`](./v1alpha1/lifecycle) |
 | What every MCP tool shares, what each answers and how it refuses, and one package per tool | [`v1alpha1/mcp/tool/`](./v1alpha1/mcp/tool), [`v1alpha1/mcp/types/`](./v1alpha1/mcp/types), [`v1alpha1/mcp/errors/`](./v1alpha1/mcp/errors) and its [`refusals/`](./v1alpha1/mcp/errors/refusals), [`v1alpha1/mcp/tools/`](./v1alpha1/mcp/tools) |
 | An MCP run's stdout held for its client alone: fd 1 copied for the transport, pointed at stderr | [`v1alpha1/util/stdioutil/`](./v1alpha1/util/stdioutil) |
 | Where a run's spec, `.pid` and `.log` go: `$TUNNELD_CACHE_DIR`, else `<user cache dir>/tunneld` | [`v1alpha1/util/cacheutil/`](./v1alpha1/util/cacheutil) |
@@ -212,18 +212,18 @@ Three tiers, each with a distinct job — don't blur them:
   binary, and drives them. If a check can pass without executing a binary, it
   is a unit test, not e2e.
 
-One tier mints a real tunnel, and only one row in it does. Everything up to the
-mint — parse, validate, refuse or proceed — is covered without the public
+One tier creates a real tunnel, and only one row in it does. Everything up to the
+create — parse, validate, refuse or proceed — is covered without the public
 internet, which is why most e2e cases drive a binary with `--help` or `version`
 and assert on what comes back: an example is a network program that would
-otherwise mint a hostname and block forever.
+otherwise create a hostname and block forever.
 
 The `basic` row is the exception, and it earns the hostname. It starts the
 example for real, waits for the address on stdout, fetches it back through the
 edge, and interrupts it — the one check that tunneld actually carries traffic
 rather than merely reporting that it opened something. A live row is expensive
 and can be rate limited by the provider, so it runs for whoever is developing
-and on a single CI cell. Two reasons not to mint belong to the machine and are
+and on a single CI cell. Two reasons not to create belong to the machine and are
 applied to every live row: `-short`, which is how a run without the internet
 opts out (`go test -short ./e2e`), and Windows, which cannot deliver
 `os.Interrupt` to a child and so cannot assert the teardown. Anywhere else is the row's own `skip` function. Its
@@ -241,7 +241,7 @@ and the internal one only to cover unexported behaviour.
 
 A test file mirrors its source file and takes its name: `something.go` is
 tested by `something_test.go`, and that is the only test file for it. Don't
-mint a second file per topic, per concern, or per test style —
+create a second file per topic, per concern, or per test style —
 `version_internal_test.go`, `builder_edge_cases_test.go`,
 `env_validation_test.go` all name a *use case* rather than a source file, and
 none of them should exist.
@@ -450,7 +450,7 @@ it answers (`answers()` builds that key, and both sides call it, so a provider
 cannot be registered under a key no origin can produce), and `Attach` looks the
 pair up rather than branching on it. A pair no provider claims and a scheme
 that is not `http`/`https` is an error there, naming what *is* answered —
-dialing `exec:///usr/bin/htop` as an address would mint a hostname in front of
+dialing `exec:///usr/bin/htop` as an address would create a hostname in front of
 nothing. `Target.Origin()` is the other half: the provider spells the whole
 origin, because the parts join differently with and without an authority, which
 is why neither scheme is spelled anywhere in `frame.go`.
@@ -533,7 +533,7 @@ Two things there will bite if you change them without knowing why:
   of their own size and are blitted, which is also what makes a label truncate
   instead of erasing the border to its right.
 - **The public address arrives after the servers do.** An
-  `attach://dockerd/` origin is attached *before* the tunnel is minted — its
+  `attach://dockerd/` origin is attached *before* the tunnel is created — its
   loopback address is what the tunnel is handed to proxy to — so at the only
   moment `Attach` could be told where it answers from outside, nobody knows.
   The run calls `Announce` on the `Attached` that `Attach` returned once `public`
@@ -897,11 +897,11 @@ examples table in [`docs/embedding.md`](./docs/embedding.md#examples). A substri
 case that can pass against the wrong binary.
 
 A row can instead carry `assert`, a list of checks run in order against the
-example running for real, and `skip`, which decides where minting a public
+example running for real, and `skip`, which decides where creating a public
 hostname is worth it. `basic` is the one row that does; adding a second means
 a second tunnel per test run, so it wants a reason the help text cannot give.
 A row with no `assert` is never gated — `--help` costs nothing and runs
-everywhere, including the lanes that mint no tunnel.
+everywhere, including the lanes that create request no tunnel.
 
 ## Adding a flag
 

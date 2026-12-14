@@ -42,7 +42,7 @@ func build(t *testing.T) string {
 //
 // SHELL is stripped because it is an origin: a run given nothing else exposes
 // it. Left in, a case with no origin would not be a refused invocation on any
-// machine a person or a runner ever uses — it would mint a hostname and put an
+// machine a person or a runner ever uses — it would create a hostname and put an
 // interactive shell behind it, and a case asserting a clean refusal would hang
 // until the suite's timeout with a public shell open the whole time.
 //
@@ -77,7 +77,7 @@ func run(t *testing.T, bin string, args ...string) (stdout, stderr string, code 
 func runEnv(t *testing.T, bin string, env map[string]string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
 	// Bounded, because every case here is one that exits on its own — a
-	// refusal, a banner, a help page — and a case that instead minted a tunnel
+	// refusal, a banner, a help page — and a case that instead created a tunnel
 	// would sit on it forever. That happened once: a trailing word that used to
 	// be a flag parsed as the origin http://warn, and the suite hung on a live
 	// tunnel to nowhere until the runner gave up. Thirty seconds turns that
@@ -753,8 +753,8 @@ func assertLive(t *testing.T, r *runner, asserts []func(t *testing.T, r *runner)
 // example's own help, deliberately the part that differs between them — each
 // example's seeded origin list — so a case cannot pass against the wrong
 // example. assert is the live sequence, run in order against a process that is
-// actually up, for a row worth the public hostname it mints. skip is that
-// row's own answer to where minting one is worth it; the reasons that belong
+// actually up, for a row worth the public hostname it creates. skip is that
+// row's own answer to where creating one is worth it; the reasons that belong
 // to the machine instead are in the loop below, applied to every live row.
 func TestExamples(t *testing.T) {
 	cases := []struct {
@@ -794,14 +794,14 @@ func TestExamples(t *testing.T) {
 			t.Parallel()
 			// Only a live row is gated, and two of the reasons are about the
 			// machine rather than the row. -short is how a run with no
-			// internet, or no wish to mint, opts out: the --help rows still
+			// internet, or no wish to create, opts out: the --help rows still
 			// prove every example builds and speaks. Windows has no
 			// os.Interrupt to deliver to a child, so the teardown a live row
-			// ends on cannot be asserted there at all. Whether minting is
+			// ends on cannot be asserted there at all. Whether creating is
 			// worth it anywhere else is the row's own business. A row that
 			// only reads --help costs nothing and runs everywhere.
 			if tc.assert != nil && (testing.Short() || runtime.GOOS == "windows" || (tc.skip != nil && tc.skip(t))) {
-				t.Skipf("%s: a live tunnel is not minted here", tc.name)
+				t.Skipf("%s: a live tunnel is not created here", tc.name)
 			}
 			r := newRunner(t, tc.name)
 			if tc.want != "" {

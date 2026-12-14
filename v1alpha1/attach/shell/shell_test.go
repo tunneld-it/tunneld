@@ -81,7 +81,7 @@ func write(t *testing.T, dir, name string, mode os.FileMode) string {
 }
 
 // TestOpenResolves pins that everything knowable about a program origin is
-// settled before the tunnel is minted: a name that resolves to nothing is
+// settled before the tunnel is created: a name that resolves to nothing is
 // refused as an invalid origin, naming the value, rather than becoming a page
 // that answers an error to whoever was handed the URL.
 func TestOpenResolves(t *testing.T) {
@@ -411,7 +411,7 @@ func TestEndStopsTheProgramAndWhatItStarted(t *testing.T) {
 }
 
 // TestAttachKeepsThePasswordFromTheProgram pins that a program never
-// inherits the tunnel's password hash, the mint token or the tunnel's spec,
+// inherits the tunnel's password hash, the create request token or the tunnel's spec,
 // on a terminal or over pipes, while the rest of tunneld's environment still
 // reaches it.
 func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
@@ -419,7 +419,7 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 		t.Skip("the fixture is a /bin/sh script")
 	}
 	t.Setenv(v1.WWWAuthenticateEnv, `Basic pw="$pbkdf2-sha256$i=600000$c2FsdA$aGFzaA"`)
-	t.Setenv(tunnel.TokenEnv, "a.mint.token")
+	t.Setenv(tunnel.TokenEnv, "a.create.token")
 	t.Setenv(tunnel.SpecEnv, `{"backend":"cloudflare","spec":{"secret":"c2VjcmV0"}}`)
 	t.Setenv("APP_ENV_FIXTURE", "kept")
 	path := filepath.Join(t.TempDir(), "tunneld-env-fixture")
@@ -446,7 +446,7 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 				t.Fatalf("AttachContainer() = %v", err)
 			}
 			if got := out.String(); !strings.Contains(got, "AUTH:unset|TOKEN:unset|SPEC:unset|KEPT:kept") {
-				t.Errorf("the program saw %q, want no password, no mint token, no spec, and the rest kept", got)
+				t.Errorf("the program saw %q, want no password, no create request token, no spec, and the rest kept", got)
 			}
 		})
 	}

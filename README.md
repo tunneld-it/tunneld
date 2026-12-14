@@ -294,7 +294,11 @@ The options, `Run` for a tunnel without a CLI, and runnable examples are in
 tunneld is a thin layer over other people's work. Thank you to:
 
 - **[libtunnel](https://github.com/cnuss/libtunnel)** (`github.com/cnuss/libtunnel`):
-  the tunnel engine, behind every mint and every connection to the edge.
+  the tunnel engine, behind every tunnel created and every connection to the
+  edge.
+- **[rootcerts](https://github.com/breml/rootcerts)** (`github.com/breml/rootcerts`):
+  Mozilla's root certificates compiled in, so tunneld verifies the provider on
+  an image with no CA store of its own.
 - **[cloudflared](https://github.com/cloudflare/cloudflared)**
   (`github.com/cloudflare/cloudflared`): Cloudflare's tunnel protocol and edge
   client, linked in through libtunnel.

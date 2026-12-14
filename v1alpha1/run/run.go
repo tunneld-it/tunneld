@@ -1,4 +1,4 @@
-// Package run is one run's tunnel, from its spec to its end: minted from the
+// Package run is one run's tunnel, from its spec to its end: created from the
 // spec, brought up and put in front of everybody, and waited on until the run
 // is over.
 //
@@ -33,7 +33,6 @@ import (
 	"github.com/spf13/cobra"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
@@ -52,7 +51,7 @@ var discard = slog.New(slog.DiscardHandler)
 // RunImpl is the default Run. Its fields are one call's: New seeds the
 // defaults, and each call to Run applies its options to a copy.
 type RunImpl struct {
-	// spec is what the tunnel is minted from; "" mints fresh.
+	// spec is what the tunnel is created from; "" creates fresh.
 	spec string
 	// tunnel is how the run's tunnels are made: tunnel.New, or a fake.
 	tunnel func(ctx context.Context, spec string, opts ...tunnel.Option) tunnel.Tunnel
@@ -66,7 +65,7 @@ type RunImpl struct {
 	// somebody is watching them.
 	cmd *cobra.Command
 	// origins is where the run's origins arrive, each value the whole set;
-	// current is the latest, what the live tunnel was minted and shown with.
+	// current is the latest, what the live tunnel was created and shown with.
 	origins  <-chan v1.Origins
 	current  v1.Origins
 	attached attach.Attached
@@ -102,21 +101,17 @@ type RunImpl struct {
 	// this call, nil when none was: that frame is still up, showing the same
 	// origins, so a later tunnel keeps it rather than drawing another.
 	screen console.Screen
-	// auth is the tunnel's gate, read at every mint.
-	auth auth.Auth
-	// lifecycle is the run's stage: the first mint waits for its Started.
+	// lifecycle is the run's stage: the first create request waits for its Started.
 	lifecycle lifecycle.Lifecycle
 }
 
-// New returns a RunImpl configured by opts: an anonymous mint, a logger that
-// discards, a spinner
-// allowed, an auth with nothing set (public), and nothing else — the builder
-// hands over the rest with each call.
+// New returns a RunImpl configured by opts: a logger that discards, a spinner
+// allowed, and nothing else — the builder hands over the rest with each call.
 func New(opts ...Option) *RunImpl {
-	return v1.Apply(&RunImpl{log: discard, spinner: true, auth: auth.New()}, opts...)
+	return v1.Apply(&RunImpl{log: discard, spinner: true}, opts...)
 }
 
-// WithSpec sets the spec the tunnel is minted from; "" mints fresh.
+// WithSpec sets the spec the tunnel is created from; "" creates fresh.
 func WithSpec(spec string) Option { return func(r *RunImpl) { r.spec = spec } }
 
 // WithTunnel sets how the run's tunnels are made: tunnel.New, or a fake.
@@ -124,13 +119,13 @@ func WithTunnel(make func(ctx context.Context, spec string, opts ...tunnel.Optio
 	return func(r *RunImpl) { r.tunnel = make }
 }
 
-// WithLifecycle is the run's stage, told where the run is: its first mint
+// WithLifecycle is the run's stage, told where the run is: its first create request
 // waits for Started, and everything else the run stands up, the router and
-// MCP behind it, is serving while it waits. Nil mints at once and hands
+// MCP behind it, is serving while it waits. Nil creates at once and hands
 // nothing over.
 func WithLifecycle(l lifecycle.Lifecycle) Option { return func(r *RunImpl) { r.lifecycle = l } }
 
-// WithUserAgent sets the User-Agent the mint says which tunneld is asking with.
+// WithUserAgent sets the User-Agent the create request says which tunneld is asking with.
 func WithUserAgent(ua string) Option { return func(r *RunImpl) { r.userAgent = ua } }
 
 // WithLocalURL sets the one address the tunnel forwards to: the router's.
@@ -149,7 +144,7 @@ func WithLog(log *slog.Logger) Option {
 func WithCommand(cmd *cobra.Command) Option { return func(r *RunImpl) { r.cmd = cmd } }
 
 // WithOrigins sets where the origins the run exposes arrive: the first value
-// before the first mint, and each later one, the whole set, a new tunnel from
+// before the first create request, and each later one, the whole set, a new tunnel from
 // the spec the run saved. An empty set is thrown away. Closed, the run keeps
 // the set it has.
 func WithOrigins(origins <-chan v1.Origins) Option { return func(r *RunImpl) { r.origins = origins } }
@@ -199,21 +194,10 @@ const streamSettle = 100 * time.Millisecond
 // no frame or tab.
 func WithSilent(on bool) Option { return func(r *RunImpl) { r.silent = on } }
 
-// WithAuth sets the tunnel's gate, read at every mint: the provider leaves
-// "publicly accessible" out of the messages for a tunnel that is not. Nil
-// keeps the one it has.
-func WithAuth(a auth.Auth) Option {
-	return func(r *RunImpl) {
-		if a != nil {
-			r.auth = a
-		}
-	}
-}
-
-// Run is one run's tunnel, from its spec to its end: mint, up, wait — and
+// Run is one run's tunnel, from its spec to its end: create, up, wait — and
 // again from the top whenever a new spec or a new set of origins arrives
 // while it waits, the tunnel it has stopped and drained before the next is
-// minted. It returns nil for a run told to stop — a signal, or a viewer
+// created. It returns nil for a run told to stop — a signal, or a viewer
 // asking — and the tunnel's error when one fails to come up or ends on its
 // own.
 func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
@@ -248,9 +232,9 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
-	// The first set with an origin in it, before the first mint; an empty one
+	// The first set with an origin in it, before the first create request; an empty one
 	// is thrown away. One already sent is taken even when ctx is done, so a
-	// run stopped early still mints with its origins.
+	// run stopped early still creates with its origins.
 	for run.origins != nil && run.current == nil {
 		var first v1.Origins
 		ok := true
@@ -271,7 +255,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
-	// A microVM's run mints nothing before its hooks call Run. A start
+	// A microVM's run creates nothing before its hooks call Run. A start
 	// already given is taken even when ctx is done, as the origins are.
 	if run.lifecycle != nil {
 		select {
@@ -286,14 +270,14 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
-	// A record id, at startup or in a run payload, mints its hostname back:
-	// no cached spec hints the mint (envutil.ApplyRecordID).
+	// A record id, at startup or in a run payload, creates its hostname back:
+	// no cached spec hints the create request (envutil.ApplyRecordID).
 	spec := run.spec
 	if os.Getenv(v1.RecordIDEnv) != "" {
 		spec = ""
 	}
 	for {
-		tun, stop := run.mint(ctx, spec)
+		tun, stop := run.create(ctx, spec)
 		mu.Lock()
 		live = tun
 		mu.Unlock()
@@ -309,7 +293,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 
 		// A new spec or set of origins is a new tunnel: this one ends, and
-		// drains, before the next is minted — one tunnel at a time, and never
+		// drains, before the next is created — one tunnel at a time, and never
 		// two holding the same hostname.
 		run.log.Info("replacing the tunnel")
 		stop()
@@ -321,35 +305,25 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 	}
 }
 
-// mint makes spec into the run's tunnel — the stop that ends it and nothing
+// create makes spec into the run's tunnel — the stop that ends it and nothing
 // else alongside — and hands it back before it is up: up is what waits for
 // that.
-func (r *RunImpl) mint(ctx context.Context, spec string) (tunnel.Tunnel, context.CancelFunc) {
-	// What the cache has is what the mint is hinted with, and nothing when it
-	// has nothing: "" mints fresh, so there is one call and no branch. No
+func (r *RunImpl) create(ctx context.Context, spec string) (tunnel.Tunnel, context.CancelFunc) {
+	// What the cache has is what the create request is hinted with, and nothing when it
+	// has nothing: "" creates fresh, so there is one call and no branch. No
 	// second attempt on failure either — a hint is asked about before
-	// minting, so a dead cached spec is already a fresh mint by the time it
+	// creating, so a dead cached spec is already a fresh create by the time it
 	// could fail, and the one failure left is a provider that could not be
-	// reached, which a remint could not reach either.
+	// reached, which a re-create could not reach either.
 	//
 	// The tunnel gets a context of its own under the run's: ending it ends
 	// this tunnel and nothing else.
 	tctx, stop := context.WithCancel(ctx)
 	tun := r.tunnel(tctx, spec,
-		// Which tunneld is asking, ahead of the engine's comment the mint
+		// Which tunneld is asking, ahead of the engine's comment the create request
 		// adds after it. Always tunneld's, under whatever name an embedding
-		// program mounts the command as: it is this code minting.
+		// program mounts the command as: it is this code creating.
 		tunnel.WithHeader(v1.UserAgentHeader, r.userAgent),
-		// What the gate says, so the mint's messages match it: a protected
-		// tunnel is not "publicly accessible". The client's own word,
-		// deciding only a banner the client itself shows. Sent on every
-		// mint, empty when public.
-		tunnel.WithHeader(r.auth.Header()),
-		// What the tunnel serves, so the provider can say so to the
-		// tunnel's owner without asking the tunnel. Sent on every mint.
-		tunnel.WithHeader(originsHeader(r.current)),
-		tunnel.WithHeader(hostHeader()),
-		tunnel.WithHeader(agentHeader()),
 		tunnel.WithLogger(r.log),
 		// One address, whatever the run exposes: which origin a request
 		// reaches is decided in front of them, by the router.
@@ -367,7 +341,7 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	cmd, log, origins, attached, spec := r.cmd, r.log, r.current, r.attached, r.cache
 	stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
 
-	// Something turning, because the wait below is the long one: minting and
+	// Something turning, because the wait below is the long one: creating and
 	// dialing the edge, which is seconds of a program that has printed its
 	// version and gone quiet.
 	//
@@ -459,7 +433,7 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	// literally the other. Under Docker they are two pipes that
 	// merge downstream, so it never fired where it was needed most.
 	// The banner is already on stderr by the time this runs: it was
-	// printed by the builder, before minting, so it survives a mint that
+	// printed by the builder, before creating, so it survives a create that
 	// fails.
 	//
 	// Nothing waits here for the address to answer. Ready delivered
@@ -607,7 +581,7 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 		cache.WithSpec(saved),
 		cache.WithTracking(tracking),
 		cache.WithSecret(tun.Secret()),
-		// Whatever the mint answered, nobody included: nothing kept from
+		// Whatever the create request answered, nobody included: nothing kept from
 		// before.
 		cache.WithOwner(tun.Headers().Get(v1.OwnerHeader)),
 		cache.WithLog(log),
@@ -681,7 +655,7 @@ func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (ne
 				// The provider rewording what it says about this tunnel (the
 				// "publicly accessible" warning following a password): learned
 				// live, saved, and the tunnel kept. A respec would reconnect
-				// every visitor, and replay the spec through the mint.
+				// every visitor, and replay the spec through the create request.
 				// Saved without an echo: a spec PATCHed meanwhile is still
 				// waiting on the channel, and is the next one read.
 				r.motd.Learn(messages, log)
@@ -849,31 +823,4 @@ func publicURL(public *url.URL, i, n int) string {
 	routed := *public
 	routed.RawQuery = strconv.Itoa(i)
 	return routed.String()
-}
-
-// originsHeader is X-Tunneld-Origins for these origins: each as scheme,
-// host and path, in order. A query, a fragment or credentials can hold a
-// secret, so they are dropped rather than sent to the provider.
-func originsHeader(origins v1.Origins) (key, value string) {
-	if origins == nil {
-		return v1.OriginsHeader, ""
-	}
-	shown := make([]string, 0, origins.Len())
-	for _, origin := range origins.All() {
-		shown = append(shown, origin.Bare())
-	}
-	return v1.OriginsHeader, strings.Join(shown, ", ")
-}
-
-// hostHeader is X-Tunneld-Host: the machine's hostname, empty when it has
-// none to give.
-func hostHeader() (key, value string) {
-	name, _ := os.Hostname()
-	return v1.HostHeader, name
-}
-
-// agentHeader is X-Tunneld-Agent: AI_AGENT, empty when the run was not
-// started by an agent host that says so.
-func agentHeader() (key, value string) {
-	return v1.AgentHeader, os.Getenv("AI_AGENT")
 }

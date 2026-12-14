@@ -37,7 +37,7 @@ func TestProxyEnv(t *testing.T) {
 		{"lower case alone",
 			map[string]string{"https_proxy": "http://b.internal:3128"},
 			false, "goes through http://b.internal:3128", "", ""},
-		{"a SOCKS proxy carries the mint but not the relay",
+		{"a SOCKS proxy carries the create request but not the relay",
 			map[string]string{"HTTPS_PROXY": "socks5://proxy.internal:1080"},
 			true, "goes through socks5://proxy.internal:1080", "HTTP CONNECT only", ""},
 	}

@@ -5,15 +5,11 @@ package run
 import (
 	"context"
 	"net/url"
-	"os"
 	"slices"
 	"testing"
 	"time"
 
-	"net/http"
-
 	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
@@ -113,101 +109,8 @@ func TestMessagesOnly(t *testing.T) {
 	}
 }
 
-// gateOf is an Auth whose header carries gate.
-type gateOf string
-
-// The rest of auth.Auth, which the run never asks of it.
-func (gateOf) Handler(next http.Handler) http.Handler                              { return next }
-func (gateOf) Handlers(string) map[string]func(http.ResponseWriter, *http.Request) { return nil }
-func (gateOf) Set(string) error                                                    { return nil }
-func (gateOf) Value() string                                                       { return "" }
-func (gateOf) Unauthorized(http.ResponseWriter, *http.Request)                     {}
-func (gateOf) ResourceMetadata(http.ResponseWriter, *http.Request)                 {}
-func (gateOf) Bearer(*http.Request, string) (auth.Access, bool, error) {
-	return auth.Access{}, false, nil
-}
-func (g gateOf) Header() (string, string) { return v1.AuthenticateHeader, string(g) }
-
-// TestAuth pins the gate a mint is told about: the auth's own public form,
-// public ("") by default, and a nil auth keeps that rather than leaving mint
-// a nil to call.
-func TestAuth(t *testing.T) {
-	for name, tc := range map[string]struct {
-		opts []Option
-		want string
-	}{
-		"by default, public": {nil, ""},
-		"given":              {[]Option{WithAuth(gateOf(`Basic charset="UTF-8"`))}, `Basic charset="UTF-8"`},
-		"nil keeps public":   {[]Option{WithAuth(nil)}, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if name, got := New(tc.opts...).auth.Header(); name != v1.AuthenticateHeader || got != tc.want {
-				t.Errorf("auth.Header() = %q, %q; want %s, %q", name, got, v1.AuthenticateHeader, tc.want)
-			}
-		})
-	}
-}
-
-// TestOriginsHeader pins what a mint tells the provider about the origins:
-// every one, in order, as scheme, host and path only. Credentials, a query
-// and a fragment can carry secrets, so they never leave the machine.
-func TestOriginsHeader(t *testing.T) {
-	parse := func(raw string) *url.URL {
-		u, err := url.Parse(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return u
-	}
-	for name, tc := range map[string]struct {
-		urls []string
-		want string
-	}{
-		"one exec":  {[]string{"exec:///bin/bash"}, "exec:///bin/bash"},
-		"in order":  {[]string{"http://localhost:3000", "exec:///usr/bin/htop"}, "http://localhost:3000, exec:///usr/bin/htop"},
-		"no secret": {[]string{"http://user:pw@localhost:3000/app?token=x#frag"}, "http://localhost:3000/app"},
-		"none":      {nil, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var opts []origins.Option
-			for _, raw := range tc.urls {
-				opts = append(opts, origins.WithOrigins(origins.NewOrigin(parse(raw))))
-			}
-			key, got := originsHeader(origins.New(opts...))
-			if key != v1.OriginsHeader || got != tc.want {
-				t.Errorf("originsHeader = %q, %q; want %s, %q", key, got, v1.OriginsHeader, tc.want)
-			}
-		})
-	}
-}
-
-// TestHostHeader pins what a mint tells the provider about the machine: its
-// hostname, the HOSTNAME a run saves, so localhost in an origin has a name.
-func TestHostHeader(t *testing.T) {
-	want, err := os.Hostname()
-	if err != nil {
-		t.Skipf("os.Hostname: %v", err)
-	}
-	key, got := hostHeader()
-	if key != v1.HostHeader || got != want {
-		t.Errorf("hostHeader = %q, %q; want %s, %q", key, got, v1.HostHeader, want)
-	}
-}
-
-// TestAgentHeader pins what a mint tells the provider about the agent host
-// that started the run: AI_AGENT as it is, and empty when nothing set it.
-func TestAgentHeader(t *testing.T) {
-	for _, want := range []string{"", "opencode"} {
-		t.Setenv("AI_AGENT", want)
-		key, got := agentHeader()
-		if key != v1.AgentHeader || got != want {
-			t.Errorf("agentHeader = %q, %q; want %s, %q", key, got, v1.AgentHeader, want)
-		}
-	}
-}
-
 // TestWithLifecycle pins a run told by its stage to wait: it says Serving to
-// it once it waits on Started, before anything is minted, and a run stopped
+// it once it waits on Started, before anything is created, and a run stopped
 // there ends quietly. The tunnel-up side is driven through the builder.
 func TestWithLifecycle(t *testing.T) {
 	stage := &waitingStage{serving: make(chan struct{})}
@@ -221,7 +124,7 @@ func TestWithLifecycle(t *testing.T) {
 			WithRouter(cancelRouter{}),
 			WithOrigins(set),
 			WithTunnel(func(context.Context, string, ...tunnel.Option) tunnel.Tunnel {
-				t.Error("minted before Started")
+				t.Error("created before Started")
 				return nil
 			}),
 		)

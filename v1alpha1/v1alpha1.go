@@ -189,7 +189,7 @@ func WithHooks(h Hooks) Option {
 	return func(b *BuilderImpl) { b.hooks = h }
 }
 
-// Run is one run's tunnel, from its spec to its end: minted from the spec,
+// Run is one run's tunnel, from its spec to its end: created from the spec,
 // brought up and put in front of everybody — the addresses, the map, the
 // attached origins told where they answer from, the provider's messages, the
 // browser or the console, the save, a waiting launcher handed back — and waited
@@ -229,7 +229,7 @@ func (b *BuilderImpl) secret() []byte {
 	return b.runCache.Secret()
 }
 
-// owner is who the mint said owns the running tunnel, as the run last saved
+// owner is who the create request said owns the running tunnel, as the run last saved
 // it: "" before then, and when it named nobody.
 func (b *BuilderImpl) owner() string {
 	if b.runCache == nil {
@@ -248,7 +248,7 @@ func (b *BuilderImpl) authorizationServer() string {
 // origin is the provider's origin, https://<host>.
 func (b *BuilderImpl) origin() string { return router.ProviderOrigin(b.provider()) }
 
-// provider is the host minted against: v1.ProviderEnv's, a development and
+// provider is the host created against: v1.ProviderEnv's, a development and
 // override knob, else v1.DefaultProvider.
 func (b *BuilderImpl) provider() string {
 	return cmp.Or(os.Getenv(v1.ProviderEnv), v1.DefaultProvider)

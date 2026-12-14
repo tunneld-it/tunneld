@@ -21,10 +21,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cnuss/libtunnel/v1alpha1/cloudflare/trust"
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/trustutil"
 )
 
 // What a token or an issuer did wrong, as errors.Is reads it.
@@ -105,11 +105,11 @@ var _ Oidc = (*OidcImpl)(nil)
 
 // New returns an OidcImpl asking the default provider, with a 10 s client, the
 // wall clock and a logger that discards. The client verifies against the trust
-// set the mint uses, so a host with no CA store of its own still verifies
+// set the create request uses, so a host with no CA store of its own still verifies
 // tokens.
 func New(opts ...Option) *OidcImpl {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.TLSClientConfig = &tls.Config{RootCAs: trust.Pool()}
+	transport.TLSClientConfig = &tls.Config{RootCAs: trustutil.Pool()}
 	return v1.Apply(&OidcImpl{
 		issuer: func() string { return "https://" + v1.DefaultProvider + "/" },
 		http:   &http.Client{Timeout: 10 * time.Second, Transport: transport},

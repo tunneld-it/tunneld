@@ -1,5 +1,5 @@
 // Package tunnel puts the router on a public hostname: a tunnel the provider
-// mints, or the one a spec resumes, serving one local address until its
+// creates, or the one a spec resumes, serving one local address until its
 // context ends.
 //
 // The engine is github.com/cnuss/libtunnel, and this package is the only
@@ -22,7 +22,7 @@ import (
 
 // The engine's variables a run reads or sets: the spec a run resumes, the
 // hostname it saves beside it, the credential the engine reads on its own,
-// and the record a provider mints a hostname back by.
+// and the record a provider creates a hostname back by.
 const (
 	SpecEnv     = ltv1.SpecEnv
 	HostnameEnv = ltv1.HostnameEnv
@@ -30,7 +30,7 @@ const (
 	RecordIDEnv = ltv1.CloudflareRecordIDEnv
 )
 
-// Tunnel is one tunnel, from its mint, or the spec that resumes it, until it
+// Tunnel is one tunnel, from its create request, or the spec that resumes it, until it
 // ends. New starts it; Tunnel reads where it has got to.
 type Tunnel interface {
 	// Ready closes once the tunnel is up, at its first edge connection, or
@@ -39,19 +39,19 @@ type Tunnel interface {
 	// Done closes once the tunnel has ended and the requests in flight on it
 	// have finished. Err says why.
 	Done() <-chan struct{}
-	// Err is nil until Done, then why the tunnel ended: a mint or edge
+	// Err is nil until Done, then why the tunnel ended: a create request or edge
 	// failure, the edge disowning it, or the context's cause.
 	Err() error
 	// URL blocks until the tunnel is up and is its public address,
 	// https://<hostname>/, or nil when it ends first.
 	URL() *url.URL
-	// Messages are what the provider said with the mint.
+	// Messages are what the provider said with the create request.
 	Messages() []string
-	// Headers are the mint's response headers, the owner among them.
+	// Headers are the create request's response headers, the owner among them.
 	Headers() http.Header
-	// Secret is the tunnel's credential, nil until the mint answers.
+	// Secret is the tunnel's credential, nil until the create request answers.
 	Secret() []byte
-	// Spec resumes this tunnel on a later run, "" until the mint answers.
+	// Spec resumes this tunnel on a later run, "" until the create request answers.
 	Spec() string
 }
 
@@ -72,11 +72,11 @@ var _ Tunnel = (*TunnelImpl)(nil)
 // Option configures a TunnelImpl.
 type Option = v1.Option[*TunnelImpl]
 
-// WithProvider is the host minted against, https://<host>/tunnel, or the
+// WithProvider is the host created against, https://<host>/tunnel, or the
 // endpoint itself when it carries a scheme. "" leaves the engine's default.
 func WithProvider(host string) Option { return func(t *TunnelImpl) { t.provider = host } }
 
-// WithHeader adds a header to the mint request.
+// WithHeader adds a header to the create request.
 func WithHeader(key, value string) Option {
 	return func(t *TunnelImpl) {
 		if t.sent == nil {
@@ -92,12 +92,12 @@ func WithLocalURL(u *url.URL) Option { return func(t *TunnelImpl) { t.local = u 
 // WithLogger is where the tunnel's life is logged. Nil discards it.
 func WithLogger(log *slog.Logger) Option { return func(t *TunnelImpl) { t.log = log } }
 
-// New mints a tunnel, or resumes the one spec names ("" mints fresh), and
+// New creates a tunnel, or resumes the one spec names ("" creates fresh), and
 // serves the local URL on it until ctx ends. It returns at once.
 //
 // The engine takes its provider and its HTTP/2 path from the environment, so
 // they are set there. The path is HooksService's, whose two-way Exec stream
-// needs HTTP/2 to the local address; every other request stays HTTP/1.1. A tunnel is up at its first edge connection: the mint
+// needs HTTP/2 to the local address; every other request stays HTTP/1.1. A tunnel is up at its first edge connection: the create request
 // waits for no DNS and no fetch from here (the provider's hostnames are its
 // own Worker's). The engine reports no network errors to the provider.
 func New(ctx context.Context, spec string, opts ...Option) *TunnelImpl {

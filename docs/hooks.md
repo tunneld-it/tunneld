@@ -35,14 +35,14 @@ nothing is opened.
 > [!WARNING]
 > **Set, the tunnel waits for the provider's `run` hook.** No `run` hook, no
 > tunnel. A microVM image is built from a snapshot of the running process, so
-> whatever tunneld had minted by then, every microVM run from the image would
+> whatever tunneld had created by then, every microVM run from the image would
 > share. With `TUNNELD_HOOKS_ADDR` set:
 > - **At once:** the origins are attached, the router and MCP are served,
 >   and then the hooks listener opens, so `ready` and `validate` are
 >   answered while the image builds, with everything but the tunnel up.
-> - **On `run`:** the tunnel is minted, once per microVM.
+> - **On `run`:** the tunnel is created, once per microVM.
 >
-> A run stopped before `run` comes ends quietly, having minted nothing.
+> A run stopped before `run` comes ends quietly, having created nothing.
 >
 > **Don't build an image with a populated `TUNNELD_CACHE_DIR`.** The cached
 > spec is read while the image builds, so every microVM from it would resume
@@ -190,7 +190,7 @@ the executables in `/etc/tunneld/hooks.d/`, in name order, each as
 `<file> <hook>`. What a hook does is the image's to say: flush an app before
 a snapshot, drain it before termination, check that it's up while the image
 builds. tunneld's own part is the `run` hook, which starts its tunnel (see
-above) before that hook's scripts run, so the mint and the scripts go on
+above) before that hook's scripts run, so the create request and the scripts go on
 together. On every other hook it runs the scripts and answers for them.
 
 **`run` starts the tunnel, then runs its scripts,** and answers once they're
@@ -217,10 +217,10 @@ And:
 **The `run` payload can hand tunneld environment.** The string a microVM is
 run with (`run-microvm --run-hook-payload`) arrives in `run`'s body. tunneld
 reads it as the base64 of JSON with an `env` object of names to string
-values, and sets each name in its own environment before the first mint. The
-mint reads them, so a value known only once a microVM runs
+values, and sets each name in its own environment before the first create request. The
+create reads them, so a value known only once a microVM runs
 (`LIBTUNNEL__CLOUDFLARE_RECORD_ID`, the record its hostname is resumed by) is
-in the first mint rather than in a second that replaces it, and the image
+in the first create request rather than in a second that replaces it, and the image
 never changes:
 
 ```sh
@@ -240,7 +240,7 @@ aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payl
   `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, which hooks.d scripts see. Any other name
   in `env` reaches them.
 - **`TUNNELD_RECORD_ID` in `env`** short-circuits as it does at startup
-  ([reference](./reference.md#environment)): the first mint is by that
+  ([reference](./reference.md#environment)): the first create request is by that
   record (`LIBTUNNEL__CLOUDFLARE_RECORD_ID`), with no cached spec as a hint
   and no wait for DNS, and the tunnel is up at its first edge connection.
 - **Only the first `run` counts.** A second one's `env` is ignored, since the
@@ -248,7 +248,7 @@ aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payl
 - **A payload that won't decode, isn't such JSON, or has no `env`,** sets
   nothing, and `run` answers as it would without one. Plain JSON, not
   base64, sets nothing either. tunneld's log warns which it was (never what
-  the payload held), since the first mint then goes without it. An empty
+  the payload held), since the first create request then goes without it. An empty
   body warns of nothing.
 - **hooks.d scripts get the whole payload** as `TUNNELD_HOOK_RUN_HOOK_PAYLOAD`
   (still base64, as sent) and in the body on stdin.
@@ -336,7 +336,7 @@ its `#!` line says what runs it. Each script gets:
 
   What else it has:
   - **Kept from it:** the tunnel's password (`TUNNELD_WWW_AUTHENTICATE`), the
-    mint credential (`LIBTUNNEL_TOKEN`) and the tunnel's spec
+    create credential (`LIBTUNNEL_TOKEN`) and the tunnel's spec
     (`LIBTUNNEL_SPEC`), and any other `LIBTUNNEL_` or `TUNNELD_` name the
     `run` payload set.
   - **The image's environment** as it is, `TUNNELD_*` and `LIBTUNNEL_*`

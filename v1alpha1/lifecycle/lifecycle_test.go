@@ -28,7 +28,7 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
-// TestLifecycleImpl pins the start: Run lets the first mint go ahead, once
+// TestLifecycleImpl pins the start: Run lets the first create request go ahead, once
 // however often it is called, and TunnelUp says so once however many tunnels
 // come up; neither before.
 func TestLifecycleImpl(t *testing.T) {
@@ -99,7 +99,7 @@ func TestRunSetsEnv(t *testing.T) {
 }
 
 // TestRunShortCircuitsARecordID pins a run payload's TUNNELD_RECORD_ID
-// mapped as one at startup is, before the run mints: the engine's record id,
+// mapped as one at startup is, before the run creates: the engine's record id,
 // and the cache off.
 func TestRunShortCircuitsARecordID(t *testing.T) {
 	for _, name := range []string{v1.RecordIDEnv, tunnel.RecordIDEnv, v1.NoCacheEnv} {

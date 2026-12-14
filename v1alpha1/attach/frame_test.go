@@ -1119,7 +1119,7 @@ func TestTheAddressSurvivesALongOrigin(t *testing.T) {
 	}
 
 	// Narrower again, and the two no longer both fit at any length the origin
-	// can be reduced to. The address keeps the row: it is minted for this run
+	// can be reduced to. The address keeps the row: it is created for this run
 	// and said nowhere else, where the origin is a string somebody typed and
 	// the page's own title still carries it whole.
 	h.window(56, h.f.height)

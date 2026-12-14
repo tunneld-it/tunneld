@@ -72,9 +72,9 @@ func Version() string {
 	return "unknown"
 }
 
-// UserAgent is the product token a run's mint request carries: tunneld and
+// UserAgent is the product token a run's create request carries: tunneld and
 // the release this build is, as Version names it. libtunnel puts its own
-// comment after it — the library's version and the platform — so the mint
+// comment after it — the library's version and the platform — so the create request
 // provider sees which tunneld is asking and what it is built on, where it
 // otherwise sees only libtunnel.
 func UserAgent() string {

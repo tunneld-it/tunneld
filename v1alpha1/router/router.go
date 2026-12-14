@@ -376,7 +376,7 @@ func WithAuth(a auth.Auth) Option {
 
 // WithOrigin is where the provider's origin is read from, on every request,
 // so the one --provider settles is the one used: the one origin CORS answers
-// on .env (the provider minted the tunnel and holds its secret, so the
+// on .env (the provider created the tunnel and holds its secret, so the
 // owner's browser there can PATCH the password with a grant), and the one
 // the unreachable page credits. Nil keeps the default provider's.
 func WithOrigin(origin func() string) Option {
