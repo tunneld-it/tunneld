@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	v1 "github.com/tunnel-pizza/tunneld/v1"
@@ -331,18 +332,37 @@ func TestTerminalAnswersAFullScreen(t *testing.T) {
 	if err != nil || !matched || got.Screen == nil || got.Screen.Rows[0] != "CPU 42%" {
 		t.Errorf("Wait for CPU 4x%% = %+v, %v, %v; want it matched on the screen", got, matched, err)
 	}
+}
 
-	start := time.Now()
-	go func() {
-		for range 3 {
-			time.Sleep(40 * time.Millisecond)
-			_, _ = out.Write([]byte("\x1b[HCPU 7% "))
+// TestTerminalWaitGoesQuiet pins a wait with no until on a full screen: it
+// answers once the screen has been unchanged for idle, each write to it
+// starting the count again, a frame drawn the same as the last among them.
+// In a bubble, so the clock is the wait's and the writes' alone and the
+// answer comes at exactly idle after the last write.
+func TestTerminalWaitGoesQuiet(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		// Held and never started: a session with no run, so nothing in the
+		// bubble outlives it, and the writes reach its screen through the sink.
+		target := newFakeTarget("api", true, true)
+		target.repeat = true
+		s := newSession(t.Context(), target, testBanner, testLogs{}, nil, nil, true, nil, slog.New(slog.DiscardHandler))
+		defer func() { _ = s.out.em.Close() }() // ends the goroutine draining its replies
+		out := &sink{s}
+		_, _ = out.Write([]byte("\x1b[?1049h\x1b[2J\x1b[HCPU 3%"))
+
+		const idle = 100 * time.Millisecond
+		start := time.Now()
+		go func() {
+			for range 3 {
+				time.Sleep(40 * time.Millisecond)
+				_, _ = out.Write([]byte("\x1b[HCPU 7% "))
+			}
+		}()
+		got, matched, err := Terminal(s).Wait(t.Context(), "a", "", nil, idle)
+		if took := time.Since(start); err != nil || matched || got.Screen == nil || took != 3*40*time.Millisecond+idle {
+			t.Errorf("Wait for quiet = %+v, %v, %v after %v; want the screen at %v, idle after the third write", got, matched, err, took, 3*40*time.Millisecond+idle)
 		}
-	}()
-	got, matched, err = term.Wait(t.Context(), "a", "", nil, 100*time.Millisecond)
-	if err != nil || matched || got.Screen == nil || time.Since(start) < 200*time.Millisecond {
-		t.Errorf("Wait for quiet = %+v, %v, %v after %v; want the screen once it stopped changing", got, matched, err, time.Since(start))
-	}
+	})
 }
 
 // TestTerminalRefusesACursorNotItsOwn pins a cursor from another terminal,
