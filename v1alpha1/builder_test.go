@@ -351,50 +351,6 @@ func TestBrowserOpensWhenSomebodyIsWatching(t *testing.T) {
 // for inline.
 func ptr(b bool) *bool { return &b }
 
-func TestMultiviewDefaultsOn(t *testing.T) {
-	cases := []struct {
-		name string
-		env  string
-		args []string
-		want bool
-	}{
-		{name: "default", want: true},
-		{name: "flag turns it off", args: []string{"--multiview=false"}, want: false},
-		{name: "variable turns it off", env: "false", want: false},
-		{name: "flag beats the variable", env: "false", args: []string{"--multiview=true"}, want: true},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv(v1.MultiviewEnv, tc.env)
-
-			b := New(WithOrigin("http://localhost:3000", "http://localhost:4000"))
-			_, _, err := execute(t, b, append(append([]string{}, tc.args...), "--log-level", "loud")...)
-			if !errors.Is(err, v1.ErrInvalidLogLevel) {
-				t.Fatalf("error = %v, want ErrInvalidLogLevel", err)
-			}
-
-			got, err := b.Command().Flags().GetBool("multiview")
-			if err != nil {
-				t.Fatalf("GetBool: %v", err)
-			}
-			if got != tc.want {
-				t.Errorf("--multiview = %v, want %v", got, tc.want)
-			}
-		})
-	}
-}
-
-// TestWithMultiviewSeedsTheDefault pins that an embedder can flip the default
-// without forbidding the flag.
-func TestWithMultiviewSeedsTheDefault(t *testing.T) {
-	b := New(WithOrigin("http://localhost:3000"), WithMultiview(false))
-
-	if got := b.Command().Flags().Lookup("multiview").DefValue; got != "false" {
-		t.Errorf("--multiview default = %q, want %q", got, "false")
-	}
-}
-
 // fakeTunnel is the tunnel the run drives in these tests, and what the run
 // asked of it when it was made.
 type fakeTunnel struct {
@@ -674,10 +630,6 @@ func (f *fakeCache) Save(opts ...cache.Option) {
 	}
 }
 
-// fakeDisplay records what it was asked to open and opens nothing. Only the
-// launch is faked: the panel half of the contract is the real one, embedded,
-// because the address TestRun expects reported and opened is the one the
-// panel computes.
 // fakeDisplay is the real display with a launcher that records instead of
 // launching. It is not a stub: deciding whether to open is DisplayImpl's, and
 // a stub that skipped that decision would let a case assert "nothing opened"
@@ -813,7 +765,6 @@ type fakeRouter struct {
 	// onRoute, when set, is called once Route has routed.
 	onRoute func()
 	origins Origins
-	front   func(http.Handler) http.Handler
 	// ctx is the router's lifetime: the run's context detached from its
 	// cancellation, as the real one makes it, and ended only by Cancel — so a
 	// case can see when the run cancels it.
@@ -840,7 +791,7 @@ func (f *fakeRouter) Route(ctx context.Context, opts ...router.Option) (*url.URL
 	r := router.New(opts...)
 	f.configured = r
 	f.ctx, f.stop = context.WithCancel(context.WithoutCancel(ctx))
-	f.origins, f.front = r.Origins(), r.Wrap()
+	f.origins = r.Origins()
 	if f.err != nil {
 		return nil, f.err
 	}
@@ -881,9 +832,7 @@ func originsOf(t *testing.T, urls ...string) v1.Origins {
 	return origins.New(opts...)
 }
 
-// runHarness is run with every collaborator faked except the one that is
-// pure: the shown's panel half, because its URL and the page it serves are
-// what the assertions check. order records the effects that matter in the
+// runHarness is run with every collaborator faked. order records the effects that matter in the
 // sequence they landed.
 type runHarness struct {
 	// tunnels are handed out in order through the run's one seam — a re-create
@@ -1012,7 +961,7 @@ func newRunHarness(t *testing.T, tun *fakeTunnel, urls ...string) *runHarness {
 // Command's RunE.
 func (h *runHarness) run(t *testing.T, ctx context.Context, args ...string) error {
 	t.Helper()
-	for _, name := range []string{v1.OriginsEnv, v1.ProviderEnv, v1.LogEnv, v1.MultiviewEnv, v1.QREnv, v1.MCPEnv} {
+	for _, name := range []string{v1.OriginsEnv, v1.ProviderEnv, v1.LogEnv, v1.QREnv, v1.MCPEnv} {
 		t.Setenv(name, "")
 	}
 	t.Setenv(v1.SilentEnv, h.silent)
@@ -1084,7 +1033,7 @@ func captureStderr(t *testing.T) func() string {
 func TestRun(t *testing.T) {
 	const public = "https://foo.tunneld.domain/"
 
-	t.Run("a create request reports, opens the panel, then saves", func(t *testing.T) {
+	t.Run("a create request reports, opens the default origin, then saves", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000", ":4000")
 		v1.Apply(h.b, WithOpen(true)) // its streams are buffers; say so out loud
 		ctx, cancel := context.WithCancel(t.Context())
@@ -1103,30 +1052,17 @@ func TestRun(t *testing.T) {
 		if want := []string{"url", "open", "save"}; !slices.Equal(h.order, want) {
 			t.Errorf("effects in order %v, want %v — the cache must not be written before the URL is live", h.order, want)
 		}
-		if want := []string{public}; !slices.Equal(h.display.opened, want) {
-			t.Errorf("opened %q, want the panel address %q", h.display.opened, want)
+		first, second := public+"?"+idAt(0, ":3000", ":4000"), public+"?"+idAt(1, ":3000", ":4000")
+		if want := []string{first}; !slices.Equal(h.display.opened, want) {
+			t.Errorf("opened %q, want the default origin's %q", h.display.opened, want)
 		}
-		// TestReportNamesTheMultiviewPanel: the panel's own address is the
-		// one stdout carries when there is one — it answers for every origin
-		// at once, so the origins it reaches are the list stderr puts
-		// beneath it.
-		if want := public + "\n"; h.stdout.String() != want {
-			t.Errorf("stdout = %q, want the panel address %q", h.stdout.String(), want)
+		if want := first + "\n" + second + "\n"; h.stdout.String() != want {
+			t.Errorf("stdout = %q, want each origin's address %q", h.stdout.String(), want)
 		}
 		for _, want := range []string{"  -> http://localhost:3000\n", "  -> http://localhost:4000\n"} {
 			if !strings.Contains(h.stderr.String(), want) {
 				t.Errorf("stderr %q does not contain %q", h.stderr.String(), want)
 			}
-		}
-		// The panel goes in front of the routing, and the tunnel is handed
-		// the router's one address rather than the origins.
-		if h.router.front == nil {
-			t.Fatal("the router was given nothing to put in front, want the panel")
-		}
-		rec := httptest.NewRecorder()
-		h.router.front(http.NotFoundHandler()).ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/", nil))
-		if got := rec.Header().Get("Content-Type"); !strings.HasPrefix(got, "text/html") {
-			t.Errorf("the bare address through the router's front = %q, want the page", got)
 		}
 		if got := h.router.origins.Len(); got != 2 {
 			t.Errorf("router was given %d origins, want 2", got)
@@ -1187,13 +1123,13 @@ func TestRun(t *testing.T) {
 		if firstAtSecondSave == nil {
 			t.Error("the first tunnel was still live when the second came up, want it stopped first")
 		}
-		if want := []string{public, second}; !slices.Equal(h.display.opened, want) {
+		if want := []string{public + "?" + idAt(0, ":3000"), second + "?" + idAt(0, ":3000")}; !slices.Equal(h.display.opened, want) {
 			t.Errorf("opened %q, want each tunnel's address in turn", h.display.opened)
 		}
 		if want := []string{"url", "open", "save", "url", "open", "save"}; !slices.Equal(h.order, want) {
 			t.Errorf("effects in order %v, want each tunnel shown and saved", h.order)
 		}
-		if want := public + "\n" + second + "\n"; h.stdout.String() != want {
+		if want := public + "?" + idAt(0, ":3000") + "\n" + second + "?" + idAt(0, ":3000") + "\n"; h.stdout.String() != want {
 			t.Errorf("stdout = %q, want both tunnels' addresses in turn", h.stdout.String())
 		}
 		if want := next.Token(); h.cache.token != want {
@@ -1292,8 +1228,9 @@ func TestRun(t *testing.T) {
 		if want := []string{"", first.Token()}; !slices.Equal(h.tokens, want) {
 			t.Errorf("created from %q, want the cached token then the one the run saved", h.tokens)
 		}
-		if want := public + "\n" + public + "\n"; h.stdout.String() != want {
-			t.Errorf("stdout = %q, want %q: the address, then the panel's", h.stdout.String(), want)
+		several := func(i int) string { return public + "?" + idAt(i, "http://localhost:3000", "http://localhost:4000") }
+		if want := public + "?" + idAt(0, ":3000") + "\n" + several(0) + "\n" + several(1) + "\n"; h.stdout.String() != want {
+			t.Errorf("stdout = %q, want %q: the address, then each origin's", h.stdout.String(), want)
 		}
 		if want := "  -> http://localhost:4000\n"; !strings.Contains(h.stderr.String(), want) {
 			t.Errorf("stderr %q does not contain %q", h.stderr.String(), want)
@@ -1480,7 +1417,7 @@ func TestRun(t *testing.T) {
 		runs := []pid.Run{{Pid: 7, Key: "k", Env: map[string]string{"TUNNELD_HOSTNAME": "t.example", "PWD": "/work", "TUNNELD_ORIGINS": "http://localhost:3000"}}}
 		for args, want := range map[string]string{
 			"-l":    "7  https://t.example/  /work  http://localhost:3000\n",
-			"-l -s": `[{"pid":7,"key":"k","address":"https://t.example/","addresses":["https://t.example/"],"cwd":"/work","origins":["http://localhost:3000"]}]` + "\n",
+			"-l -s": `[{"pid":7,"key":"k","address":"https://t.example/","addresses":["https://t.example/?` + idAt(0, ":3000") + `"],"cwd":"/work","origins":["http://localhost:3000"]}]` + "\n",
 		} {
 			h := newRunHarness(t, live(public), ":3000")
 			v1.Apply(h.b, WithPid(&fakePid{order: &h.order, runs: runs}))
@@ -1519,8 +1456,8 @@ func TestRun(t *testing.T) {
 		}{
 			"up":                {[]string{"-d"}, pid.Status{Pid: 4242}, nil, "", "now running"},
 			"up, silent":        {[]string{"-d", "-s"}, pid.Status{Pid: 4242}, nil, "", ""},
-			"already":           {[]string{"-d"}, pid.Status{Pid: 4242}, v1.ExitError{Code: v1.RunningCode, Err: v1.ErrRunning}, "https://t.example/\n", "already running"},
-			"already, silent":   {[]string{"-d", "-s"}, pid.Status{Pid: 4242}, v1.ExitError{Code: v1.RunningCode, Err: v1.ErrRunning}, "https://t.example/\n", ""},
+			"already":           {[]string{"-d"}, pid.Status{Pid: 4242}, v1.ExitError{Code: v1.RunningCode, Err: v1.ErrRunning}, "https://t.example/?" + idAt(0, ":3000") + "\n", "already running"},
+			"already, silent":   {[]string{"-d", "-s"}, pid.Status{Pid: 4242}, v1.ExitError{Code: v1.RunningCode, Err: v1.ErrRunning}, "https://t.example/?" + idAt(0, ":3000") + "\n", ""},
 			"from the variable": {nil, pid.Status{Pid: 4242}, nil, "", "now running"},
 		} {
 			t.Run(name, func(t *testing.T) {
@@ -1663,9 +1600,8 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	// --qr is the address a browser would open, drawn as a code: the panel's
-	// when there is one, since it reaches every origin, and otherwise the
-	// default origin's, one code either way. It goes on stderr after the map,
+	// --qr is the address a browser would open, drawn as a code: the default
+	// origin's, one code. It goes on stderr after the map,
 	// stdout keeping the addresses alone, and it is out before a detached run
 	// hands its streams to the log, which is how a launcher's caller gets it.
 	t.Run("--qr draws the address a browser opens, on stderr, before a detach", func(t *testing.T) {
@@ -1674,8 +1610,7 @@ func TestRun(t *testing.T) {
 			args []string
 			addr string // "" is no code at all
 		}{
-			{"one code for the panel", []string{"--qr"}, public},
-			{"the default origin's without one", []string{"--qr", "--multiview=false"}, public + "?" + idAt(0, ":3000", ":4000")},
+			{"one code for the default origin", []string{"--qr"}, public + "?" + idAt(0, ":3000", ":4000")},
 			{"none unless asked for", nil, ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -2045,7 +1980,7 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	t.Run("one origin keeps the bare address and no panel", func(t *testing.T) {
+	t.Run("one origin is named by its id too", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000")
 		v1.Apply(h.b, WithOpen(true)) // its streams are buffers; say so out loud
 		ctx, cancel := context.WithCancel(t.Context())
@@ -2054,14 +1989,11 @@ func TestRun(t *testing.T) {
 		if err := h.run(t, ctx); err != nil {
 			t.Fatalf("run() = %v", err)
 		}
-		if want := []string{public}; !slices.Equal(h.display.opened, want) {
-			t.Errorf("opened %q, want the plain URL %q", h.display.opened, want)
+		if want := []string{public + "?" + idAt(0, ":3000")}; !slices.Equal(h.display.opened, want) {
+			t.Errorf("opened %q, want the origin's own address %q", h.display.opened, want)
 		}
-		if h.router.front != nil {
-			t.Error("the router was given a panel to put in front of one origin, want none")
-		}
-		if want := public + "\n"; h.stdout.String() != want {
-			t.Errorf("stdout = %q, want the bare address %q", h.stdout.String(), want)
+		if want := public + "?" + idAt(0, ":3000") + "\n"; h.stdout.String() != want {
+			t.Errorf("stdout = %q, want the origin's own address %q", h.stdout.String(), want)
 		}
 		if want := "  -> http://localhost:3000\n"; !strings.Contains(h.stderr.String(), want) {
 			t.Errorf("stderr %q does not contain %q", h.stderr.String(), want)
@@ -2154,7 +2086,7 @@ func TestParseOriginsAccepts(t *testing.T) {
 			if err := h.run(t, ctx); err != nil {
 				t.Fatalf("run(%q) = %v, want ok", tc.in, err)
 			}
-			got := h.router.origins.Dialable()
+			got := dialable(h.router.origins)
 			if len(got) != len(tc.want) {
 				t.Fatalf("run(%q) routed %d origins, want %d", tc.in, len(got), len(tc.want))
 			}
@@ -2200,14 +2132,14 @@ func urlStrings(urls []*url.URL) []string {
 // The environment is asserted on this path too, because binding it is
 // PersistentPreRunE's job when a command is executed and nothing runs
 // PersistentPreRunE here. Run calls applyEnv itself so env still beats code,
-// and TUNNELD_MULTIVIEW reaching what the run settled on is what proves it.
+// and TUNNELD_QR reaching what the run settled on is what proves it.
 func TestRunIsTheOtherDoor(t *testing.T) {
 	const public = "https://foo.tunneld.domain/"
 	h := newRunHarness(t, live(public), ":3000")
 	for _, name := range []string{v1.OriginsEnv, v1.NoCacheEnv} {
 		t.Setenv(name, "")
 	}
-	t.Setenv(v1.MultiviewEnv, "false")
+	t.Setenv(v1.QREnv, "true")
 
 	var stdout, stderr bytes.Buffer
 	v1.Apply(h.b, WithStdout(&stdout), WithStderr(&stderr))
@@ -2217,14 +2149,14 @@ func TestRunIsTheOtherDoor(t *testing.T) {
 	if err := h.b.Run(ctx); err != nil {
 		t.Fatalf("Run() = %v", err)
 	}
-	if want := public + "\n"; stdout.String() != want {
+	if want := public + "?" + idAt(0, ":3000") + "\n"; stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", stdout.String(), want)
 	}
 	if want := "  -> http://localhost:3000\n"; !strings.Contains(stderr.String(), want) {
 		t.Errorf("stderr %q does not contain %q", stderr.String(), want)
 	}
-	if got := h.cache.tracking[v1.MultiviewEnv]; got != "false" {
-		t.Errorf("tracking[%s] = %q, want the environment's false", v1.MultiviewEnv, got)
+	if got := h.cache.tracking[v1.QREnv]; got != "true" {
+		t.Errorf("tracking[%s] = %q, want the environment's true", v1.QREnv, got)
 	}
 }
 
@@ -2342,6 +2274,7 @@ func TestOriginsDropsTheUnusable(t *testing.T) {
 			[]string{"http://localhost:3000", "http://localhost:4000"},
 			"ftp://localhost:21",
 		},
+		{"a quoted group a shell would act on", []string{"go run . 2>&1"}, nil, "not one program and its arguments: a redirection (>&)"},
 		{"a websockets marker is no scheme", []string{"http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000"}, "http+ws"},
 		{"the marker on a container", []string{"attach+ws://dockerd/api"}, nil, "attach+ws"},
 		{"a container with no provider or name", []string{"attach://"}, nil, "names no container"},
@@ -3053,7 +2986,7 @@ func TestReportNamesAProgramWithoutItsArguments(t *testing.T) {
 	}
 	// The router in front of the tunnel was still handed the origin whole;
 	// the arguments are the attacher's to read off it.
-	if got := h.router.origins.Dialable(); len(got) != 1 || got[0].Query().Get(v1.ArgKey) != "-d" {
+	if got := dialable(h.router.origins); len(got) != 1 || got[0].Query().Get(v1.ArgKey) != "-d" {
 		t.Errorf("router was given %v, want the origin with its arguments", got)
 	}
 }
@@ -3085,17 +3018,13 @@ func TestReportNamesAnEmptyRunsAddress(t *testing.T) {
 // are not, so it never fired there. A split is not that duplication: an
 // address reaches exactly one stream, which keeps `tunneld > addresses` a
 // machine interface while a terminal holding both still reads as a map.
-//
-// Multiview is turned off so the report falls into its per-origin branch —
-// TestRun's "create" case already pins the panel branch, folding in
-// TestReportNamesTheMultiviewPanel's doc.
 func TestReportSplitsTheAddressFromItsOrigin(t *testing.T) {
 	const public = "https://foo.tunneld.domain/"
 	h := newRunHarness(t, live(public), ":3000", ":4000")
 	ctx, cancel := context.WithCancel(t.Context())
 	h.cache.onSave = cancel
 
-	if err := h.run(t, ctx, "--multiview=false"); err != nil {
+	if err := h.run(t, ctx); err != nil {
 		t.Fatalf("run() = %v", err)
 	}
 
@@ -3162,8 +3091,8 @@ func TestReportLogsWhatNothingListensOn(t *testing.T) {
 					t.Errorf("no warning names %s:\n%s", origin, out)
 				}
 			}
-			if want := public + "\n"; h.stdout.String() != want {
-				t.Errorf("stdout = %q, want the address alone", h.stdout.String())
+			if want := public + "?" + idAt(0, ":3000", ":4000") + "\n" + public + "?" + idAt(1, ":3000", ":4000") + "\n"; h.stdout.String() != want {
+				t.Errorf("stdout = %q, want the addresses alone", h.stdout.String())
 			}
 		})
 	}
@@ -3288,7 +3217,8 @@ func TestMirroringOutlivesAReopen(t *testing.T) {
 	if strings.Contains(drawn, "bar.tunneld.domain") {
 		t.Errorf("terminal = %q, want the second tunnel's address kept off the frame", drawn)
 	}
-	if want := []string{public, second}; !slices.Equal(h.attacher.announcedAll, want) {
+	container := "?" + idAt(0, "attach://dockerd/my-container")
+	if want := []string{public + container, second + container}; !slices.Equal(h.attacher.announcedAll, want) {
 		t.Errorf("announced %q, want each tunnel's address told to the frame", h.attacher.announcedAll)
 	}
 	if n := h.attacher.shows.Load(); n != 1 {
@@ -3438,7 +3368,7 @@ func TestAttachedSettlesBetweenStreams(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	h.cache.onSave = cancel
 
-	if err := h.run(t, ctx, "--multiview=false"); err != nil {
+	if err := h.run(t, ctx); err != nil {
 		t.Fatalf("run() = %v", err)
 	}
 	h.timeline.mu.Lock()
@@ -3483,8 +3413,7 @@ func TestComposePrefixes(t *testing.T) {
 
 // TestComposeOutputWhenNoFrame pins when compose output is on: whenever no
 // frame will be drawn on the console, as with several origins or no terminal,
-// unless the multiview panel is up for somebody at a terminal, and never for
-// an MCP run.
+// and never for an MCP run.
 func TestComposeOutputWhenNoFrame(t *testing.T) {
 	for _, tc := range []struct {
 		name     string
@@ -3493,8 +3422,7 @@ func TestComposeOutputWhenNoFrame(t *testing.T) {
 		want     bool
 	}{
 		{"no frame, nobody watching", nil, false, true},
-		{"the panel, at a terminal", nil, true, false},
-		{"no panel, at a terminal", []string{"--multiview=false"}, true, true},
+		{"several, at a terminal", nil, true, true},
 		{"an MCP run", []string{"--mcp"}, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -3558,7 +3486,7 @@ func TestARunEndsWithItsPrograms(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), deadline)
 			defer cancel()
 
-			err := h.run(t, ctx, "--multiview=false")
+			err := h.run(t, ctx)
 			var exit v1.ExitError
 			switch {
 			case tc.want < 0:
@@ -3701,11 +3629,10 @@ func TestSilent(t *testing.T) {
 		origins []string
 		want    string
 	}{
-		{name: "the flag", args: []string{"-s"}, origins: []string{":3000"}, want: public + "\n"},
-		{name: "the long flag", args: []string{"--silent"}, origins: []string{":3000"}, want: public + "\n"},
-		{name: "the variable", env: "1", origins: []string{":3000"}, want: public + "\n"},
-		{name: "the panel's address for several origins", args: []string{"-s"}, origins: []string{":3000", ":4000"}, want: public + "\n"},
-		{name: "the default origin's address without the panel", args: []string{"-s", "--multiview=false"}, origins: []string{":3000", ":4000"}, want: public + "?" + idAt(0, ":3000", ":4000") + "\n"},
+		{name: "the flag", args: []string{"-s"}, origins: []string{":3000"}, want: public + "?" + idAt(0, ":3000") + "\n"},
+		{name: "the long flag", args: []string{"--silent"}, origins: []string{":3000"}, want: public + "?" + idAt(0, ":3000") + "\n"},
+		{name: "the variable", env: "1", origins: []string{":3000"}, want: public + "?" + idAt(0, ":3000") + "\n"},
+		{name: "the default origin's address for several origins", args: []string{"-s"}, origins: []string{":3000", ":4000"}, want: public + "?" + idAt(0, ":3000", ":4000") + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first, next := live(public), live(second)
@@ -3758,7 +3685,7 @@ func TestSilent(t *testing.T) {
 		if atStart != "" {
 			t.Errorf("stdout when the programs started = %q, want nothing yet", atStart)
 		}
-		if got, want := h.stdout.String(), public+"\n"; got != want {
+		if got, want := h.stdout.String(), public+"?"+idAt(0, ":3000")+"\n"; got != want {
 			t.Errorf("stdout = %q, want %q", got, want)
 		}
 	})
@@ -3916,7 +3843,7 @@ func TestLogger(t *testing.T) {
 // and the offending value, since that is the whole lever an operator has to
 // recover from the error.
 func TestEnvErrorNamesTheLever(t *testing.T) {
-	t.Setenv(v1.MultiviewEnv, "maybe")
+	t.Setenv(v1.QREnv, "maybe")
 
 	cmd := New(WithOrigin(":3000")).Command()
 	cmd.SetOut(io.Discard)
@@ -3925,12 +3852,12 @@ func TestEnvErrorNamesTheLever(t *testing.T) {
 
 	err := cmd.ExecuteContext(t.Context())
 	if err == nil {
-		t.Fatal("ExecuteContext() = nil error for an unparsable MultiviewEnv value")
+		t.Fatal("ExecuteContext() = nil error for an unparsable QREnv value")
 	}
 	if !errors.Is(err, v1.ErrInvalidEnv) {
 		t.Errorf("err = %v, want it to wrap v1.ErrInvalidEnv", err)
 	}
-	for _, want := range []string{v1.MultiviewEnv, "maybe"} {
+	for _, want := range []string{v1.QREnv, "maybe"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("err = %q, want it to mention %q", err, want)
 		}
@@ -4189,7 +4116,7 @@ func TestTheCacheIsToldWhatTheRunSettledOn(t *testing.T) {
 	ctx, cancel := context.WithCancel(t.Context())
 	h.cache.onSave = cancel
 
-	if err := h.run(t, ctx, "--log-level", "debug", "--multiview=false"); err != nil {
+	if err := h.run(t, ctx, "--log-level", "debug"); err != nil {
 		t.Fatalf("run() = %v, want nil after a signal", err)
 	}
 
@@ -4204,7 +4131,6 @@ func TestTheCacheIsToldWhatTheRunSettledOn(t *testing.T) {
 		"SHELL":           os.Getenv("SHELL"),
 		v1.ProviderEnv:    v1.DefaultProvider,
 		v1.LogEnv:         "debug",
-		v1.MultiviewEnv:   "false",
 		v1.NoCacheEnv:     "false",
 		v1.QREnv:          "false",
 		v1.MCPEnv:         "false",
@@ -4587,4 +4513,14 @@ func TestPayloadOriginWins(t *testing.T) {
 // idAt is the ID a run settled from words gives its origin i.
 func idAt(i int, words ...string) string {
 	return origins.Parse(slog.New(slog.DiscardHandler), words).At(i).ID()
+}
+
+// dialable is where each of list's origins is dialed, in order.
+func dialable(list v1.Origins) []*url.URL {
+	all := list.All()
+	out := make([]*url.URL, len(all))
+	for i, o := range all {
+		out[i] = list.Dial(o)
+	}
+	return out
 }

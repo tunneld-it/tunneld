@@ -19,7 +19,7 @@ func TestTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 	}
-	if want := []string{"origin_add", "origin_list", "origin_remove", "terminal_exec", "terminal_read", "terminal_screen", "terminal_sessions", "terminal_wait"}; !slices.Equal(names, want) {
+	if want := []string{"origin_add", "origin_list", "origin_remove", "share", "shared", "terminal_exec", "terminal_read", "terminal_screen", "terminal_sessions", "terminal_wait", "unshare"}; !slices.Equal(names, want) {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 }

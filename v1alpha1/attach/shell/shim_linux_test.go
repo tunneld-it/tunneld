@@ -16,6 +16,7 @@ import (
 
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
+	v1 "github.com/tunneld-it/tunneld/v1"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell/ttyshim"
 )
 
@@ -44,7 +45,7 @@ func onShim(t *testing.T, name string, args ...string) *shimRun {
 	}
 	logged := &strings.Builder{}
 	targets := &TargetsImpl{open: noPTY, shimless: shimReason}
-	target, err := targets.Open(t.Context(), name, args, slog.New(slog.NewTextHandler(logged, nil)))
+	target, err := targets.Open(t.Context(), v1.Origin{Ref: name, Args: args}, slog.New(slog.NewTextHandler(logged, nil)))
 	if err != nil {
 		t.Fatalf("Open(%s) = %v", name, err)
 	}
@@ -322,7 +323,7 @@ func TestShimSetupFailsAtOpen(t *testing.T) {
 	shimTempBases = func() []string { return []string{"/nonexistent/tunneld"} }
 	defer func() { shimTempBases = saved }()
 	targets := &TargetsImpl{open: noPTY, shimless: shimReason}
-	target, err := targets.Open(t.Context(), "sh", nil, slog.New(slog.DiscardHandler))
+	target, err := targets.Open(t.Context(), v1.Origin{Ref: "sh"}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}

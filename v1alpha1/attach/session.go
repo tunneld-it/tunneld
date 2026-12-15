@@ -199,7 +199,7 @@ type viewer struct {
 }
 
 // embeddedKey marks an attach request's context as coming from a page framed
-// by the multiview panel, which dials /attach/embedded rather than /attach.
+// by a panel, which dials /attach/embedded rather than /attach.
 // A context value rather than a parameter because the request reaches
 // AttachContainer through ServeAttach, whose signature is the streaming
 // library's and has no room for one.

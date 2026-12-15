@@ -125,7 +125,7 @@ func TestSucceedingInvocations(t *testing.T) {
 		wants []string
 	}{
 		{"version names the build", []string{"version"}, []string{"tunneld ", "built "}},
-		{"help documents every flag", []string{"--help"}, []string{"--log-level", "--multiview", "--qr", "tunneld [flags] [origin ...]", "tunneld :3000"}},
+		{"help documents every flag", []string{"--help"}, []string{"--log-level", "--qr", "tunneld [flags] [origin ...]", "tunneld :3000"}},
 	}
 
 	for _, tc := range cases {
@@ -165,7 +165,7 @@ func TestRefusedInvocations(t *testing.T) {
 		// positional, so a refusal has to come from a flag that precedes one.
 		{"unknown log level", []string{"--log-level", "loud", "http://localhost:3000"}, "log-level"},
 		{"unknown flag", []string{"--nope", "http://localhost:3000"}, "nope"},
-		{"unparsable boolean flag", []string{"--multiview=nonsense", "http://localhost:3000"}, "multiview"},
+		{"unparsable boolean flag", []string{"--qr=nonsense", "http://localhost:3000"}, "qr"},
 	}
 
 	for _, tc := range cases {
@@ -247,13 +247,13 @@ func TestEnvironmentDrivesTheCommand(t *testing.T) {
 			// A typed flag is where the environment's strictness is visible:
 			// pflag refuses the value and PersistentPreRunE reports it as
 			// ErrInvalidEnv, naming the variable rather than the flag.
-			name: "TUNNELD_MULTIVIEW is validated",
-			env:  map[string]string{"TUNNELD_ORIGINS": "http://localhost:3000", "TUNNELD_MULTIVIEW": "nonsense"},
-			want: "TUNNELD_MULTIVIEW=\"nonsense\": invalid environment value",
+			name: "TUNNELD_QR is validated",
+			env:  map[string]string{"TUNNELD_ORIGINS": "http://localhost:3000", "TUNNELD_QR": "nonsense"},
+			want: "TUNNELD_QR=\"nonsense\": invalid environment value",
 		},
 		{
-			name: "TUNNELD_MULTIVIEW accepts a boolean",
-			env:  map[string]string{"TUNNELD_ORIGINS": "http://localhost:3000", "TUNNELD_MULTIVIEW": "true", "TUNNELD_LOG": "loud"},
+			name: "TUNNELD_QR accepts a boolean",
+			env:  map[string]string{"TUNNELD_ORIGINS": "http://localhost:3000", "TUNNELD_QR": "true", "TUNNELD_LOG": "loud"},
 			want: "invalid log level",
 		},
 	}

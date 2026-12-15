@@ -6,20 +6,22 @@ package pid
 import (
 	"encoding/json"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
-	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // TestSummary pins what a run left in the background is handed back with,
 // as the npm launcher printed it: its directory, pid and log, then what it
-// shares, wrapped, and where each origin answers; the multiview line with a
-// panel; less with no cached settings; already for a run that was going.
+// shares, wrapped, and where each origin answers, a file's old
+// TUNNELD_MULTIVIEW ignored; less with no cached settings; already for a run
+// that was going.
 func TestSummary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("paths spelled with / and quoting for a POSIX shell")
@@ -47,12 +49,12 @@ func TestSummary(t *testing.T) {
 				"  Your application (/bin/bash -l) is now available, tunneled through",
 				"  https://t.example/, at the following address:",
 				"",
-				"  https://t.example/  → /bin/bash -l",
+				"  " + address("https://t.example/", 0, "exec:///bin/bash?arg=-l") + "  → /bin/bash -l",
 				"",
 				"",
 			},
 		},
-		"several, with the panel": {
+		"several, from a file that had the panel": {
 			Run{Pid: 42, Env: map[string]string{
 				"TUNNELD_HOSTNAME": "t.example", "TUNNELD_MULTIVIEW": "true",
 				"TUNNELD_ORIGINS": "http://localhost:3000,exec:///usr/bin/claude?arg=--resume",
@@ -66,7 +68,6 @@ func TestSummary(t *testing.T) {
 				"  Your applications (http://localhost:3000, /usr/bin/claude --resume) are now",
 				"  available, tunneled through https://t.example/, at the following addresses:",
 				"",
-				"  https://t.example/           → multiview",
 				"  " + web + "  → http://localhost:3000",
 				"  " + claude + "  → /usr/bin/claude --resume",
 				"",
@@ -137,22 +138,22 @@ func TestSummaryNarrow(t *testing.T) {
 	}
 }
 
-// TestAddresses pins what a run is printed as on stdout: the bare address for
-// one origin or a panel, each one's ?<id> for several, nothing without
-// settings; with origin_add's, each one's ?<id> once there are several, after
-// the panel for those it does not frame.
+// TestAddresses pins what a run is printed as on stdout: each origin's ?<id>,
+// one alone included, nothing without settings; with
+// origin_add's, each one's ?<id> once there are several, and a file's old
+// TUNNELD_MULTIVIEW ignored.
 func TestAddresses(t *testing.T) {
 	at := func(i int, raw string) string { return address("https://t.example/", i, raw) }
 	for name, tc := range map[string]struct {
 		env  map[string]string
 		want []string
 	}{
-		"one":              {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}, []string{"https://t.example/"}},
+		"one":              {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}, []string{at(0, "http://localhost:3000")}},
 		"several":          {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b"}, []string{at(0, "a"), at(1, "b")}},
-		"the panel":        {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/"}},
+		"the panel":        {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "a"), at(1, "b")}},
 		"nothing":          {nil, nil},
 		"one, added":       {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/sh", "TUNNELD_ADDED_ORIGINS": "b,c", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "exec:///bin/sh"), at(1, "b"), at(2, "c")}},
-		"the panel, added": {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/", at(2, "c")}},
+		"the panel, added": {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "a"), at(1, "b"), at(2, "c")}},
 	} {
 		if got := Addresses(Run{Env: tc.env}); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: Addresses = %q, want %q", name, got, tc.want)
@@ -247,20 +248,38 @@ func TestListJSONPathsAreAbsolute(t *testing.T) {
 	}
 }
 
-// TestAddressIsTheRunsID pins that -l, in another process, names each origin
-// by the ID the run gave it: from the URL the run recorded and its place.
-func TestAddressIsTheRunsID(t *testing.T) {
-	var listed []v1.Origin
-	for _, raw := range []string{"http://localhost:3000", "exec:///usr/bin/claude?arg=--resume", "exec:///usr/bin/claude", "attach://dockerd/web"} {
-		u, err := url.Parse(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		listed = append(listed, origins.NewOrigin(u))
+// TestAddressesAreTheRunsIDs pins that -l, in another process, names each
+// origin by the ID the run gave it, from the run's file: after an origin
+// shared before others is unshared, the ones after it keep the IDs the run
+// gave them, which their place no longer says.
+func TestAddressesAreTheRunsIDs(t *testing.T) {
+	list := origins.New(origins.WithOrigins(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:3000"})))
+	gone := list.Append(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:4000"}))
+	list.Append(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:5000"}))
+	if _, err := list.Remove(gone.ID()); err != nil {
+		t.Fatal(err)
 	}
-	for i, o := range origins.New(origins.WithOrigins(listed...)).All() {
-		if got, want := address("https://t.example/", i, o.URL().String()), "https://t.example/?"+o.ID(); got != want {
-			t.Errorf("address of %s = %q, want the run's %q", o.URL(), got, want)
-		}
+	list.Append(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:6000"}))
+	saved := cache.New(cache.WithDir(t.TempDir()), cache.WithOrigins(list), cache.WithToken(`{"token":{}}`), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "t.example"}))
+	saved.Save()
+	file, err := os.ReadFile(saved.Path(list))
+	if err != nil {
+		t.Fatal(err)
 	}
+	var want []string
+	for _, o := range list.All() {
+		want = append(want, "https://t.example/?"+o.ID())
+	}
+	if got := Addresses(Run{Env: envFile(string(file))}); !slices.Equal(got, want) {
+		t.Errorf("Addresses = %q, want the run's own %q", got, want)
+	}
+}
+
+// address is origin i's address under base, its ID worked out from its place,
+// as -l does for a file with no TUNNELD_ORIGIN_IDS.
+func address(base string, i int, raw string) string {
+	u, _ := url.Parse(raw)
+	o := origins.NewOrigin(u)
+	o.Index = i
+	return base + "?" + o.ID()
 }

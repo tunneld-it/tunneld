@@ -54,7 +54,7 @@ func run() tool.RunFunc[In, types.Sessions] {
 		all := c.All()
 		for _, o := range all {
 			if o.Scheme == in.Scheme {
-				out.Sessions = append(out.Sessions, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(out.Machine.Tunnel, o, len(all))})
+				out.Sessions = append(out.Sessions, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(out.Machine.Tunnel, o)})
 			}
 		}
 		c.Logged(ctx, "terminal_sessions", "ok", start)

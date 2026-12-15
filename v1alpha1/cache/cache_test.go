@@ -541,7 +541,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 		"PWD":                        "/work/project",
 		"TUNNELD_LOG":                "debug",
 		"TUNNELD_PROVIDER":           "tunneld.to",
-		"TUNNELD_MULTIVIEW":          "true",
+		"TUNNELD_QR":                 "true",
 		"TUNNELD_IDENTITY_PROVIDERS": "github",
 		"TUNNELD_EMPTY":              "",
 	}), cache.WithLog(discard()))
@@ -559,7 +559,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 		"TUNNELD_ORIGINS='http://localhost:3000'",
 		"TUNNELD_LOG='debug'",
 		"TUNNELD_PROVIDER='tunneld.to'",
-		"TUNNELD_MULTIVIEW='true'",
+		"TUNNELD_QR='true'",
 		"TUNNELD_IDENTITY_PROVIDERS='github'",
 	} {
 		if !strings.Contains(got, want) {

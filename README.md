@@ -14,7 +14,7 @@ npx tunneld
 ```
 
 <!-- TODO(#180): a screen recording goes here: the frame coming up in a tab,
-     the wheel, ^K r and a phone reading it, a panel with two tiles. -->
+     the wheel, ^K r and a phone reading it. -->
 
 ## Try it
 
@@ -26,7 +26,7 @@ npx tunneld :3000
 
 ```
 tunneld v0.0.68 (built go1.26.5, cache 99053a798931fe97)
-https://0t8qsb6pq3.tunneld.domain/
+https://0t8qsb6pq3.tunneld.domain/?2877e093
   -> http://localhost:3000
 Press Ctrl+C to stop the tunnel...
 ```
@@ -109,16 +109,15 @@ web, so you, your phone, and anyone you send the address to type into one
 session.
 
 ```
-╭─ exec:///usr/local/bin/claude ─────────────────────────────────── https://0t8qsb6pq3.tunneld.domain/ ╮
+╭─ exec:///usr/local/bin/claude ────────────────────────── https://0t8qsb6pq3.tunneld.domain/?2cc205ec ╮
 │ >                                                                                                    │
 │                                                                                                      │
 ╰─ ^K  commands ─ tunneld v0.0.68 (built go1.26.5) ───────────────────── my-laptop (2 viewers) [102×2] ╯
 ```
 
-**Several origins** (`npx tunneld :3000 bash`): the address opens a panel with
-one tile per origin, the app in one and the shell's terminal in the other. Each
-tile also has an address of its own, a short ID after a `?` (`?2877e093`),
-for sending just that one.
+**Several origins** (`npx tunneld :3000 bash`): one address each, a short ID
+after a `?` (`?2877e093`), the app's and the shell's terminal's, for sending
+just that one.
 
 **A phone:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> then <kbd>r</kbd> in any frame
 and the address shows up as a QR code. Point the camera at it.
@@ -157,12 +156,10 @@ default. Each one after it answers on a bare `?n`, where `n` is its position:
 npx tunneld :3000 :4000
 ```
 
-A browser sticks with the origin it landed on, so a frontend on `:3000` and
-its API on `:4000` both work behind a single address. To get back to the first
-one, use its own address rather than a bare `/`.
-
-A WebSocket that names no origin goes to the first, so list first a dev server
-that opens its own (live reload, say):
+Each origin answers on its own address, the `?<id>` tunneld prints for it,
+and anything that names none, a WebSocket included, goes to the first. So list
+first the app a bare address should open, and a dev server that opens its own
+sockets (live reload, say):
 
 ```sh
 npx tunneld :5173 :4000
@@ -211,7 +208,6 @@ flag has a `TUNNELD_*` environment variable, and the flag wins.
 | Flag | Variable | |
 | --- | --- | --- |
 | `--no-cache` | `TUNNELD_NO_CACHE` | A fresh address every run. |
-| `--multiview=false` | `TUNNELD_MULTIVIEW` | No panel; each origin keeps only its own `?n` address. |
 | `--qr` | `TUNNELD_QR` | Print your address as a QR code too, and open no tab. Scan it with your phone. |
 | `-s` | `TUNNELD_SILENT` | Print only your address, once the tunnel is up, for a script: `read -r url < <(tunneld -s :3000)`. |
 | `-d` | `TUNNELD_DETACH` | Run in the background and give the prompt back once the address is out. See [In the background](#in-the-background). |
@@ -352,6 +348,7 @@ And the rest of what tunneld requires directly:
 | [`github.com/google/uuid`](https://github.com/google/uuid) | A tunnel's id, as cloudflared's types carry it. |
 | [`golang.org/x/net`](https://pkg.go.dev/golang.org/x/net) | The proxy settings preflight reads from the environment, and the header names `origin_add` accepts. |
 | [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text) | A password normalized before it is compared. |
+| [`mvdan.cc/sh/v3`](https://github.com/mvdan/sh) | A program written as one line read as bash reads it, and anything a shell would act on refused: no shell runs it. |
 
 And Go itself. The license notices for the Go standard library and for every
 module a release binary links are in `THIRD_PARTY_LICENSES`, attached to each

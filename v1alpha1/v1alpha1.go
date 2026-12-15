@@ -138,9 +138,8 @@ type Console = console.Console
 // Display is display.Display.
 type Display = display.Display
 
-// WithDisplay replaces what serves the tunnel's bare address and opens it
-// once the tunnel is live. The default is display.New(): the panel from
-// multiview.html, and the host's browser launched as-is.
+// WithDisplay replaces what opens the tunnel's address once the tunnel is
+// live. The default is display.New(): the host's browser launched as-is.
 func WithDisplay(display Display) Option {
 	return func(b *BuilderImpl) { b.display = display }
 }
@@ -267,13 +266,8 @@ var (
 //
 // Two tiers, two calls: the defaults go first, in the same vocabulary a caller
 // uses to override them, and the caller's options after so a later one wins.
-// Of the flag seeds, only the booleans need seeding here — their defaults are
-// on, and a bool field cannot express "unset" separately from "off". Setting
-// them here rather than at the flag binding keeps one rule for every knob: a
-// flag's default is always the field it binds over, so WithMultiview(false) is
-// honoured exactly like every other seed.
 //
-// WithOpen is the exception, and is not seeded: whether to open a browser is
+// WithOpen is not seeded: whether to open a browser is
 // derived per run rather than defaulted, so "unset" is the state that matters
 // and its field is a pointer for exactly that reason.
 func New(opts ...Option) *BuilderImpl {
@@ -287,7 +281,6 @@ func New(opts ...Option) *BuilderImpl {
 	// it: which cache a run uses is only settled in Command.
 	b := &BuilderImpl{log: log}
 	b = v1.Apply(b,
-		WithMultiview(v1.DefaultMultiview),
 		WithAuth(auth.New(auth.WithSecret(b.secret), auth.WithAuthorizationServer(b.authorizationServer), auth.WithLog(log.Logger()))),
 		WithRun(run.New()),
 		WithTunnelFactory(func(ctx context.Context, token string, opts ...tunnel.Option) Tunnel {
@@ -318,11 +311,10 @@ func New(opts ...Option) *BuilderImpl {
 // flag over the field it defaults from, so an argv value simply overwrites
 // the seed and there is no second copy of the configuration to keep in sync.
 type BuilderImpl struct {
-	name      string
-	origins   []string
-	logLevel  string
-	multiview bool
-	noCache   bool
+	name     string
+	origins  []string
+	logLevel string
+	noCache  bool
 
 	// open is what WithOpen wrote, and nil is nobody having written anything.
 	// A pointer because the three states are real: open, do not open, and

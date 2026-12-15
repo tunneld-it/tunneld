@@ -37,13 +37,13 @@ func TestNewIsUnconfigured(t *testing.T) {
 }
 
 // TestCallerOptionBeatsDefault pins the two tiers in New: the defaults are
-// applied first and the caller's options after, so WithMultiview(false) is not
-// overwritten by the seeded DefaultMultiview. Swapping the two Apply calls in New
+// applied first and the caller's options after, so WithDisplay is not
+// overwritten by the seeded display.New(). Swapping the two Apply calls in New
 // fails this.
 func TestCallerOptionBeatsDefault(t *testing.T) {
-	b := New(WithOrigin("http://localhost:3000"), WithMultiview(false))
-	if got := b.Command().Flags().Lookup("multiview").DefValue; got != "false" {
-		t.Errorf("--multiview default = %q, want %q (WithMultiview(false) lost to the default)", got, "false")
+	mine := display.New()
+	if b := New(WithOrigin("http://localhost:3000"), WithDisplay(mine)); b.display != mine {
+		t.Error("New(WithDisplay(mine)).display is the seeded default, want mine")
 	}
 }
 

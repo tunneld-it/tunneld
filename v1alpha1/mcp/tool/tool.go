@@ -143,6 +143,25 @@ func (c Context) Terminal(ctx context.Context, tool, url string, start time.Time
 	return term, nil
 }
 
+// Changed is what a tool does once it has changed the run's origins: the
+// run's file saved, for -l, every served origin told its address again, a
+// program just started among them, and the machine answered.
+func (c Context) Changed() v1types.Machine {
+	if c.Cache != nil {
+		c.Cache.Save()
+	}
+	machine := c.Machine()
+	if c.Attached != nil && machine.Tunnel != "" && c.Origins != nil {
+		all := c.Origins.All()
+		public := make([]string, len(all))
+		for i, o := range all {
+			public[i] = Address(machine.Tunnel, o)
+		}
+		c.Attached.Announce(public)
+	}
+	return machine
+}
+
 // ChangesOrigins is nil when the caller may change the run's origins, else
 // why not, logged: the client that started this tunneld, over stdio, the
 // tunnel's secret, which opens every tool, or a token holding
@@ -212,15 +231,12 @@ func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time
 	c.Log.InfoContext(ctx, "mcp: call", "tool", tool, "sub", access.Sub, "actor", access.Actor, "ended", ended, "took", time.Since(start).Round(time.Millisecond))
 }
 
-// Address is origin's public address on tunnel, a run of n origins: the
-// bare address when there is one, ?<id> when there are more, as the run
-// prints them. Empty while the tunnel is not known.
-func Address(tunnel string, origin v1.Origin, n int) string {
+// Address is origin's public address on tunnel, named by its ?<id> as the
+// run prints it, the first's and a lone one's included. Empty while the
+// tunnel is not known.
+func Address(tunnel string, origin v1.Origin) string {
 	if tunnel == "" {
 		return ""
-	}
-	if n <= 1 {
-		return "https://" + tunnel + "/"
 	}
 	return "https://" + tunnel + "/?" + origin.ID()
 }

@@ -21,8 +21,8 @@ Deep-link by filename; line numbers will drift.
 | Version resolution + build banner              | [`v1alpha1/version.go`](./v1alpha1/version.go)                   |
 | Origins, their key, the options that build one, `Parse`, `Resolve` and `servedSchemes` | [`v1alpha1/origins/`](./v1alpha1/origins) |
 | Spec cache, one file per run (`Cache`)         | [`v1alpha1/cache/`](./v1alpha1/cache)                            |
-| Choosing a tab or a console, browser launch, multiview panel, framing headers, template (`Display`) | [`v1alpha1/display/`](./v1alpha1/display) |
-| Several origins behind one loopback address: `?<id>`, Referer, the sticky cookie, the page for an origin nothing answers on, and the MCP server `WithMcp` puts on the control path (`Router`) | [`v1alpha1/router/`](./v1alpha1/router) |
+| Choosing a tab or a console, browser launch, the QR code (`Display`) | [`v1alpha1/display/`](./v1alpha1/display) |
+| Several origins behind one loopback address: `?<id>` or the first, the page for an origin nothing answers on, and the MCP server `WithMcp` puts on the control path (`Router`) | [`v1alpha1/router/`](./v1alpha1/router) |
 | A run's tunnel from its spec to its end: the create request, the addresses and the map, the browser or the console, the save, the wait (`Run`) | [`v1alpha1/run/`](./v1alpha1/run) |
 | `Target`, `Targets`, `Server`, the terminal frame, `Terminal` (a session as an agent types into and reads it), and the `Attacher` implementation | [`v1alpha1/attach/`](./v1alpha1/attach) |
 | Docker provider of `Target` and `Targets`      | [`v1alpha1/attach/docker/`](./v1alpha1/attach/docker)            |
@@ -124,8 +124,8 @@ and each implementation's tunables alike, and a package with no tunables still
 takes the variadic so adding one changes no caller. An option is a plain
 function, so it can be applied anywhere a setter used to be called: `New`
 seeds its own defaults with the same `With*` options a caller passes —
-`WithMultiview(v1.DefaultMultiview)` goes through the same `v1.Apply` path as
-a caller's own `WithMultiview(false)`.
+`WithDisplay(display.New())` goes through the same `v1.Apply` path as a
+caller's own `WithDisplay`.
 
 **Command assembles once.** `Command` is guarded by `commandOnce` (see
 [`v1alpha1/v1alpha1.go`](./v1alpha1/v1alpha1.go)) and that is correctness, not
@@ -336,8 +336,9 @@ Easy to get wrong from the diff alone:
   the router's loopback address, a lone origin's run included — and every
   rule that picks an origin lives in
   [`v1alpha1/router`](./v1alpha1/router), with the panel in front of it
-  (#176). A WebSocket handshake that names no origin goes to the first, and
-  that is documented as the limit rather than guessed around. The router
+  (#176). The router reads a request's `?<id>` and nothing else: one that
+  names no origin, a WebSocket handshake included, goes to the first, with no
+  Referer, cookie or remembered path to guess from. The router
   lives until the tunnel's `Done`, not the run's
   context: the tunnel drains what the edge sent it for a grace period, and
   each of those requests comes through the router. `/_tunneld/` is tunneld's
@@ -354,42 +355,17 @@ Easy to get wrong from the diff alone:
   body; the marker because the page asks after the origin with a `HEAD` and
   has to tell tunneld's 503 from the app's own. Anything else stays the bare
   502 — something is listening — and nothing from the request is read into
-  either answer. The page reloads itself, so the multiview panel leaves it
-  alone: the panel retries a gateway's status, and 503 is not one, which is
-  what keeps two things from reloading one tile. The router never writes to
+  either answer. The page reloads itself. The router never writes to
   the console: it logs every failed dial at warn. `Router.Unanswered` dials
   the http origins once the tunnel is up, and the builder logs what it finds;
   showing either to the person who ran the command is the builder's, from one
   place, still to do (#209).
-- **The panel answers the tunnel's bare address, and every condition narrowing
-  that is load-bearing.** `Display.Panel` answers only path `/`,
-  an *empty* query, a top-level document, and no same-host referer. Drop the
-  path check and the panel swallows every `/app.js` an origin serves; loosen
-  the query check to "no routing index" and an OAuth callback at `/?code=…`
-  lands on a page of frames; drop the Sec-Fetch check and it draws itself
-  inside its own tiles; drop the referer check and a `fetch` from an origin
-  page gets HTML. See [`v1alpha1/display`](./v1alpha1/display).
-- **The framing-header removal must stay narrowed to the panel's own frames.**
-  The unframer drops `X-Frame-Options` and CSP's `frame-ancestors` so a tile
-  is not blank, and it runs only on a request the panel reads as a tile,
-  gated on `Sec-Fetch-Dest` being a frame *and* `Sec-Fetch-Site` being
-  `same-origin`. Widening either condition would strip a real protection from
-  top-level visits or hand another site the ability to frame somebody's
-  tunnel. Everything else in a policy is preserved directive by directive;
-  the scrub happens in `WriteHeader`, because headers are immutable after the
-  first write.
-- **The page's CSS is layout only.** Colour, type, borders and radius come
-  from Basecoat; the CDN build ships component classes without Tailwind's
-  utilities, so the rule of thumb is that a style earns its place only when no
-  class can supply it. Both CDN URLs carry a subresource-integrity digest —
-  recompute it (`openssl dgst -sha384 -binary <file> | openssl base64 -A`) when
-  bumping the version, or the page silently loses its stylesheet.
-- **The default origin is its `?<id>`, not a bare URL, whenever there is more
-  than one.** Routing falls back to the referring page and then to a sticky
-  cookie, so a plain address stops reaching the first origin once a browser
-  has visited another. Only an explicit ID clears a previous choice. A lone origin has nothing to
-  route between and keeps the plain URL — which is why `publicURL` takes the
-  origin count.
+- **Every address names its origin's `?<id>`**, the first's and a lone
+  origin's included: what is printed, opened, drawn for `--qr`, told to a
+  program and answered over MCP. The bare address is whichever origin is
+  first, which changes when one is shared or unshared; an ID does not. Only a
+  run with no origin has the plain URL — which is why `publicURL` takes the
+  list.
 - **A running tunnel splits its report across both streams**: each public
   address goes to stdout, one per line and nothing else, and the origin that
   address reaches goes to stderr beneath it, along with the banner and every
@@ -486,15 +462,16 @@ naming one from there is an import cycle.
 
 Two things there will bite if you change them without knowing why:
 
-- **The page builds its socket URL as `"/attach" + location.search`.** A
-  websocket handshake carries no `Referer`, so the router cannot route it as a
-  subresource, and one that names no origin goes to the first. Drop the
-  suffix and every container tile's socket reaches the first origin.
+- **The page builds its socket URL as `"/attach" + location.search`.** The
+  router routes by `?<id>` alone, and a socket that names no origin goes to
+  the first. Drop the suffix and every container tile's socket reaches that.
 - **`attach.AttacherImpl.Attach` serves an origin in place.** It records the
-  loopback address on the origins with `Serve`, so `Dialable()` stays the same
-  length and order as `All()`: place *n* in one is place *n* in the other for
-  the router, `publicURL`, the reported map and the multiview tiles, and the origin keeps
-  its scheme, which a token's scope is held against.
+  loopback address on the origins with `Serve`, by the origin's `Index`, so
+  `Dial(origin)` answers that address in place of its URI, and the origin
+  keeps its scheme, which a token's scope is held against. Nothing pairs two
+  lists by position: an origin `share` added can be removed by `unshare`, and
+  the rest keep their `Index`, their ID and their address. `Index` only
+  grows, a removed one's never reused.
 - **One attach per `Server`, not per page.** `attach.session` opens the target
   once, so a refresh is not an event the container can see. Every byte goes
   through a terminal emulator, and a viewer arriving late renders the screen —

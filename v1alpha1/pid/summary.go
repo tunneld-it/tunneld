@@ -39,47 +39,41 @@ func (s Style) dim(text string) string  { return s.paint("2", text) }
 func (s Style) cyan(text string) string { return s.paint("36", text) }
 
 // served is every origin run serves, in index order: those it was started
-// with, then those origin_add added; started is how many it was started
-// with, which are all the multiview panel frames.
-// address is the i-th origin's address under base, raw as the run recorded
-// it: base with the origin's ID, as the run computed it, as a bare parameter.
-func address(base string, i int, raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return base
+// with, then those origin_add or share added, with each one's ID. The IDs are the run's own, TUNNELD_ORIGIN_IDS; a file with none, or not one
+// for each origin, is from a run that removed none, whose IDs are worked out
+// from each origin's place.
+func served(run Run) (raws, ids []string) {
+	raws = append(split(run.Env["TUNNELD_ORIGINS"]), split(run.Env["TUNNELD_ADDED_ORIGINS"])...)
+	if ids = split(run.Env["TUNNELD_ORIGIN_IDS"]); len(ids) == len(raws) {
+		return raws, ids
 	}
-	o := origins.NewOrigin(u)
-	o.Index = i
-	return base + "?" + o.ID()
-}
-
-func served(run Run) (origins []string, started int) {
-	origins = split(run.Env["TUNNELD_ORIGINS"])
-	started = len(origins)
-	return append(origins, split(run.Env["TUNNELD_ADDED_ORIGINS"])...), started
+	ids = make([]string, len(raws))
+	for i, raw := range raws {
+		if u, err := url.Parse(raw); err == nil {
+			o := origins.NewOrigin(u)
+			o.Index = i
+			ids[i] = o.ID()
+		}
+	}
+	return raws, ids
 }
 
 // Addresses is what run is printed on stdout, one per line, the way a run
-// prints them: the panel's address when there is a panel, then each origin
-// it does not frame, otherwise one per origin, routed by its ?<id> when there
-// is more than one. None with no cached settings.
+// prints them: one per origin, each named by its ?<id>, and the bare address
+// for a run with none. None with no cached settings.
 func Addresses(run Run) []string {
 	host := run.Env[tunnel.HostnameEnv]
 	if host == "" {
 		return nil
 	}
 	base := "https://" + host + "/"
-	origins, started := served(run)
-	if len(origins) <= 1 {
+	origins, ids := served(run)
+	if len(origins) == 0 {
 		return []string{base}
 	}
-	var out []string
-	first := 0
-	if run.Env["TUNNELD_MULTIVIEW"] == "true" && started > 1 {
-		out, first = []string{base}, started
-	}
-	for i := first; i < len(origins); i++ {
-		out = append(out, address(base, i, origins[i]))
+	out := make([]string, len(origins))
+	for i := range origins {
+		out[i] = base + "?" + ids[i]
 	}
 	return out
 }
@@ -108,7 +102,7 @@ func Summary(w io.Writer, run Run, already bool, s Style) {
 		lines = append(lines, "  Your application is now available at the address above.", "")
 	} else {
 		base := "https://" + host + "/"
-		origins, started := served(run)
+		origins, ids := served(run)
 		columns := s.Columns
 		if columns <= 0 || columns > 78 {
 			columns = 78
@@ -116,22 +110,15 @@ func Summary(w io.Writer, run Run, already bool, s Style) {
 		lines = append(lines, prose(host, origins, columns, s)...)
 		lines = append(lines, "")
 		arrow := s.dim("→")
-		if len(origins) <= 1 {
-			first := ""
-			if len(origins) == 1 {
-				first = origins[0]
-			}
-			lines = append(lines, "  "+s.cyan(base)+"  "+arrow+" "+label(first))
+		if len(origins) == 0 {
+			lines = append(lines, "  "+s.cyan(base)+"  "+arrow+" "+label(""))
 		} else {
 			width := 0
-			for i, o := range origins {
-				width = max(width, len(address(base, i, o)))
-			}
-			if run.Env["TUNNELD_MULTIVIEW"] == "true" && started > 1 {
-				lines = append(lines, "  "+s.cyan(pad(base, width))+"  "+arrow+" multiview")
+			for _, id := range ids {
+				width = max(width, len(base+"?"+id))
 			}
 			for i, o := range origins {
-				lines = append(lines, "  "+s.cyan(pad(address(base, i, o), width))+"  "+arrow+" "+label(o))
+				lines = append(lines, "  "+s.cyan(pad(base+"?"+ids[i], width))+"  "+arrow+" "+label(o))
 			}
 		}
 		lines = append(lines, "")

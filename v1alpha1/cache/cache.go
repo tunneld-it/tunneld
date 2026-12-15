@@ -863,13 +863,16 @@ func (c *CacheImpl) renderFor(served bool) string {
 	// The origins as the run serves them now, in index order: those it was
 	// started with, then those origin_add added, which the key leaves out.
 	// -l lists both from here, and an added one never feeds a next run.
+	// Their IDs, in the same order, are the run's own: an origin's Index is
+	// not its place once one before it has been removed, so -l cannot work
+	// them out from the lists.
 	if c.origins != nil {
-		var started, added []string
+		var started, added, startedIDs, addedIDs []string
 		for _, origin := range c.origins.All() {
 			if origin.Added {
-				added = append(added, origin.URL().String())
+				added, addedIDs = append(added, origin.URL().String()), append(addedIDs, origin.ID())
 			} else {
-				started = append(started, origin.URL().String())
+				started, startedIDs = append(started, origin.URL().String()), append(startedIDs, origin.ID())
 			}
 		}
 		if tracking == nil {
@@ -877,6 +880,7 @@ func (c *CacheImpl) renderFor(served bool) string {
 		}
 		tracking[v1.OriginsEnv] = strings.Join(started, ",")
 		tracking["TUNNELD_ADDED_ORIGINS"] = strings.Join(added, ",")
+		tracking["TUNNELD_ORIGIN_IDS"] = strings.Join(append(startedIDs, addedIDs...), ",")
 	}
 	names := make([]string, 0, len(tracking))
 	for name, value := range tracking {

@@ -290,6 +290,48 @@ func TestATerminalOverMcp(t *testing.T) {
 	}
 }
 
+// TestAShellSharedAndUnsharedOverMcp drives share and unshare end to end: a
+// real /bin/sh shared, typed into at the id share answered, then unshared,
+// after which its address reaches no terminal and shared lists :3000 alone.
+func TestAShellSharedAndUnsharedOverMcp(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no /bin/sh")
+	}
+	list := origins.New(origins.WithOrigins(tooltest.Origins(t, "http://localhost:3000").All()...))
+	attached, err := attach.New(attach.WithTargets(shell.New())).Attach(t.Context(), list, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer func() { _ = attached.Close() }()
+	cs := connect(t, New(WithOrigins(list), WithAttached(attached)))
+
+	res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "share", Arguments: map[string]any{"exec": "/bin/sh"}})
+	if err != nil || res.IsError || list.Len() != 2 {
+		t.Fatalf("share = %+v, %v, %d origins", res, err, list.Len())
+	}
+	id := list.At(1).ID()
+	address := "https://0tabc.tunneld.domain/?" + id
+	res, err = cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "terminal_exec", Arguments: map[string]any{
+		"url": address, "command": "echo $((6*7))", "until": "(?m)^42$",
+	}})
+	if err != nil || res.IsError {
+		t.Fatalf("terminal_exec on the shared shell = %+v, %v", res, err)
+	}
+
+	res, err = cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "unshare", Arguments: map[string]any{"id": id}})
+	if err != nil || res.IsError || list.Len() != 1 {
+		t.Fatalf("unshare = %+v, %v, %d origins; want :3000 alone", res, err, list.Len())
+	}
+	res, err = cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "terminal_read", Arguments: map[string]any{"url": address}})
+	if err != nil || !res.IsError {
+		t.Errorf("terminal_read on the unshared shell = %+v, %v; want refused", res, err)
+	}
+	res, err = cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "shared", Arguments: map[string]any{}})
+	if raw, _ := json.Marshal(res.StructuredContent); err != nil || strings.Contains(string(raw), id) || !strings.Contains(string(raw), "localhost:3000") {
+		t.Errorf("shared after unshare = %s, %v; want :3000 alone", raw, err)
+	}
+}
+
 // TestAShellAddedOverMcp drives what an agent does on a run with no
 // terminal: origin_add a real /bin/sh, then type into it at the id it
 // answered, as terminal_exec does with any other.

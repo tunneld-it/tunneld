@@ -119,15 +119,15 @@ func TestTerminalSessions(t *testing.T) {
 }
 
 // TestTerminalSessionsAddresses pins the tunnel's hostname, as the run's .env
-// holds it, and each session's address from it: the bare address for a run
-// of one origin, its ?<id> for a run of more, as the run prints them.
+// holds it, and each session's address from it: its ?<id>, alone or among
+// others, as the run prints them.
 func TestTerminalSessionsAddresses(t *testing.T) {
 	tracked := cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}))
 	for name, tc := range map[string]struct {
 		origins []string
 		want    []string
 	}{
-		"one origin": {[]string{"exec:///bin/sh"}, []string{"https://0tabc.tunneld.domain/"}},
+		"one origin": {[]string{"exec:///bin/sh"}, []string{"https://0tabc.tunneld.domain/?{0}"}},
 		"several":    {[]string{"http://localhost:3000", "exec:///bin/sh", "exec:///usr/bin/k9s"}, []string{"https://0tabc.tunneld.domain/?{1}", "https://0tabc.tunneld.domain/?{2}"}},
 	} {
 		t.Run(name, func(t *testing.T) {

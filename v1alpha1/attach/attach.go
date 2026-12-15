@@ -8,8 +8,8 @@
 // tunneld becomes one on its behalf: a Server binds a loopback listener,
 // answers "/" with the xterm page and "/attach" with the Kubernetes
 // remotecommand stream protocol, and hands back a URL that is registered as an
-// origin like any other. Everything downstream — the bare ?n routing
-// parameter, the multiview panel, the reported map — then treats a container
+// origin like any other. Everything downstream — the bare ?<id> routing
+// parameter, the reported map — then treats a container
 // exactly the way it treats a local web server.
 //
 // It is an implementation subpackage and knows nothing about Docker except the
@@ -186,10 +186,10 @@ type Targets interface {
 	Scheme() v1.Scheme
 	Provider() v1.Provider
 	//
-	// args are the program's arguments, for a provider that runs one; a
-	// provider that attaches to something already running ignores them. They
-	// arrive off the origin's query, under v1.ArgKey, in the order written.
-	Open(ctx context.Context, ref string, args []string, log *slog.Logger) (Target, error)
+	// origin is what to open: its Ref, and for a provider that runs a
+	// program its Args, Dir and Env, which a provider that attaches to
+	// something already running ignores.
+	Open(ctx context.Context, origin v1.Origin, log *slog.Logger) (Target, error)
 }
 
 // answers is the key a provider is registered under and an origin is looked up
@@ -242,7 +242,7 @@ func CopyOutput(out, errw io.Writer, r io.Reader, tty bool) error {
 
 // Attacher stands a loopback server in for each origin that names something to
 // serve rather than an address to reach — a container, a local program — and
-// tells origins where with Serve, so their Dialable is what the tunnel dials.
+// tells origins where with Serve, so their Dial is what the tunnel dials.
 // What it returns shuts every server the attach started.
 type Attacher interface {
 	Attach(ctx context.Context, origins Servable, log v1.Logger) (Attached, error)
@@ -269,8 +269,8 @@ type Option = v1.Option[*AttacherImpl]
 // provider claims — attach://dockerd for a container, exec:// for a local program —
 // is served here, by a loopback attach server, and the origins are told its
 // address with Serve. The origin itself is unchanged, which is the whole
-// point: index n still means origin n for the bare ?n routing parameter, for
-// the addresses reported, for the map printed and for the multiview tiles, so
+// point: the origin keeps its ID for the bare ?<id> routing parameter, for the
+// addresses reported and for the map printed, so
 // a container is an origin like any other and nothing downstream learns a
 // second shape.
 type AttacherImpl struct {
@@ -389,7 +389,7 @@ func (b *AttacherImpl) Attach(ctx context.Context, origins Servable, log *slog.L
 
 		// The reference and the words after a program on the command line,
 		// as the origin carries them.
-		target, err := provider.Open(ctx, origin.Ref, origin.Args, log)
+		target, err := provider.Open(ctx, origin, log)
 		if err != nil {
 			_ = servers.Close()
 			return nil, err
@@ -483,6 +483,9 @@ type Attached interface {
 	// added. A program starts at once. It lasts as long as the run and
 	// does not count toward Exited.
 	Add(origin v1.Origin) (v1.Origin, error)
+	// Remove closes what Add served for origin, by its Index, ending its
+	// program or its attach; nothing for an origin it does not serve.
+	Remove(origin v1.Origin) error
 }
 
 // attached is every attach server an Attach call started, with the place in the
@@ -618,7 +621,7 @@ func (b *attached) Add(origin v1.Origin) (v1.Origin, error) {
 		return v1.Origin{}, fmt.Errorf("attach: nothing answers %s://%s, only %s",
 			u.Scheme, u.Host, strings.Join(b.attacher.answered(), ", "))
 	}
-	target, err := provider.Open(b.ctx, origin.Ref, origin.Args, b.log)
+	target, err := provider.Open(b.ctx, origin, b.log)
 	if err != nil {
 		return v1.Origin{}, err
 	}
@@ -639,6 +642,24 @@ func (b *attached) Add(origin v1.Origin) (v1.Origin, error) {
 type attachedOrigin struct {
 	at  int
 	srv *Server
+}
+
+// Remove implements Attached.
+func (b *attached) Remove(origin v1.Origin) error {
+	b.mu.Lock()
+	var srv *Server
+	for i, o := range b.origins {
+		if o.at == origin.Index {
+			srv = o.srv
+			b.origins = slices.Delete(b.origins, i, i+1)
+			break
+		}
+	}
+	b.mu.Unlock()
+	if srv == nil {
+		return nil
+	}
+	return srv.Close()
 }
 
 // Close shuts every attach server down, and with it every container client
@@ -906,10 +927,10 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 	// The attach handler hands the request to ServeAttach, which owns the
 	// websocket upgrade and the v4.channel.k8s.io framing on it.
 	//
-	// embedded is the page being a tile in the multiview panel, which says so
-	// by the path it dials: the panel shows the provider's messages once, in
-	// its own bar, and a viewer drawing them again inside every tile repeats
-	// the same warning down the page. Both paths are the same socket in every
+	// embedded is the page being framed by another, a panel's tile, which
+	// says so by the path it dials: a panel shows the provider's messages
+	// once, in its own bar, and a viewer drawing them again inside every tile
+	// repeats the same warning down the page. Both paths are the same socket in every
 	// other respect, the Origin check included.
 	attach := func(w http.ResponseWriter, r *http.Request, embedded bool) {
 		// Refuse a handshake that came from somewhere else. A websocket is exempt
@@ -929,7 +950,7 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 		// served from, in all three shapes this origin is reached in: the public
 		// hostname through the tunnel (cloudflared forwards the inbound Host rather
 		// than rewriting it to the origin's), 127.0.0.1:port on a direct visit,
-		// and the public hostname again inside a multiview frame, whose document
+		// and the public hostname again inside a panel's frame, whose document
 		// is served from it.
 		//
 		// An absent Origin passes, deliberately. A browser always sends one on a

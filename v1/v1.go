@@ -249,12 +249,6 @@ const (
 	// unset. Read only when HooksAddrEnv opens the hooks' listener.
 	HooksDirEnv = "TUNNELD_HOOKS_DIR"
 
-	// MultiviewEnv names whether to serve the multiview panel — the mirror of
-	// --multiview, which beats it. Any value strconv.ParseBool accepts works.
-	// Turning it off hands the tunnel's bare address back to the default
-	// origin; every origin stays reachable on its own index either way.
-	MultiviewEnv = "TUNNELD_MULTIVIEW"
-
 	// QREnv names whether a run prints its address as a QR code on stderr
 	// once the tunnel is up — the mirror of --qr, which beats it. Any value
 	// strconv.ParseBool accepts works. stdout is untouched either way: it
@@ -375,22 +369,14 @@ const (
 	DockerProvider = origin.DockerProvider
 )
 
-// DefaultMultiview is whether the tunnel's own address answers with a panel
-// framing every origin. On, because the alternative for someone exposing three
-// services is three tabs and no way to see them together — and because with
-// several origins the bare address has no better meaning, every origin having
-// an index of its own.
-const DefaultMultiview = true
-
 // Origins is the local origins a run exposes, in order: the first is the
 // default and every one answers on a bare ?<id> routing parameter, its
 // Origin.ID.
 //
 // A type rather than a []*url.URL, because the list answers questions no
 // slice can: Key is what identifies this run's tunnel, and it is the name its
-// cached token is filed under; Dialable is
-// where each origin is dialed, a served one's address kept beside the origin
-// rather than in a second list. Len, At and All are the slice's own
+// cached token is filed under; Dial is where an origin is dialed, a served
+// one's address kept beside the origin rather than in a second list. Len, At and All are the slice's own
 // vocabulary, so a caller reads the list the way it would read a slice.
 type Origins interface {
 	// Len is how many origins this run exposes.
@@ -411,14 +397,18 @@ type Origins interface {
 	// were typed does not make a second tunnel, deduplicated so a repeat does
 	// not either. Stable across runs, and safe as a filename.
 	Key() string
-	// Dialable is the address the tunnel dials for each origin, in order:
-	// the loopback address tunneld serves it at, for a program or a
-	// container, else its URI. Each a copy.
-	Dialable() []*url.URL
+	// Dial is the address the tunnel dials for origin: the loopback address
+	// tunneld serves it at, for a program or a container, else its URI. A
+	// copy.
+	Dial(origin Origin) *url.URL
 	// Append adds origin while the run lasts, numbered next and marked
 	// Added, and answers it as added. Indexes only grow: none moves and none
-	// is reused.
+	// is reused, a removed one's included.
 	Append(origin Origin) Origin
+	// Remove takes the origin with id out of the run and answers it: one
+	// Append added, and only that. The others keep their Index, and so
+	// their ID and their address.
+	Remove(id string) (Origin, error)
 }
 
 // Origin, Scheme and Provider are the origin package's, aliased so a caller

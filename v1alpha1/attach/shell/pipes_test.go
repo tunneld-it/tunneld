@@ -17,6 +17,8 @@ import (
 	"time"
 
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
+
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // stdinFake is a program's stdin: what it was sent, and whether it was
@@ -316,7 +318,7 @@ func TestOpenWithoutATerminal(t *testing.T) {
 
 	var logged bytes.Buffer
 	targets := &TargetsImpl{open: noPTY, shimless: pipesOnly}
-	target, err := targets.Open(t.Context(), path, nil, slog.New(slog.NewTextHandler(&logged, nil)))
+	target, err := targets.Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.NewTextHandler(&logged, nil)))
 	if err != nil {
 		t.Fatalf("Open() = %v, want the program served over pipes", err)
 	}
@@ -350,7 +352,7 @@ func TestShellOverPipes(t *testing.T) {
 		t.Skip("Ctrl-C over pipes is a process-group signal, which Windows has none of")
 	}
 	targets := &TargetsImpl{open: noPTY, shimless: pipesOnly}
-	target, err := targets.Open(t.Context(), "sh", nil, slog.New(slog.DiscardHandler))
+	target, err := targets.Open(t.Context(), v1.Origin{Ref: "sh"}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -425,7 +427,7 @@ func TestBashOverPipes(t *testing.T) {
 		t.Skip("bash over pipes is a Unix sandbox's; the Windows path is TestOpenWithoutATerminal's")
 	}
 	targets := &TargetsImpl{open: noPTY, shimless: pipesOnly}
-	target, err := targets.Open(t.Context(), "bash", nil, slog.New(slog.DiscardHandler))
+	target, err := targets.Open(t.Context(), v1.Origin{Ref: "bash"}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Skipf("no bash here: %v", err)
 	}

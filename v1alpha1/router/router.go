@@ -3,14 +3,13 @@
 
 // Package router is what puts several origins behind one tunnel hostname: a
 // loopback server in front of them that decides, per request, which one it
-// reaches, with the multiview panel and the framing-header scrub in front of
-// that — and what a visitor is told when the one it reaches is not listening.
+// reaches — and what a visitor is told when the one it reaches is not listening.
 //
 // Every rule here is tunneld's convention and no tunnel's concern — the bare
-// ?<id> parameter the panel's tiles and the reported addresses carry, the
-// Referer a framed tile's assets follow, the cookie that keeps an address-bar
-// visit on the tile somebody picked. The tunnel is handed this server's address, one URL, and forwards a
-// hostname to it without knowing there is more than one thing behind it.
+// ?<id> parameter the panel's tiles and the reported addresses carry, and the
+// first origin for a request that names none. The tunnel is handed this
+// server's address, one URL, and forwards a hostname to it without knowing
+// there is more than one thing behind it.
 package router
 
 import (
@@ -52,11 +51,6 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/util/netutil"
 )
-
-// Cookie is the sticky-routing cookie an explicit top-level pick answers
-// with, so a parameter-less follow-up — an address-bar visit, a bookmark —
-// stays on the origin somebody chose.
-const Cookie = "tunneld-origin"
 
 // ControlPath is the prefix tunneld keeps for itself on the tunnel hostname:
 // a request under it is answered by the router's mux and never reaches an
@@ -108,9 +102,9 @@ var unreachableHTML string
 var unreachableTmpl = template.Must(template.New("unreachable").Parse(unreachableHTML))
 
 // Router puts several origins behind the one address a tunnel forwards to.
-// Every rule that picks an origin for a request — the bare ?<id> parameter, a
-// same-host Referer, the sticky cookie — is
-// tunneld's convention, so it is served here on a loopback listener rather
+// The rule that picks an origin for a request — its bare ?<id> parameter, else
+// the first — is tunneld's convention, so it is served here on a loopback
+// listener rather
 // than asked of the tunnel engine, which is handed one URL and knows nothing
 // of origins (#176).
 //
@@ -118,8 +112,7 @@ var unreachableTmpl = template.Must(template.New("unreachable").Parse(unreachabl
 // included, so tunneld's /_tunneld/ control path answers on every tunnel.
 // What it routes is the run's,
 // handed over in the options it takes, as Display's Open is: the origins,
-// which say where each is dialed and which one owns WebSockets, what the
-// display's Panel answered to put in front, and the run's logger.
+// which say where each is dialed, and the run's logger.
 //
 // Unanswered dials each http and https origin once and says which indexes
 // nothing answered on, so the run can report that the address is up and the
@@ -147,10 +140,6 @@ type RouterImpl struct {
 	// origins is what a request can reach, in the order the operator gave
 	// them: index n is origin n, dialed at its Dialable address.
 	origins v1.Origins
-	// wrap wraps the routing handler: the display's panel and its framing
-	// scrub, which answer or reshape a request before any origin is chosen.
-	// Nil is nothing in front.
-	wrap func(http.Handler) http.Handler
 	// requests is the request log, nil for none: see WithRequestLog.
 	requests *requests
 	log      v1.Logger
@@ -231,12 +220,6 @@ func New(opts ...Option) *RouterImpl {
 // WithOrigins sets the origins to route between, in the operator's order.
 func WithOrigins(origins v1.Origins) Option {
 	return func(r *RouterImpl) { r.origins = origins }
-}
-
-// WithWrap sets what wraps the routing handler — the display's Panel — or
-// nothing, when nil.
-func WithWrap(wrap func(http.Handler) http.Handler) Option {
-	return func(r *RouterImpl) { r.wrap = wrap }
 }
 
 // WithMcp puts m's Handler at ControlPath+"mcp" on the router's mux, behind
@@ -433,10 +416,9 @@ func WithLog(log v1.Logger) Option {
 	}
 }
 
-// Origins and Wrap read back what the options set, for a caller standing in
-// for a router that wants to see what it was handed without standing one up.
-func (r *RouterImpl) Origins() v1.Origins                   { return r.origins }
-func (r *RouterImpl) Wrap() func(http.Handler) http.Handler { return r.wrap }
+// Origins reads back what WithOrigins set, for a caller standing in for a
+// router that wants to see what it was handed without standing one up.
+func (r *RouterImpl) Origins() v1.Origins { return r.origins }
 
 // Unanswered dials each http and https origin in origins once and answers
 // with the index of every one nothing answered on — nothing listening, no
@@ -510,7 +492,7 @@ func (r *RouterImpl) Unanswered(ctx context.Context, origins v1.Origins) []int {
 func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error) {
 	route := *r
 	v1.Apply(&route, opts...)
-	origins, front, log := route.origins, route.wrap, route.log
+	origins, log := route.origins, route.log
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("router: listen: %w", err)
@@ -527,10 +509,7 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 		http.Error(w, "tunneld: nothing is exposed here yet", http.StatusServiceUnavailable)
 	})
 	if origins != nil {
-		site = redirect(origins, logged(route.requests, route.proxy(site)))
-		if front != nil && origins.Len() > 0 {
-			site = front(site)
-		}
+		site = logged(route.requests, route.proxy(site))
 	}
 	route.env.mu.Lock()
 	gate := route.env.auth
@@ -629,7 +608,7 @@ func (r *RouterImpl) status(next http.Handler) http.Handler {
 		if r.origins != nil {
 			all := r.origins.All()
 			for _, o := range all {
-				out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(machine.Tunnel, o, len(all))})
+				out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(machine.Tunnel, o)})
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")
@@ -988,21 +967,12 @@ func (r *RouterImpl) Cancel() {
 // — status, headers, body untouched — and dialing https origins without
 // verifying them, the way the tunnel engine dials an origin it is handed.
 //
-// With more than one origin the origin is resolved as: a bare query parameter
-// naming an origin's ID (?3f9a01c2, empty value, dropped from the forwarded
-// query), else — for a WebSocket handshake — the first origin, else a
-// same-host Referer carrying one (an iframe's or page's subresources follow
-// their document URL — per-tab, no shared state), else a same-host Referer
-// naming a subresource this router already routed (see remembered: a
-// stylesheet's font, a script's import), else the sticky Cookie, else the
-// first origin. A handshake carries no Referer and no per-tab signal, so one
-// that names no origin goes to the first rather than following a guess; a
-// page that opens its sockets with its own ?<id>, as every terminal tile
-// does, is unaffected. An explicit parameter on a top-level navigation
-// answers with the sticky cookie so parameter-less follow-ups stay on the
-// same origin — an iframe's pick does not, or side-by-side iframes would
-// fight over the shared jar. A bare parameter naming no origin is the
-// application's own, and a single origin skips all of it.
+// A request goes to the origin its bare query parameter names by ID
+// (?3f9a01c2, empty value, dropped from the forwarded query, a lone origin's
+// too), and anything else, a WebSocket handshake included, to the first.
+// Nothing else is followed: no Referer, no cookie, no memory of a page, so
+// an address that names no origin always reaches the same one. A bare
+// parameter naming no origin is the application's own.
 //
 // The inbound Host is kept: an origin may key on it, and the stdlib default
 // would rewrite it to the origin's own host.
@@ -1014,20 +984,18 @@ func (r *RouterImpl) Cancel() {
 func (r *RouterImpl) proxy(empty http.Handler) http.Handler {
 	// Bound here: below, r is a request.
 	origins, log, provider := r.origins, r.log, r.origin
-	// The origins as they stand, taken again when one is added: the list
-	// only grows, so a request picked against one snapshot routes the same
-	// against the next.
-	var mu sync.Mutex
-	dialed, all := origins.Dialable(), origins.All()
+	// The origins as they stand when a request arrives, each beside where it
+	// is dialed: one can be added or removed while the run lasts, so a
+	// request is routed against the list as it is then, and carries the
+	// origin it was routed to from there.
 	current := func() ([]*url.URL, []v1.Origin) {
-		mu.Lock()
-		defer mu.Unlock()
-		if len(all) != origins.Len() {
-			dialed, all = origins.Dialable(), origins.All()
+		all := origins.All()
+		dialed := make([]*url.URL, len(all))
+		for i, o := range all {
+			dialed[i] = origins.Dial(o)
 		}
 		return dialed, all
 	}
-	paths := &remembered{origin: map[string]int{}}
 	// index is the origin a request was routed to, found in the list by the
 	// host it was sent to rather than read off the request; -1 for none.
 	index := func(host string) int {
@@ -1041,20 +1009,21 @@ func (r *RouterImpl) proxy(empty http.Handler) http.Handler {
 	}
 	// pick is the origin a request goes to, by the rules above, and the
 	// query to forward with the routing segments dropped.
-	pick := func(in *http.Request) routed {
+	pick := func(in *http.Request) (routed, bool) {
 		dialed, all := current()
-		if len(dialed) == 1 {
-			return routed{query: in.URL.RawQuery}
+		if len(all) == 0 {
+			return routed{}, false
 		}
 		// A segment naming an origin's ID is the routing directive: valued
 		// ones ("x=1") carry '=' and name none. The first wins; every
-		// routing segment is dropped from the forward.
-		ix, explicit := 0, false
+		// routing segment is dropped from the forward, a lone origin's too,
+		// since every address names its origin.
+		ix, picked := 0, false
 		kept := make([]string, 0, 4)
 		for seg := range strings.SplitSeq(in.URL.RawQuery, "&") {
 			if n, ok := named(all, seg); ok {
-				if !explicit {
-					ix, explicit = n, true
+				if !picked {
+					ix, picked = n, true
 				}
 				continue
 			}
@@ -1062,57 +1031,16 @@ func (r *RouterImpl) proxy(empty http.Handler) http.Handler {
 				kept = append(kept, seg)
 			}
 		}
-		upgrade := in.Header.Get("Upgrade") != ""
-		// followed is whether the pick came from the request's own
-		// signals — its index, or a Referer that names one, directly
-		// or through a path already routed — which is what a path is
-		// remembered for. A cookie or the default is a guess, and a
-		// guess remembered would outlive being wrong.
-		followed := explicit
-		if !explicit {
-			switch n, ok := refererIndex(in, all); {
-			case upgrade:
-				// A handshake carries no Referer and no per-tab signal
-				// of any kind: one that names no origin goes to the
-				// first.
-				ix = 0
-			case ok:
-				ix, followed = n, true
-			default:
-				if n, ok := paths.of(in); ok {
-					ix, followed = n, true
-					break
-				}
-				if cookie, err := in.Cookie(Cookie); err == nil {
-					if n, ok := named(all, cookie.Value); ok {
-						ix = n
-					}
-				}
-			}
-		}
-		if ix < 0 || ix >= len(dialed) {
-			ix = 0
-		}
-		if followed {
-			paths.keep(in, ix)
-		}
-		return routed{ix: ix, query: strings.Join(kept, "&"), explicit: explicit}
+		return routed{origin: all[ix], dial: dialed[ix], several: len(all) > 1, query: strings.Join(kept, "&")}, true
 	}
 	rp := &httputil.ReverseProxy{
 		Transport: transport(),
 		Rewrite: func(r *httputil.ProxyRequest) {
 			to, _ := r.In.Context().Value(routedKey{}).(routed)
-			dialed, all := current()
-			origin := dialed[to.ix]
+			origin := to.dial
 			r.Out.URL.RawQuery = to.query
-			if len(dialed) > 1 {
-				if to.explicit && navigation(r.In) {
-					// ModifyResponse below answers an explicit top-level pick
-					// with the sticky cookie; the outbound context carries the
-					// origin's ID over.
-					r.Out = r.Out.WithContext(context.WithValue(r.Out.Context(), stickyKey{}, all[to.ix].ID()))
-				}
-				log.Debug("routing to origin", "origin", all[to.ix].ID(), "url", r.In.URL.String())
+			if to.several {
+				log.Debug("routing to origin", "origin", to.origin.ID(), "url", r.In.URL.String())
 			}
 			// Scheme and host only: an origin typed with a path is reached at
 			// its root, the way the tunnel engine reached it.
@@ -1152,13 +1080,13 @@ func (r *RouterImpl) proxy(empty http.Handler) http.Handler {
 			}
 			// The origin's own headers, in place of any the visitor sent
 			// under those names: a visitor cannot choose what it is sent.
-			for name, values := range all[to.ix].Headers {
+			for name, values := range to.origin.Headers {
 				r.Out.Header[name] = slices.Clone(values)
 			}
 			// An origin added on a public name while the run lasts is dialed
 			// only at a public address: a name that resolves onto this
 			// machine or its network would reach what nobody added.
-			if all[to.ix].Added && !local {
+			if to.origin.Added && !local {
 				r.Out = r.Out.WithContext(context.WithValue(r.Out.Context(), publicKey{}, true))
 			}
 		},
@@ -1256,31 +1184,19 @@ func (r *RouterImpl) proxy(empty http.Handler) http.Handler {
 			w.WriteHeader(http.StatusServiceUnavailable)
 			_, _ = fmt.Fprintf(w, "nothing is running on %s yet: start a process on it, or ask whoever shared this address to\n", where)
 		},
-		// Two jobs on the way back. A response the origin said nothing about
-		// caching goes out no-store (#179). And with several origins, an
-		// explicit top-level pick is answered with the sticky cookie; Rewrite
-		// put the origin's ID on the outbound context for it, and only then.
-		ModifyResponse: func(resp *http.Response) error {
-			if id, ok := resp.Request.Context().Value(stickyKey{}).(string); ok {
-				cookie := &http.Cookie{Name: Cookie, Value: id, Path: "/"}
-				resp.Header.Add("Set-Cookie", cookie.String())
-			}
-			return nil
-		},
 		ErrorLog: slog.NewLogLogger(log.Handler(), slog.LevelDebug),
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origins.Len() == 0 {
+		to, ok := pick(r)
+		if !ok {
 			empty.ServeHTTP(w, r)
 			return
 		}
-		to := pick(r)
 		if picked, ok := r.Context().Value(pickedKey{}).(*int); ok {
-			*picked = to.ix
+			*picked = to.origin.Index
 		}
 		if access, ok := auth.AccessOf(r.Context()); ok {
-			_, all := current()
-			if scope := auth.Scope(all[to.ix].Scheme); !access.Has(scope) {
+			if scope := auth.Scope(to.origin.Scheme); !access.Has(scope) {
 				auth.InsufficientScope(w, r, scope)
 				return
 			}
@@ -1289,12 +1205,13 @@ func (r *RouterImpl) proxy(empty http.Handler) http.Handler {
 	})
 }
 
-// routed is where proxy sends a request: the origin's index, the query
-// forwarded, and whether the request named the index itself.
+// routed is where proxy sends a request: the origin and where it is dialed,
+// whether the run had several to pick between, and the query forwarded.
 type routed struct {
-	ix       int
-	query    string
-	explicit bool
+	origin  v1.Origin
+	dial    *url.URL
+	several bool
+	query   string
 }
 
 type routedKey struct{}
@@ -1302,123 +1219,6 @@ type routedKey struct{}
 // publicKey marks an outbound request whose origin may be dialed only at a
 // public address.
 type publicKey struct{}
-
-// redirect canonicalizes referer-routed navigations onto an explicit ?<id> URL,
-// defending referer routing against decay: a GET/HEAD document or iframe
-// navigation with no routing parameter of its own but a same-host referer
-// that carries one (a link click inside a routed page) is answered 307 to the
-// same URL plus that parameter. The new document's URL then re-pins the
-// origin, so its own subresources — whose Referer is the new URL — keep
-// routing instead of falling back to the default. A single origin passes
-// everything through.
-func redirect(origins v1.Origins, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if origins.Len() < 2 {
-			next.ServeHTTP(w, r)
-			return
-		}
-		dest := r.Header.Get("Sec-Fetch-Dest")
-		if (r.Method == http.MethodGet || r.Method == http.MethodHead) &&
-			(dest == "document" || dest == "iframe" || dest == "frame") {
-			all := origins.All()
-			if _, explicit := bareIndex(r.URL.RawQuery, all); !explicit {
-				// A path opening "//" (or "/\", which browsers normalize to
-				// it) would echo into Location as a scheme-relative absolute
-				// URL — an open redirect off the tunnel host. Those
-				// navigations proxy un-canonicalized.
-				if ix, ok := refererIndex(r, all); ok &&
-					!strings.HasPrefix(r.URL.Path, "//") && !strings.HasPrefix(r.URL.Path, "/\\") {
-					u := *r.URL
-					if u.RawQuery != "" {
-						u.RawQuery += "&"
-					}
-					u.RawQuery += all[ix].ID()
-					http.Redirect(w, r, u.RequestURI(), http.StatusTemporaryRedirect)
-					return
-				}
-			}
-		}
-		next.ServeHTTP(w, r)
-	})
-}
-
-// remembered is the origin each subresource path was routed to, by the
-// request's own signals, so a request whose Referer is that subresource can
-// follow it there. A page's own subresources carry the page's URL as their
-// Referer and route by its ?<id>; what those subresources load in turn — a
-// font from a stylesheet, an @import, a module a script imports — carries the
-// subresource's URL instead, which has no ?<id>, and without this fell through
-// to the cookie or the first origin: a stylesheet served by the second origin
-// whose font was asked of the first.
-//
-// Only subresources, and never the root: every tile's document is "/", or a
-// page that redirect gives its own ?<id>, so a document's path names no origin.
-// Keyed by path alone; two origins serving the same path is the one case this
-// cannot tell apart, and the more recent routing wins. Bounded, since a run
-// may serve for weeks: past maxRemembered an arbitrary path is forgotten for
-// each one kept.
-type remembered struct {
-	mu     sync.Mutex
-	origin map[string]int
-}
-
-// maxRemembered bounds a router's remembered paths.
-var maxRemembered = 4096
-
-// keep remembers which origin r's path was routed to, if r is a subresource.
-func (p *remembered) keep(r *http.Request, ix int) {
-	switch r.Header.Get("Sec-Fetch-Dest") {
-	case "", "document", "iframe", "frame":
-		return
-	}
-	if r.URL.Path == "/" || r.Header.Get("Upgrade") != "" {
-		return
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if _, ok := p.origin[r.URL.Path]; !ok && len(p.origin) >= maxRemembered {
-		for path := range p.origin {
-			delete(p.origin, path)
-			break
-		}
-	}
-	p.origin[r.URL.Path] = ix
-}
-
-// of is the origin r's same-host Referer was routed to, when its Referer is a
-// path this router remembers.
-func (p *remembered) of(r *http.Request) (int, bool) {
-	ref, err := url.Parse(r.Header.Get("Referer"))
-	if err != nil || ref.Host != r.Host || ref.Path == "" {
-		return 0, false
-	}
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	ix, ok := p.origin[ref.Path]
-	return ix, ok
-}
-
-// refererIndex resolves the origin from a same-host Referer header: the
-// document URL of the page (or iframe) the request originates from, whose
-// query carries the bare ?<id> parameter. A cross-host referer never routes.
-func refererIndex(r *http.Request, all []v1.Origin) (int, bool) {
-	ref, err := url.Parse(r.Header.Get("Referer"))
-	if err != nil || ref.Host != r.Host {
-		return 0, false
-	}
-	return bareIndex(ref.RawQuery, all)
-}
-
-// bareIndex scans a raw query for the first segment naming an origin's ID —
-// the ?<id> routing directive — and answers that origin's place in all.
-func bareIndex(rawQuery string, all []v1.Origin) (int, bool) {
-	for seg := range strings.SplitSeq(rawQuery, "&") {
-		if n, ok := named(all, seg); ok {
-			return n, true
-		}
-	}
-	return 0, false
-}
 
 // named is the place in all of the origin whose ID is seg.
 func named(all []v1.Origin, seg string) (int, bool) {
@@ -1430,30 +1230,9 @@ func named(all []v1.Origin, seg string) (int, bool) {
 	return 0, false
 }
 
-// navigation reports whether a request is a top-level navigation — the only
-// kind whose explicit ?<id> pick may write the tab-wide sticky cookie.
-// Sec-Fetch-Dest names it outright in a modern browser; an absent header is
-// treated as one so a client that predates the header (curl, an old browser)
-// can still pin an origin. A WebSocket handshake is the exception that forces
-// the check: it carries no Sec-Fetch-Dest at all, so the absent case used to
-// catch every socket, letting whichever socket connected last re-pin every
-// later parameter-less request (cnuss/libtunnel#159). An upgrade is never a
-// navigation, whatever else it omits.
-func navigation(r *http.Request) bool {
-	if r.Header.Get("Upgrade") != "" {
-		return false
-	}
-	dest := r.Header.Get("Sec-Fetch-Dest")
-	return dest == "" || dest == "document"
-}
-
 // forwarding is the headers a proxy in front of the origins says where a
 // request came from and how, which Rewrite passes on as they arrived.
 var forwarding = []string{"Forwarded", "X-Forwarded-For", "X-Forwarded-Host", "X-Forwarded-Proto"}
-
-// stickyKey carries an explicit routing pick from Rewrite to ModifyResponse
-// on the outbound request context.
-type stickyKey struct{}
 
 // transport dials the origins, with TLS for an https one: without
 // verification for one on this machine, which presents whatever certificate

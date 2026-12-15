@@ -156,9 +156,9 @@ func (a *TargetImpl) attachShim(ctx context.Context, in io.Reader, out, errw io.
 	}
 	defer func() { _ = pg.Close() }()
 
-	args, env := a.marked(shimEnv(envutil.TerminalEnviron(), so, pagePath, dir))
+	args, env := a.marked(shimEnv(append(envutil.TerminalEnviron(), a.env...), so, pagePath, dir))
 	cmd := exec.CommandContext(ctx, a.path, args...)
-	cmd.Env = env
+	cmd.Env, cmd.Dir = env, a.workdir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = theirs, theirs, theirs
 	ownGroup(cmd)
 	err = cmd.Start()

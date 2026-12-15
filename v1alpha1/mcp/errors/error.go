@@ -54,6 +54,12 @@ func ErrOriginRemove(err error) (*sdk.CallToolResult, types.Origin, error) {
 	return r, types.Origin{Refusal: detail}, err
 }
 
+// ErrShare is err as share's, shared's or unshare's answer.
+func ErrShare(err error) (*sdk.CallToolResult, types.Shared, error) {
+	r, detail, err := answer(err)
+	return r, types.Shared{Refusal: detail}, err
+}
+
 // ErrRead is err as terminal_read's answer.
 func ErrRead(err error) (*sdk.CallToolResult, types.Read, error) {
 	r, detail, err := answer(err)
