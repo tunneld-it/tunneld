@@ -175,7 +175,9 @@ jobs:
       # 11 minutes on macOS Intel). Saved from main only, at the end, so a
       # pull request spends nothing uploading. The last fallback is what
       # setup-go saved, the same two directories under its own key, with the
-      # architecture in lower case.
+      # architecture in lower case. An entry restores only for the same paths
+      # in the same order, so they are listed as setup-go lists them, the
+      # module cache first.
       - name: go cache paths
         id: go-cache
         run: |
@@ -191,8 +193,8 @@ jobs:
         id: go-cache-restore
         with:
           path: |
-            ${{ steps.go-cache.outputs.build }}
             ${{ steps.go-cache.outputs.mod }}
+            ${{ steps.go-cache.outputs.build }}
           key: ${{ steps.go-cache.outputs.key }}
           restore-keys: |
             ${{ steps.go-cache.outputs.prefix }}
@@ -245,8 +247,8 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outputs.cache-hit != 'true'
         with:
           path: |
-            ${{ steps.go-cache.outputs.build }}
             ${{ steps.go-cache.outputs.mod }}
+            ${{ steps.go-cache.outputs.build }}
           key: ${{ steps.go-cache.outputs.key }}
 
   race:
