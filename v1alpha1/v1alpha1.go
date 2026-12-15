@@ -62,7 +62,7 @@ type Tunnel = tunnel.Tunnel
 // tunnel.New. What it is for is a run that must not reach the edge: a test
 // drives a fake tunnel through here, and an embedder with a tunnel of its own
 // can do the same.
-func WithTunnelFactory(make func(ctx context.Context, spec string, opts ...tunnel.Option) Tunnel) Option {
+func WithTunnelFactory(make func(ctx context.Context, token string, opts ...tunnel.Option) Tunnel) Option {
 	return func(b *BuilderImpl) { b.newTunnel = make }
 }
 
@@ -90,7 +90,7 @@ func WithPid(p Pid) Option {
 	return func(b *BuilderImpl) { b.pid = p }
 }
 
-// WithCache replaces where a tunnel's spec is kept between runs. The default
+// WithCache replaces where a tunnel's token is kept between runs. The default
 // is cache.New(), one file per tunnel under the user's cache directory.
 //
 // nil turns caching off, and is the state --no-cache leaves a run in: no
@@ -101,13 +101,13 @@ func WithCache(c Cache) Option {
 	return func(b *BuilderImpl) { b.cache = c }
 }
 
-// WithCacheDir caches specs in dir rather than under the user's cache
+// WithCacheDir caches tokens in dir rather than under the user's cache
 // directory — a mounted volume in a container, a temporary directory in a
 // test.
 //
 // A wrapper over WithCache rather than a field of its own, because the
 // directory belongs to the cache and New has already built one by the time a
-// caller's options run: the way to change where a spec lands is to hand over a
+// caller's options run: the way to change where a token lands is to hand over a
 // cache that puts it there. An embedder wanting more than the directory
 // reaches the same lever with cache.New and its own options.
 //
@@ -182,7 +182,7 @@ func WithHooks(h Hooks) Option {
 	return func(b *BuilderImpl) { b.hooks = h }
 }
 
-// Run is one run's tunnel, from its spec to its end: created from the spec,
+// Run is one run's tunnel, from its token to its end: created from the token,
 // brought up and put in front of everybody — the addresses, the map, the
 // attached origins told where they answer from, the browser or the console, the save, a waiting launcher handed back — and waited
 // on until the run is over. Everything the run settled before its first tunnel,
@@ -225,7 +225,7 @@ func (b *BuilderImpl) provider() string {
 	return cmp.Or(os.Getenv(v1.ProviderEnv), v1.DefaultProvider)
 }
 
-// WithRun replaces what takes a run's tunnel from its spec to its end. The
+// WithRun replaces what takes a run's tunnel from its token to its end. The
 // default is run.New().
 func WithRun(r Run) Option {
 	return func(b *BuilderImpl) { b.run = r }
@@ -287,8 +287,8 @@ func New(opts ...Option) *BuilderImpl {
 		WithMultiview(v1.DefaultMultiview),
 		WithAuth(auth.New(auth.WithSecret(b.secret), auth.WithAuthorizationServer(b.authorizationServer), auth.WithLog(log.Logger()))),
 		WithRun(run.New()),
-		WithTunnelFactory(func(ctx context.Context, spec string, opts ...tunnel.Option) Tunnel {
-			return tunnel.New(ctx, spec, opts...)
+		WithTunnelFactory(func(ctx context.Context, token string, opts ...tunnel.Option) Tunnel {
+			return tunnel.New(ctx, token, opts...)
 		}),
 		WithCache(cache.New()),
 		WithDisplay(display.New()),
@@ -363,7 +363,7 @@ type BuilderImpl struct {
 
 	// newTunnel is how a run's tunnels are made: tunnel.New, or what a test
 	// put there so a run never reaches the edge. See WithTunnelFactory.
-	newTunnel func(ctx context.Context, spec string, opts ...tunnel.Option) Tunnel
+	newTunnel func(ctx context.Context, token string, opts ...tunnel.Option) Tunnel
 
 	// The collaborators Command's RunE composes, each behind a contract
 	// declared above. Seeded by New; a test or a contributor swaps one with
@@ -403,7 +403,7 @@ type BuilderImpl struct {
 	// read by the default auth for the tunnel secret.
 	runCache Cache
 
-	// run takes each run's tunnel from its spec to its end.
+	// run takes each run's tunnel from its token to its end.
 	run Run
 
 	// Command assembles once; subsequent calls return the cached command.

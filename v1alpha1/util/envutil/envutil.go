@@ -13,7 +13,7 @@ import (
 
 // Environ is tunneld's environment for a program it starts, without the
 // tunnel's password, which a viewer at the program could try passwords
-// against offline, or the tunnel's spec, which holds its secret and its
+// against offline, or the tunnel's token, which holds its secret and its
 // identity's token; nor the hooks' address, which a tunneld it starts would try to bind again. Matched
 // without case, as Windows reads names. A program running as the same user
 // can still read tunneld's own from /proc/<pid>/environ.
@@ -24,7 +24,7 @@ func Environ() []string {
 // TerminalEnviron is Environ for a terminal tunneld serves, an exec:// one
 // and the program in it, which anyone reaching the page can read: without
 // any of tunneld's own TUNNELD_ or LIBTUNNEL_ names either, but
-// TUNNELD_ENV, which names the run's spec file for the program.
+// TUNNELD_ENV, which names the run's token file for the program.
 func TerminalEnviron() []string {
 	return without(hidesFromTerminal)
 }
@@ -54,7 +54,7 @@ func hides(name string) bool {
 // hidesFromTerminal is whether TerminalEnviron leaves name out.
 func hidesFromTerminal(name string) bool {
 	upper := strings.ToUpper(name)
-	return hides(name) || (strings.HasPrefix(upper, "TUNNELD_") || strings.HasPrefix(upper, "LIBTUNNEL_")) && upper != v1.SpecPathEnv
+	return hides(name) || (strings.HasPrefix(upper, "TUNNELD_") || strings.HasPrefix(upper, "LIBTUNNEL_")) && upper != v1.CacheFileEnv
 }
 
 // without is tunneld's environment less every name hide answers true for.

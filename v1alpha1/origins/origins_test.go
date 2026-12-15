@@ -36,7 +36,7 @@ func must(t *testing.T, raw string) *url.URL {
 
 // TestKeyIsTheSetAndWhereItRan pins what makes two runs the same tunnel: the
 // same origins in any order, from the same directory. It is the whole of why
-// this type exists — the cache files a spec under this name.
+// this type exists — the cache files a token under this name.
 func TestKeyIsTheSetAndWhereItRan(t *testing.T) {
 	const dir = "/work/project"
 	a, b := must(t, "http://localhost:3000"), must(t, "exec:///usr/bin/htop")
@@ -79,7 +79,7 @@ func TestKeyIsTheSetAndWhereItRan(t *testing.T) {
 }
 
 // TestNewSeedsTheWorkingDirectory pins that the default identity is where the
-// process is, so a run that configures nothing still files its spec per
+// process is, so a run that configures nothing still files its token per
 // project.
 func TestNewSeedsTheWorkingDirectory(t *testing.T) {
 	u := must(t, "http://localhost:3000")

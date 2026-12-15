@@ -3,7 +3,7 @@
 //
 // A type rather than a slice because of that key. Two runs are the same tunnel
 // when they serve the same origins from the same directory in the same agent
-// session, if any, and the spec cache
+// session, if any, and the token cache
 // files a tunnel under exactly that — so the question "are these two runs the
 // same tunnel" has one answer, computed here, rather than one per caller.
 package origins

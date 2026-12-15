@@ -74,7 +74,7 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 //     over the tunnel's own once the tunnel is up.
 //   - TunnelUp: its address answers, before anything is shown. Serving, if
 //     not said yet.
-//   - Shown: its addresses are out, its spec saved, its programs started. A
+//   - Shown: its addresses are out, its token saved, its programs started. A
 //     -d run is handed back to its launcher, its streams to its log; true
 //     when it was.
 //   - Hint: what stops the run, for the run to say once shown; "" when what

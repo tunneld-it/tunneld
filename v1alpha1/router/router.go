@@ -167,7 +167,7 @@ type RouterImpl struct {
 }
 
 // CacheKeyHeader is what every response under the ControlPath carries, a
-// refusal included: the run's cache key, the name of the file its spec is
+// refusal included: the run's cache key, the name of the file its token is
 // saved in, so a caller knows which run answered. Absent only when the cache
 // does not know its run yet.
 const CacheKeyHeader = "X-Cache-Key"
@@ -200,7 +200,7 @@ type routes struct {
 // and, once WithCache has been applied, whatever the cache's Handlers answer —
 // the default cache's being:
 //
-//	GET ControlPath+".env"   200 the run's cached spec, as the cache file's
+//	GET ControlPath+".env"   200 the run's cached token, as the cache file's
 //	                         TUNNELD_TOKEN line; 404 when nothing is cached
 func New(opts ...Option) *RouterImpl {
 	mux := http.NewServeMux()
@@ -262,7 +262,7 @@ func WithMcp(m mcp.Mcp) Option {
 
 // WithHooks puts h's HooksService (Hooks.Handler) at hooks.ServicePath on
 // the router's mux, behind the secret alone (see authorize): the provider
-// holding the spec calls it over the tunnel. The lifecycle hooks are never
+// holding the token calls it over the tunnel. The lifecycle hooks are never
 // here. The tunnel sends this path over HTTP/2 without TLS, so Exec's
 // two-way stream crosses it; over HTTP/1.1 Connect refuses one with a 505,
 // and Run is how a caller that can't stream its request runs a command.
@@ -576,7 +576,7 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 // publicMethods has (ping, login, logout, the sign-in's client document and
 // callback) is open; "Authorization: token <secret>", the running tunnel's
 // secret as the cache WithCache handed over holds it, base64-encoded (the
-// encoding the spec's own JSON gives it, so whoever holds the spec holds the
+// encoding the token's own JSON gives it, so whoever holds the token holds the
 // token), opens everything; then whatever authMethods asserts for the path
 // and method: a PATCH of .env carrying "Bearer <grant>", and on a tunnel set
 // to Single Sign-On a token the auth's Bearer admits for ControlPath+"mcp".

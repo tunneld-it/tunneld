@@ -479,7 +479,7 @@ func (r *runner) start(t *testing.T, args ...string) {
 	r.cmd = exec.Command(r.bin, args...)
 	r.cmd.Stdout, r.cmd.Stderr = r.stdout, r.stderr
 	// Cache nothing. A live run must not read the developer's real tunnel
-	// cache, which would replay a spec belonging to some other checkout, and
+	// cache, which would replay a token belonging to some other checkout, and
 	// must not write to it either, which would leave this test's tunnel behind
 	// in it. A directory of its own used to do that; the cache no longer takes
 	// one, and a run that caches nothing has nothing to leak either way.
@@ -612,7 +612,7 @@ func awaitBanner() func(t *testing.T, r *runner) {
 		t.Helper()
 		// The cache clause is part of the banner whenever the run has origins
 		// to key one by, which every example here does — it is what says which
-		// spec this run would replay.
+		// token this run would replay.
 		r.await(t, r.stderr, "waiting for the build banner on stderr",
 			regexp.MustCompile(`^tunneld \S+ \(built \S+(, cache [0-9a-f]{16})?\)$`))
 		r.await(t, r.stderr, "waiting for the opening log entry on stderr",

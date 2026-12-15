@@ -170,7 +170,7 @@ func TestList(t *testing.T) {
 
 // TestListJSON pins -l -s: one JSON array, [] for none, each run its pid and
 // key and what its settings and log give, origin_add's origins after its
-// own, never its spec.
+// own, never its token.
 func TestListJSON(t *testing.T) {
 	dir := t.TempDir()
 	env, log := filepath.Join(dir, "k.env"), filepath.Join(dir, "k.log")
@@ -191,7 +191,7 @@ func TestListJSON(t *testing.T) {
 		t.Errorf("ListJSON =\n%s\nwant\n%s", b.String(), want)
 	}
 	if strings.Contains(b.String(), "s3cret") {
-		t.Errorf("ListJSON carries the spec: %s", b.String())
+		t.Errorf("ListJSON carries the token: %s", b.String())
 	}
 	b.Reset()
 	if err := ListJSON(&b, nil); err != nil || b.String() != "[]\n" {

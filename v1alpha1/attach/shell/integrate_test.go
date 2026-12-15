@@ -76,9 +76,9 @@ func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
 	t.Setenv("TUNNELD_SHELL_FIXTURE", "rec")
 	t.Setenv(v1.ProviderEnv, "prov")
 	t.Setenv(tunnel.HostnameEnv, "host")
-	t.Setenv(v1.SpecPathEnv, "/spec.env")
+	t.Setenv(v1.CacheFileEnv, "/token.env")
 	const exportBack = "export TUNNELD_SHELL_FIXTURE=back TUNNELD_PROVIDER=back\n"
-	const script = `printf 'rec=%s prov=%s host=%s spec=%s unset=%s' "${TUNNELD_SHELL_FIXTURE-gone}" "${TUNNELD_PROVIDER-gone}" "${TUNNELD_HOSTNAME-gone}" "${TUNNELD_ENV-gone}" "${TUNNELD_UNSET-gone}"`
+	const script = `printf 'rec=%s prov=%s host=%s token=%s unset=%s' "${TUNNELD_SHELL_FIXTURE-gone}" "${TUNNELD_PROVIDER-gone}" "${TUNNELD_HOSTNAME-gone}" "${TUNNELD_ENV-gone}" "${TUNNELD_UNSET-gone}"`
 	for _, name := range []string{"bash", "zsh", "dash", "ksh"} {
 		t.Run(name, func(t *testing.T) {
 			path, err := exec.LookPath(name)
@@ -102,7 +102,7 @@ func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", name, err)
 			}
-			if got, want := string(out), "rec=gone prov=gone host=gone spec=/spec.env unset=gone"; got != want {
+			if got, want := string(out), "rec=gone prov=gone host=gone token=/token.env unset=gone"; got != want {
 				t.Errorf("%s once its startup files ran: %q, want %q; %s=%q", name, got, want, unsetEnv, value(env, unsetEnv))
 			}
 		})

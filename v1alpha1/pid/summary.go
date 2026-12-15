@@ -151,7 +151,7 @@ func List(w io.Writer, runs []Run) {
 }
 
 // listed is a run as -l -s prints it: Env is the path of its settings file,
-// never what it holds, since the spec is among them.
+// never what it holds, since the token is among them.
 type listed struct {
 	Pid       int      `json:"pid"`
 	Key       string   `json:"key"`

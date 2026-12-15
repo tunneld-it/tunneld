@@ -593,7 +593,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// Registered once the run is known to be one, and before the create request, so
 	// -k can end a run that is still coming up. Released last, after
 	// everything below has torn down: the file is gone only once the run is.
-	// Whether or not the spec is cached: --no-cache is about the hostname,
+	// Whether or not the token is cached: --no-cache is about the hostname,
 	// and a run that creates a fresh one is still a run -k should find. The
 	// same run already going is refused here, before anything is created.
 	if b.pid != nil {
@@ -621,26 +621,26 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// and the save below are one line each. A local rather than the field,
 	// so a run started with --no-cache does not leave an embedder's builder
 	// without a cache for the next one.
-	spec := b.cache
+	token := b.cache
 	switch {
-	case spec == nil:
-		spec = cache.None{}
+	case token == nil:
+		token = cache.None{}
 	case b.noCache:
 		// --no-cache is about the hostname, not the control path: an
-		// in-memory cache keeps the spec, the secret and .env for this run
+		// in-memory cache keeps the token, the secret and .env for this run
 		// and writes nothing, so a password still works.
-		spec = cache.New(cache.WithDir(""))
+		token = cache.New(cache.WithDir(""))
 	}
-	b.runCache = spec
+	b.runCache = token
 
-	// Every program the run starts learns where its spec file is, before
+	// Every program the run starts learns where its token file is, before
 	// Attach, which is where a program not held for Start starts. Unset when
 	// there is no file, so one inherited from a run this one was started
 	// under is not passed on as this run's.
-	if path := spec.Path(origins); path != "" {
-		_ = os.Setenv(v1.SpecPathEnv, path)
+	if path := token.Path(origins); path != "" {
+		_ = os.Setenv(v1.CacheFileEnv, path)
 	} else {
-		_ = os.Unsetenv(v1.SpecPathEnv)
+		_ = os.Unsetenv(v1.CacheFileEnv)
 	}
 	// Set below or by the run, once this run knows its origin.
 	_ = os.Unsetenv(v1.HTTPOriginEnv)
@@ -677,7 +677,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// of the places the password comes from, and the password has to be in
 	// place before a visitor can reach anything. The variable is registered
 	// with the cache so a PATCH to .env checks and applies it the same way.
-	loaded := spec.Load(cache.WithOrigins(origins), cache.WithLog(log), cache.WithAuth(b.auth),
+	loaded := token.Load(cache.WithOrigins(origins), cache.WithLog(log), cache.WithAuth(b.auth),
 		cache.WithMutable(v1.WWWAuthenticateEnv,
 			func(v string) error { _, err := auth.Parse(v); return err },
 			func(v string) { _ = b.auth.Set(v) }))
@@ -694,13 +694,13 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	value, set := os.LookupEnv(v1.WWWAuthenticateEnv)
 	_ = os.Unsetenv(v1.WWWAuthenticateEnv)
 	if !set {
-		value, set = spec.Mutable(v1.WWWAuthenticateEnv)
+		value, set = token.Mutable(v1.WWWAuthenticateEnv)
 	}
 	if set {
 		if err := b.auth.Set(value); err != nil {
 			return fmt.Errorf("%s: %w", v1.WWWAuthenticateEnv, err)
 		}
-		spec.SetMutable(v1.WWWAuthenticateEnv, value)
+		token.SetMutable(v1.WWWAuthenticateEnv, value)
 	}
 
 	// Compose output: with no frame to be drawn on the console, every origin's
@@ -718,7 +718,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		requested = dialed
 	}
 
-	// A cached run knows its hostname from the spec it resumes, so the
+	// A cached run knows its hostname from the token it resumes, so the
 	// programs it starts can start now, told the origin, rather than wait for
 	// the tunnel. An uncached one leaves them to the run, which starts them
 	// once the tunnel is up. After the password is unset, so none inherits it.
@@ -744,22 +744,22 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		router.WithOrigins(origins),
 		router.WithWrap(b.display.Panel(b.multiview, origins, log)),
 		router.WithRequestLog(stderr, requested),
-		// The run's cached spec on the control path: the cache keeps the
+		// The run's cached token on the control path: the cache keeps the
 		// origins it was loaded under, above, and saved under once the
 		// tunnel is up. The tunnel secret guards it, and a grant the cache
 		// issues may PATCH the password, from the provider's origin.
-		router.WithCache(spec),
+		router.WithCache(token),
 		router.WithAuth(b.auth),
 		router.WithOrigin(b.origin),
 		router.WithLog(log),
 		// HooksService over the tunnel, behind its secret, for the provider
-		// holding the spec; the lifecycle hooks stay on their own listener.
+		// holding the token; the lifecycle hooks stay on their own listener.
 		router.WithHooks(b.hooks),
 		router.WithMcp(mcp.New(
 			mcp.WithContext(ctx),
 			mcp.WithOrigins(origins),
 			mcp.WithAttached(attached),
-			mcp.WithCache(spec),
+			mcp.WithCache(token),
 			mcp.WithLog(log),
 			mcp.WithStdio(stage.Stdio()),
 			mcp.WithEnded(end),
@@ -780,14 +780,14 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	settled := make(chan v1.Origins, 1)
 	settled <- origins
 
-	// A spec becomes a tunnel, the tunnel comes up and is shown, and the run
+	// A token becomes a tunnel, the tunnel comes up and is shown, and the run
 	// waits on it — the run's, start to end. What was settled above is handed
 	// over with it, and so is everything a tunnel is shown through.
 	return b.run.Run(ctx,
-		run.WithSpec(loaded),
+		run.WithToken(loaded),
 		// The provider created against.
-		run.WithTunnel(func(ctx context.Context, spec string, opts ...tunnel.Option) tunnel.Tunnel {
-			return b.newTunnel(ctx, spec, append([]tunnel.Option{tunnel.WithProvider(b.provider())}, opts...)...)
+		run.WithTunnel(func(ctx context.Context, token string, opts ...tunnel.Option) tunnel.Tunnel {
+			return b.newTunnel(ctx, token, append([]tunnel.Option{tunnel.WithProvider(b.provider())}, opts...)...)
 		}),
 		run.WithLifecycle(stage),
 		run.WithUserAgent(UserAgent()),
@@ -796,7 +796,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		run.WithCommand(cmd),
 		run.WithOrigins(settled),
 		run.WithAttached(attached),
-		run.WithCache(spec),
+		run.WithCache(token),
 		run.WithTracking(b.tracking()),
 		run.WithDisplay(b.display),
 		run.WithMultiview(b.multiview),
@@ -943,7 +943,7 @@ func (b *BuilderImpl) logger() (*slog.Logger, error) {
 // unset --log-level (or v1.LogEnv) means a dropped origin is dropped silently
 // — the same silence everything else in a default run keeps.
 // tracking is what this run settled on, keyed by the variable that names each
-// knob, for the cache to write beside the spec.
+// knob, for the cache to write beside the token.
 //
 // Settled rather than read back out of the environment, because most of these
 // never arrive that way: `tunneld :3000 --log-level debug` sets no
@@ -951,7 +951,7 @@ func (b *BuilderImpl) logger() (*slog.Logger, error) {
 // hold would be empty for the common run. The origins line is the cache's,
 // from the run's origins as they are at each save.
 //
-// It is written and never read — Load takes the spec and nothing else. A cache
+// It is written and never read — Load takes the token and nothing else. A cache
 // that fed these back into the next run would pin a choice made once into
 // every run afterwards, which is the rule the saved allowlist already keeps.
 //
@@ -975,7 +975,7 @@ func (b *BuilderImpl) tracking() map[string]string {
 	}
 	// Facts about the run rather than knobs, so they carry no v1 constant and
 	// nothing reads them back: which build wrote the file, and where it was
-	// standing. A spec that stops replaying after an upgrade is a question
+	// standing. A token that stops replaying after an upgrade is a question
 	// about the build that created it, and the file is the only place left
 	// holding the answer.
 	out["TUNNELD_VERSION"] = Version()
@@ -1003,7 +1003,7 @@ func (b *BuilderImpl) tracking() map[string]string {
 	// layer of quoting and reconstructing it would be a guess. An argument
 	// carrying a single quote of its own leaves a line no parser can read
 	// back, which is why nothing reads these back and why a cache test pins
-	// that such a line cannot cost the spec above it.
+	// that such a line cannot cost the token above it.
 	out["CMD"] = strings.Join(os.Args, " ")
 	// When, and which process. The file carries no clock otherwise — mtime is
 	// it, and a rerun of the same tunnel overwrites in place, so what survives

@@ -1,7 +1,7 @@
 // Package cache carries a tunnel's identity between runs.
 //
 // A tunnel gets a fresh hostname on every start unless it is told which
-// tunnel this is, and what it takes is the spec of one it already had. So
+// tunnel this is, and what it takes is the token of one it already had. So
 // persisting one is all a cache has to be: a file of variables, written when a
 // tunnel comes up and read back on the next start.
 //
@@ -44,17 +44,17 @@ import (
 // directory.
 const ext = ".env"
 
-// Cache persists a tunnel's spec between runs, filed under the name the
+// Cache persists a tunnel's token between runs, filed under the name the
 // origins give it.
 //
 // Save takes what the run settled on as well, keyed by the variable that names
-// each knob. It is written beside the spec and never read back: a file whose
+// each knob. It is written beside the token and never read back: a file whose
 // name is a hash otherwise says nothing about the run that wrote it, and a
 // cache that fed configuration back into the next run would pin a choice made
 // once into every run afterwards.
 //
 // Both take the run's facts as the options they are given, as Route and Open
-// do: the origins whose key names the file, and for Save the spec and the
+// do: the origins whose key names the file, and for Save the token and the
 // tracking to write, and the run's logger. String is the file as the cache
 // last saved it, "" before then. Handlers is what the cache answers under a
 // path, by ServeMux pattern — the router hands it its control path — and the
@@ -62,7 +62,7 @@ const ext = ".env"
 // the running tunnel's secret the run last saved with, nil before then: what
 // the router authorizes its control path against. Key is the key of the run
 // the cache is for, "" before it knows: what the router names the run by on
-// every answer from its control path, refusals included. Spec is every spec
+// every answer from its control path, refusals included. Token is every token
 // the cache takes, the run's own saves among them: a new one while the run
 // waits is a new tunnel. Bearer is whether a request's Bearer credential is a
 // live, unused grant the cache issued on GET .env, for the router to let that
@@ -78,7 +78,7 @@ type Cache interface {
 	Handlers(path string) map[string]func(http.ResponseWriter, *http.Request)
 	Secret() []byte
 	Key() string
-	Spec() <-chan string
+	Token() <-chan string
 	Bearer(r *http.Request) (sub string, ok bool, err error)
 	Mutable(name string) (string, bool)
 	SetMutable(name, value string)
@@ -95,8 +95,8 @@ var discard = slog.New(slog.DiscardHandler)
 
 // assign is one line of the file: NAME='value'.
 //
-// Single quotes: the spec is a JSON envelope, so it carries double quotes of
-// its own and no shell-style expansion should touch it.
+// Single quotes: no shell-style expansion should touch a value, the token's
+// included.
 func assign(name, value string) string { return name + "='" + value + "'" }
 
 // CacheImpl is the default cache: one file per tunnel, named for it, under the
@@ -109,18 +109,18 @@ type CacheImpl struct {
 	// What follows is one run's, set by the options below — given to New, or
 	// to Load and Save, which apply them to the cache itself: what a call
 	// sets stays, so a later call that names no origins — the router's,
-	// serving the run's spec — reads the same run's file.
+	// serving the run's token — reads the same run's file.
 	//
 	// origins is the run whose file this is: its key names the file.
 	origins v1.Origins
-	// spec is what Save writes: the envelope the running tunnel serializes.
-	spec string
-	// tracking is what Save writes beside the spec: the knobs the run
+	// token is what Save writes: the running tunnel's token.
+	token string
+	// tracking is what Save writes beside the token: the knobs the run
 	// settled on, keyed by the variable that names each.
 	tracking map[string]string
 	// secret is the running tunnel's secret: whoever holds it can run the
-	// tunnel. Kept in memory only, never written: the file's spec already
-	// carries it, inside its envelope.
+	// tunnel. Kept in memory only, never written: the file's token already
+	// carries it, as its s.
 	secret []byte
 	log    v1.Logger
 	// auth answers a PATCH refused for its grant, so the 401 says what a
@@ -131,21 +131,21 @@ type CacheImpl struct {
 	// its own goroutine while the run saves from another.
 	mu sync.Mutex
 
-	// specs is every spec the cache takes, as Spec hands them on: each
-	// WithSpec, and each TUNNELD_TOKEN a PATCH sends. Room for one waiting,
-	// and nobody blocks on it: WithSpec replaces one still waiting with its
+	// tokens is every token the cache takes, as Token hands them on: each
+	// WithToken, and each TUNNELD_TOKEN a PATCH sends. Room for one waiting,
+	// and nobody blocks on it: WithToken replaces one still waiting with its
 	// own, the latest being the one that matters, and a PATCH that finds one
 	// waiting is refused rather than dropped.
-	specs chan string
-	// applying is a PATCHed spec handed to the run and not yet settled by a
-	// save (WithSpec after a respec, WithSavedSpec after a messages-only
-	// update, or a re-sent spec the run already has). Another spec PATCH
-	// meanwhile is refused like one finding a spec waiting: the settling
+	tokens chan string
+	// applying is a PATCHed token handed to the run and not yet settled by a
+	// save (WithToken after a reopen, WithSavedToken after a messages-only
+	// update, or a re-sent token the run already has). Another token PATCH
+	// meanwhile is refused like one finding a token waiting: the settling
 	// save's echo would replace it, after it was answered 200.
 	applying bool
 
 	// mutable is what a PATCH, Load or SetMutable set, apart from tracking so
-	// that a respec's save, which replaces tracking wholesale, cannot erase it.
+	// that a reopen's save, which replaces tracking wholesale, cannot erase it.
 	// A name present with "" is a choice of empty (public), written as a bare
 	// line; absent is never chosen.
 	mutable map[string]string
@@ -182,14 +182,14 @@ const (
 // directory.
 //
 // Never the working directory, which is what an entry in the old list could
-// name. A spec is credentials, the working directory is usually a repository,
+// name. A token is credentials, the working directory is usually a repository,
 // and no filename avoids being committed there: measured against GitHub's 239
 // gitignore templates and 752 real ones, the best a name managed was 13% and
 // 26%.
 func New(opts ...Option) *CacheImpl {
 	c := &CacheImpl{
 		log:      discard,
-		specs:    make(chan string, 1),
+		tokens:   make(chan string, 1),
 		mutable:  map[string]string{},
 		mutables: map[string]mutableVar{},
 		grants:   map[[32]byte]grant{},
@@ -200,7 +200,7 @@ func New(opts ...Option) *CacheImpl {
 	return v1.Apply(c, opts...)
 }
 
-// WithDir replaces the directory specs are cached in — a mounted volume in a
+// WithDir replaces the directory tokens are cached in — a mounted volume in a
 // container, a temporary directory in a test. An empty directory turns caching
 // off, which is what a machine with no cache directory already gets.
 func WithDir(dir string) Option {
@@ -213,29 +213,29 @@ func WithOrigins(origins v1.Origins) Option {
 	return func(c *CacheImpl) { c.origins = origins }
 }
 
-// WithSpec sets the spec Save writes: the envelope the running tunnel
-// serializes once it is up. It is handed on to Spec as well, in place of
+// WithToken sets the token Save writes: the running tunnel's, once it is
+// up. It is handed on to Token as well, in place of
 // one still waiting there.
-func WithSpec(spec string) Option {
+func WithToken(token string) Option {
 	return func(c *CacheImpl) {
-		c.spec, c.applying = spec, false
+		c.token, c.applying = token, false
 		select {
-		case <-c.specs:
+		case <-c.tokens:
 		default:
 		}
 		select {
-		case c.specs <- spec:
+		case c.tokens <- token:
 		default:
 		}
 	}
 }
 
-// WithSavedSpec sets the spec Save writes without handing it on to Spec: for
-// a spec the run already has, and has taken without a reconnect (a
-// messages-only update). Unlike WithSpec it leaves a spec waiting on Spec in
+// WithSavedToken sets the token Save writes without handing it on to Token: for
+// a token the run already has, and has taken without a reconnect (a
+// messages-only update). Unlike WithToken it leaves a token waiting on Token in
 // place, since a PATCH that put one there was answered as taken.
-func WithSavedSpec(spec string) Option {
-	return func(c *CacheImpl) { c.spec, c.applying = spec, false }
+func WithSavedToken(token string) Option {
+	return func(c *CacheImpl) { c.token, c.applying = token, false }
 }
 
 // WithClock sets what the cache reads the time from, for a grant's minute.
@@ -248,7 +248,7 @@ func WithClock(now func() time.Time) Option {
 	}
 }
 
-// WithTracking sets what Save writes beside the spec: what the run settled
+// WithTracking sets what Save writes beside the token: what the run settled
 // on, keyed by the variable that names each knob.
 func WithTracking(tracking map[string]string) Option {
 	return func(c *CacheImpl) { c.tracking = tracking }
@@ -266,7 +266,7 @@ func WithSecret(secret []byte) Option {
 	}
 }
 
-// WithMutable registers how name, one of MUTABLE_VARS other than the spec,
+// WithMutable registers how name, one of MUTABLE_VARS other than the token,
 // is checked and applied: validate is pure; apply commits and cannot fail
 // once validate has passed. A PATCH naming a variable with nothing
 // registered is refused rather than stored unapplied.
@@ -312,8 +312,8 @@ func (None) SetMutable(string, string)                  {}
 func (None) Get(string) string                          { return "" }
 func (None) Path(v1.Origins) string                     { return "" }
 
-// Spec is never a new spec: a run with caching off keeps its tunnel.
-func (None) Spec() <-chan string { return nil }
+// Token is never a new token: a run with caching off keeps its tunnel.
+func (None) Token() <-chan string { return nil }
 
 // Bearer reports whether r carries a live, unused grant as its Bearer
 // credential, in auth.Auth's Bearer's shape. It does not use it: the PATCH
@@ -424,12 +424,12 @@ func (c *CacheImpl) Get(name string) string {
 func (c *CacheImpl) Origins() v1.Origins         { return c.origins }
 func (c *CacheImpl) Tracking() map[string]string { return c.tracking }
 
-// Spec is every spec the cache takes, as it takes them: each WithSpec — so
+// Token is every token the cache takes, as it takes them: each WithToken — so
 // each Save given one — and each TUNNELD_TOKEN a PATCH to .env sends. It
 // holds one at a time, and nothing is waiting on it until something reads.
-func (c *CacheImpl) Spec() <-chan string { return c.specs }
+func (c *CacheImpl) Token() <-chan string { return c.tokens }
 
-// path is where this run's spec lives: the key, which names the tunnel, under
+// path is where this run's token lives: the key, which names the tunnel, under
 // the directory, which names nothing.
 //
 // This package hashes nothing and decides nothing about identity. Whether two
@@ -444,11 +444,11 @@ func (c *CacheImpl) path(origins v1.Origins) string {
 	return filepath.Join(c.dir, origins.Key()+ext)
 }
 
-// Load returns the spec envelope this run cached, and "" when it has not:
+// Load returns the token this run cached, and "" when it has not:
 // a run whose origins name no file here has never had a tunnel, whatever other
 // runs in the same directory have.
 //
-// It returns the envelope rather than setting TUNNELD_TOKEN: the caller hands
+// It returns the token rather than setting TUNNELD_TOKEN: the caller hands
 // it to the tunnel, and decides whether it does.
 //
 // opts are applied to the cache itself, as Display's Open applies its own:
@@ -479,9 +479,9 @@ func (c *CacheImpl) Load(opts ...Option) string {
 	}
 
 	// viper lower-cases the keys it parses.
-	spec := v.GetString(strings.ToLower(tunnel.TokenEnv))
-	if spec == "" {
-		log.Warn("the tunnel cache names no spec", "path", path)
+	token := v.GetString(strings.ToLower(tunnel.TokenEnv))
+	if token == "" {
+		log.Warn("the tunnel cache names no token", "path", path)
 		return ""
 	}
 	// The mutables the file holds, present-and-empty included: a bare line is
@@ -495,23 +495,23 @@ func (c *CacheImpl) Load(opts ...Option) string {
 		}
 	}
 	log.Info("resuming a tunnel from cache", "path", path)
-	return spec
+	return token
 }
 
-// Save writes the running tunnel's spec under this run's name, so the next run
+// Save writes the running tunnel's token under this run's name, so the next run
 // of the same thing resumes this hostname instead of creating a new one.
 //
 // One file, where this used to write one per directory in a list. What a run
-// is and where its spec goes are now the same question, so there is nothing
+// is and where its token goes are now the same question, so there is nothing
 // left to spread across directories and nothing to choose between on the way
 // back in.
 //
-// The spec, set by WithSpec, is what the tunnel serializes once it is up, and
+// The token, set by WithToken, is what the tunnel serializes once it is up, and
 // it has to be asked for then rather than being the one that was replayed. Nothing has to fail
 // for the two to differ: a reclaim can hold the hostname and replace the
 // tunnel behind it, and a reservation that lapsed entirely is adopted on
 // whatever hostname was created in its place — a new name, no error, and a
-// stored spec that now points at nothing.
+// stored token that now points at nothing.
 //
 // It is the one line that is read back. The file is a thing an operator can
 // source as well as a thing Load parses, but this package reads no
@@ -534,7 +534,7 @@ func (c *CacheImpl) save() {
 	log := c.log
 	body := c.render()
 	if body == "" {
-		log.Debug("nothing to cache: the tunnel has no spec to give")
+		log.Debug("nothing to cache: the tunnel has no token to give")
 		return
 	}
 
@@ -551,7 +551,7 @@ func (c *CacheImpl) save() {
 		log.Warn("could not make the cache directory", "dir", filepath.Dir(path), "error", err)
 		return
 	}
-	// 0600: a spec is the credential for a public hostname.
+	// 0600: a token is the credential for a public hostname.
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		log.Warn("could not cache the tunnel", "path", path, "error", err)
 		return
@@ -559,10 +559,10 @@ func (c *CacheImpl) save() {
 	log.Info("cached the tunnel", "path", path)
 }
 
-// String is the cache file for what the options set: the spec's line, then
+// String is the cache file for what the options set: the token's line, then
 // what the run settled on, one NAME='value' per line. After a Save, that is
 // the file Save wrote, since Save's options stay on the cache — which is what
-// the router serves as a remote copy of it. Empty when there is no spec: a
+// the router serves as a remote copy of it. Empty when there is no token: a
 // file without the one line that does something is not a cache file.
 func (c *CacheImpl) String() string {
 	c.mu.Lock()
@@ -596,12 +596,12 @@ func (c *CacheImpl) logger() v1.Logger {
 // (parseDotenv), refusing one that does not parse, 400, or is too big, 413,
 // and keeps only MUTABLE_VARS. Then, under the cache's lock, it is
 // all-or-nothing: a grant naming a variable outside its own is a 403, a
-// variable nobody registered or that fails its check a 400, and a spec while
+// variable nobody registered or that fails its check a 400, and a token while
 // one is still waiting a 429 asking to be tried again in a second; only then
-// is every variable applied and saved and the spec handed on to Spec. With
+// is every variable applied and saved and the token handed on to Token. With
 // the secret the answer is a 200 carrying the file, as GET would; with a
 // grant, which is used up once something was applied, a 204 and never the
-// file, which holds the spec (the router says the gate on it). GET answers an ETag naming the file, and a PATCH with If-Match
+// file, which holds the token (the router says the gate on it). GET answers an ETag naming the file, and a PATCH with If-Match
 // that names another is a 412 that applies nothing. Any other method is a
 // 405 naming GET.
 //
@@ -635,7 +635,7 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 		case http.MethodPatch:
 			// Every patch says on the log what became of it: it arrives from
 			// outside, and a change to the run nobody can see happen is one
-			// nobody can account for. Names only, never values: the spec is
+			// nobody can account for. Names only, never values: the token is
 			// the hostname's credential.
 			log := c.logger()
 			vars, err := parseDotenv(http.MaxBytesReader(w, r.Body, maxDotenv))
@@ -651,13 +651,13 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 			}
 			// From here to the answer under one hold of the lock, so two
 			// PATCHes cannot interleave: everything is validated before
-			// anything is applied, and the spec slot checked here is the slot
-			// written below, since WithSpec only runs inside Save, under it.
+			// anything is applied, and the token slot checked here is the slot
+			// written below, since WithToken only runs inside Save, under it.
 			c.mu.Lock()
 			defer c.mu.Unlock()
 			// A read-then-write caller names the
-			// file it read; if a respec replaced it in between, writing back
-			// what was read would send the old credential as a new spec.
+			// file it read; if a reopen replaced it in between, writing back
+			// what was read would send the old credential as a new token.
 			// Every field line: a list may come split over several.
 			if want := strings.Join(r.Header.Values("If-Match"), ","); want != "" && !ifMatch(want, c.served()) {
 				log.Info("refused a patch to .env", "reason", "the file changed since it was read")
@@ -691,7 +691,7 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 				return !MUTABLE_VARS[name]
 			})
 			slices.Sort(ignored)
-			spec, hasSpec := vars[tunnel.TokenEnv]
+			token, hasToken := vars[tunnel.TokenEnv]
 			for _, name := range slices.Sorted(maps.Keys(vars)) {
 				if name == tunnel.TokenEnv {
 					continue
@@ -708,7 +708,7 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 					return
 				}
 			}
-			if hasSpec && (len(c.specs) == cap(c.specs) || c.applying) {
+			if hasToken && (len(c.tokens) == cap(c.tokens) || c.applying) {
 				log.Info("refused a patch to .env", "reason", "a patch is already being applied")
 				w.Header().Set("Retry-After", "1")
 				http.Error(w, "a patch is already being applied", http.StatusTooManyRequests)
@@ -727,13 +727,13 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 			if applied {
 				c.save()
 			}
-			if hasSpec {
-				c.specs <- spec
+			if hasToken {
+				c.tokens <- token
 				c.applying = true
 			}
 			switch {
-			case hasSpec:
-				log.Info("a patch to .env brought a spec; handing it to the run", "names", slices.Sorted(maps.Keys(vars)), "ignored", ignored)
+			case hasToken:
+				log.Info("a patch to .env brought a token; handing it to the run", "names", slices.Sorted(maps.Keys(vars)), "ignored", ignored)
 			case applied:
 				log.Info("a patch to .env applied", "names", slices.Sorted(maps.Keys(vars)), "ignored", ignored)
 			default:
@@ -778,7 +778,7 @@ func ifMatch(header, file string) bool {
 	return false
 }
 
-// maxDotenv is the most a PATCH body may be: a cache file is one spec and a
+// maxDotenv is the most a PATCH body may be: a cache file is one token and a
 // handful of knobs, a few kilobytes, so this is room to spare and no more.
 const maxDotenv = 64 << 10
 
@@ -848,10 +848,10 @@ func (c *CacheImpl) served() string { return c.renderFor(true) }
 
 // renderFor writes the file, as saved or as served.
 func (c *CacheImpl) renderFor(served bool) string {
-	if c.spec == "" {
+	if c.token == "" {
 		return ""
 	}
-	lines := []string{assign(tunnel.TokenEnv, c.spec)}
+	lines := []string{assign(tunnel.TokenEnv, c.token)}
 
 	// Everything the run settled on, after the one line that does something.
 	// Sorted, so the same run twice writes the same file and a diff between

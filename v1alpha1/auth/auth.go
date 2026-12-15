@@ -193,7 +193,7 @@ func WithOidc(o oidc.Oidc) Option {
 }
 
 // WithSecret is where the tunnel secret is read from, on every request: it
-// exists only once the tunnel is up and changes on every respec.
+// exists only once the tunnel is up and changes on every reopen.
 func WithSecret(secret func() []byte) Option {
 	return func(a *AuthImpl) {
 		if secret != nil {

@@ -12,7 +12,7 @@ import (
 )
 
 // TestEnviron pins the environment a program starts from: tunneld's own,
-// without the tunnel's password, the create request token, the tunnel's spec or the
+// without the tunnel's password, the create request token, the tunnel's token or the
 // hooks' address, which a tunneld it starts would bind again, under
 // any spelling a case-blind environment would read as it. The hostname,
 // which is no secret, stays.
@@ -52,11 +52,11 @@ func TestTerminalEnviron(t *testing.T) {
 	t.Setenv(v1.ProviderEnv, "prov")
 	t.Setenv(tunnel.HostnameEnv, "host")
 	t.Setenv("LIBTUNNEL_ENV_FIXTURE", "0")
-	t.Setenv(v1.SpecPathEnv, "/spec.env")
+	t.Setenv(v1.CacheFileEnv, "/token.env")
 	t.Setenv("TUNNELD_ENV_FIXTURE", "x")
 	t.Setenv("APP_ENV_FIXTURE", "kept")
 	terminal := strings.Join(TerminalEnviron(), "\n")
-	for _, want := range []string{v1.SpecPathEnv + "=/spec.env", "APP_ENV_FIXTURE=kept"} {
+	for _, want := range []string{v1.CacheFileEnv + "=/token.env", "APP_ENV_FIXTURE=kept"} {
 		if !strings.Contains(terminal, want) {
 			t.Errorf("TerminalEnviron() lost %q", want)
 		}
@@ -78,7 +78,7 @@ func TestTerminalEnviron(t *testing.T) {
 			t.Errorf("TerminalHidden() = %q, missing %s", hidden, name)
 		}
 	}
-	if slices.Contains(hidden, v1.SpecPathEnv) || slices.Contains(hidden, "APP_ENV_FIXTURE") {
+	if slices.Contains(hidden, v1.CacheFileEnv) || slices.Contains(hidden, "APP_ENV_FIXTURE") {
 		t.Errorf("TerminalHidden() = %q, want neither TUNNELD_ENV nor another program's name", hidden)
 	}
 }

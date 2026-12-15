@@ -1,4 +1,4 @@
-// Package cacheutil is where a run's files go: its cached spec, its .pid and
+// Package cacheutil is where a run's files go: its cached token, its .pid and
 // its log, one directory for all three.
 package cacheutil
 

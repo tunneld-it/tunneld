@@ -1,6 +1,6 @@
 // Package pid is how a run is found and handed back from outside it.
 //
-// Two things. A run registers itself as <key>.pid beside its cached spec, a
+// Two things. A run registers itself as <key>.pid beside its cached token, a
 // file it holds open and locked for as long as it runs, which is what -l and
 // -k (Runs, Stop) find every run by. And a run -d detached tells it, once its
 // addresses are out, that it can hand the console back: it moves its stdout and stderr off the caller's — to the run's log

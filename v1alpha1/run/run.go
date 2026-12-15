@@ -1,10 +1,10 @@
-// Package run is one run's tunnel, from its spec to its end: created from the
-// spec, brought up and put in front of everybody, and waited on until the run
+// Package run is one run's tunnel, from its token to its end: created from the
+// token, brought up and put in front of everybody, and waited on until the run
 // is over.
 //
 // Everything a live tunnel does lives here — the addresses on stdout, the map
 // on stderr, the attached origins told where they answer from, the provider's
-// messages learned, the browser or the console opened, the spec saved, a
+// messages learned, the browser or the console opened, the token saved, a
 // waiting launcher handed back — so what happens to a tunnel over its life
 // reads top to bottom in one place. What the run settled before its first
 // tunnel (the logger, the origins, what they are attached to, the router's
@@ -49,10 +49,10 @@ var discard = slog.New(slog.DiscardHandler)
 // RunImpl is the default Run. Its fields are one call's: New seeds the
 // defaults, and each call to Run applies its options to a copy.
 type RunImpl struct {
-	// spec is what the tunnel is created from; "" creates fresh.
-	spec string
+	// token is what the tunnel is created from; "" creates fresh.
+	token string
 	// tunnel is how the run's tunnels are made: tunnel.New, or a fake.
-	tunnel func(ctx context.Context, spec string, opts ...tunnel.Option) tunnel.Tunnel
+	tunnel func(ctx context.Context, token string, opts ...tunnel.Option) tunnel.Tunnel
 	// userAgent says which tunneld is asking.
 	userAgent string
 	// local is the one address the tunnel forwards to: the router's.
@@ -68,7 +68,7 @@ type RunImpl struct {
 	current  v1.Origins
 	attached attach.Attached
 	cache    cache.Cache
-	// tracking is what the run settled on, saved beside the spec with the
+	// tracking is what the run settled on, saved beside the token with the
 	// tunnel's hostname added.
 	tracking map[string]string
 
@@ -108,11 +108,11 @@ func New(opts ...Option) *RunImpl {
 	return v1.Apply(&RunImpl{log: discard, spinner: true}, opts...)
 }
 
-// WithSpec sets the spec the tunnel is created from; "" creates fresh.
-func WithSpec(spec string) Option { return func(r *RunImpl) { r.spec = spec } }
+// WithToken sets the token the tunnel is created from; "" creates fresh.
+func WithToken(token string) Option { return func(r *RunImpl) { r.token = token } }
 
 // WithTunnel sets how the run's tunnels are made: tunnel.New, or a fake.
-func WithTunnel(make func(ctx context.Context, spec string, opts ...tunnel.Option) tunnel.Tunnel) Option {
+func WithTunnel(make func(ctx context.Context, token string, opts ...tunnel.Option) tunnel.Tunnel) Option {
 	return func(r *RunImpl) { r.tunnel = make }
 }
 
@@ -142,7 +142,7 @@ func WithCommand(cmd *cobra.Command) Option { return func(r *RunImpl) { r.cmd = 
 
 // WithOrigins sets where the origins the run exposes arrive: the first value
 // before the first create request, and each later one, the whole set, a new tunnel from
-// the spec the run saved. An empty set is thrown away. Closed, the run keeps
+// the token the run saved. An empty set is thrown away. Closed, the run keeps
 // the set it has.
 func WithOrigins(origins <-chan v1.Origins) Option { return func(r *RunImpl) { r.origins = origins } }
 
@@ -153,7 +153,7 @@ func WithAttached(attached attach.Attached) Option { return func(r *RunImpl) { r
 // WithCache sets where a tunnel that came up is saved.
 func WithCache(c cache.Cache) Option { return func(r *RunImpl) { r.cache = c } }
 
-// WithTracking sets what the run settled on, saved beside the spec.
+// WithTracking sets what the run settled on, saved beside the token.
 func WithTracking(tracking map[string]string) Option {
 	return func(r *RunImpl) { r.tracking = tracking }
 }
@@ -188,8 +188,8 @@ const streamSettle = 100 * time.Millisecond
 // no frame or tab.
 func WithSilent(on bool) Option { return func(r *RunImpl) { r.silent = on } }
 
-// Run is one run's tunnel, from its spec to its end: create, up, wait — and
-// again from the top whenever a new spec or a new set of origins arrives
+// Run is one run's tunnel, from its token to its end: create, up, wait — and
+// again from the top whenever a new token or a new set of origins arrives
 // while it waits, the tunnel it has stopped and drained before the next is
 // created. It returns nil for a run told to stop — a signal, or a viewer
 // asking — and the tunnel's error when one fails to come up or ends on its
@@ -266,9 +266,9 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 
 	// A token in the environment, a run payload's included, is the tunnel to
 	// take up first, over the one cached.
-	spec := cmp.Or(os.Getenv(tunnel.TokenEnv), run.spec)
+	token := cmp.Or(os.Getenv(tunnel.TokenEnv), run.token)
 	for {
-		tun, stop := run.create(ctx, spec)
+		tun, stop := run.create(ctx, token)
 		mu.Lock()
 		live = tun
 		mu.Unlock()
@@ -277,13 +277,13 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 			stop()
 			return err
 		}
-		next, respec, err := run.wait(ctx, tun, saved)
-		if !respec {
+		next, reopen, err := run.wait(ctx, tun, saved)
+		if !reopen {
 			stop()
 			return err
 		}
 
-		// A new spec or set of origins is a new tunnel: this one ends, and
+		// A new token or set of origins is a new tunnel: this one ends, and
 		// drains, before the next is created — one tunnel at a time, and never
 		// two holding the same hostname.
 		run.log.Info("replacing the tunnel")
@@ -292,25 +292,25 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		if ctx.Err() != nil {
 			return nil
 		}
-		spec = next
+		token = next
 	}
 }
 
-// create makes spec into the run's tunnel — the stop that ends it and nothing
+// create makes token into the run's tunnel — the stop that ends it and nothing
 // else alongside — and hands it back before it is up: up is what waits for
 // that.
-func (r *RunImpl) create(ctx context.Context, spec string) (tunnel.Tunnel, context.CancelFunc) {
+func (r *RunImpl) create(ctx context.Context, token string) (tunnel.Tunnel, context.CancelFunc) {
 	// What the cache has is what the create request is hinted with, and nothing when it
 	// has nothing: "" creates fresh, so there is one call and no branch. No
 	// second attempt on failure either — a hint is asked about before
-	// creating, so a dead cached spec is already a fresh create by the time it
+	// creating, so a dead cached token is already a fresh create by the time it
 	// could fail, and the one failure left is a provider that could not be
 	// reached, which a re-create could not reach either.
 	//
 	// The tunnel gets a context of its own under the run's: ending it ends
 	// this tunnel and nothing else.
 	tctx, stop := context.WithCancel(ctx)
-	tun := r.tunnel(tctx, spec,
+	tun := r.tunnel(tctx, token,
 		// Which tunneld is asking, ahead of the platform comment the create
 		// request adds after it. Always tunneld's, under whatever name an
 		// embedding program mounts the command as: it is this code creating.
@@ -325,11 +325,11 @@ func (r *RunImpl) create(ctx context.Context, spec string) (tunnel.Tunnel, conte
 
 // up waits for tun to come up and puts it in front of everybody: the addresses
 // on stdout, the map on stderr, the attached origins told where they answer from,
-// the provider's messages learned, the browser or the console opened, the spec
+// the provider's messages learned, the browser or the console opened, the token
 // saved, a waiting launcher handed back, the stop hint. It answers with the
-// spec it saved; a tunnel that never comes up is the error.
+// token it saved; a tunnel that never comes up is the error.
 func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
-	cmd, log, origins, attached, spec := r.cmd, r.log, r.current, r.attached, r.cache
+	cmd, log, origins, attached, token := r.cmd, r.log, r.current, r.attached, r.cache
 	stdout, stderr := cmd.OutOrStdout(), cmd.ErrOrStderr()
 
 	// Something turning, because the wait below is the long one: creating and
@@ -560,9 +560,9 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	}
 	tracking[tunnel.HostnameEnv] = public.Hostname()
 	saved := tun.Token()
-	spec.Save(
+	token.Save(
 		cache.WithOrigins(origins),
-		cache.WithSpec(saved),
+		cache.WithToken(saved),
 		cache.WithTracking(tracking),
 		cache.WithSecret(tun.Secret()),
 		cache.WithLog(log),
@@ -573,7 +573,7 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	// save, so the file TUNNELD_ENV names is there when they start.
 	attached.Start()
 
-	// A silent run's one line goes where the stop hint would: once the spec
+	// A silent run's one line goes where the stop hint would: once the token
 	// is saved and the programs started, and before a detach takes stdout.
 	if r.silent && !r.said {
 		say(true, addr)
@@ -595,23 +595,23 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	return saved, nil
 }
 
-// wait blocks until the run is over or a new spec or set of origins arrives
-// for it. A new spec is next, with respec true. A new set of origins becomes
+// wait blocks until the run is over or a new token or set of origins arrives
+// for it. A new token is next, with reopen true. A new set of origins becomes
 // the run's,
-// and next is the spec saved for tun, with respec true. Otherwise it says how
+// and next is the token saved for tun, with reopen true. Otherwise it says how
 // the run ended: nil for a signal or a viewer asking it to end, and the
 // tunnel's own verdict when it ends first.
 //
-// saved is the spec up saved for tun. The cache hands on every spec it takes,
+// saved is the token up saved for tun. The cache hands on every token it takes,
 // that one included, and it is this tunnel already: it is passed over. The
 // save lands it once, ahead of anything a caller sends, so the first is the
 // save's own and passes quietly; one sent again is somebody asking for the
 // tunnel the run already has, and the log says it was kept.
-func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (next string, respec bool, err error) {
+func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (next string, reopen bool, err error) {
 	attached, log := r.attached, r.log
-	var specs <-chan string
+	var tokens <-chan string
 	if r.cache != nil {
-		specs = r.cache.Spec()
+		tokens = r.cache.Token()
 	}
 
 	// A viewer asking to end the run is the third way this stops, beside a
@@ -621,18 +621,18 @@ func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (ne
 	own := true
 	for waiting := true; waiting; {
 		select {
-		case spec := <-specs:
-			if sameSpec(spec, saved) {
+		case token := <-tokens:
+			if sameToken(token, saved) {
 				if !own {
-					log.Info("the spec sent is the one this tunnel already has; keeping the tunnel")
+					log.Info("the token sent is the one this tunnel already has; keeping the tunnel")
 					// A PATCH sent it: settled, so the cache takes the next.
-					r.cache.Save(cache.WithSavedSpec(saved))
+					r.cache.Save(cache.WithSavedToken(saved))
 				}
 				own = false
 				continue
 			}
-			log.Info("a new spec arrived for the run")
-			return spec, true, nil
+			log.Info("a new token arrived for the run")
+			return token, true, nil
 		case changed, ok := <-r.origins:
 			if !ok {
 				r.origins = nil
@@ -692,22 +692,22 @@ func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (ne
 // empty reports whether origins has no origin in it.
 func empty(origins v1.Origins) bool { return origins == nil || origins.Len() == 0 }
 
-// sameSpec reports whether a and b are one spec: equal as JSON — the same
+// sameToken reports whether a and b are one token: equal as JSON — the same
 // fields, in any order, with any spacing — or, when either is not JSON,
 // equal as strings.
-func sameSpec(a, b string) bool {
-	x, errA := decodeSpec(a)
-	y, errB := decodeSpec(b)
+func sameToken(a, b string) bool {
+	x, errA := decodeToken(a)
+	y, errB := decodeToken(b)
 	if errA != nil || errB != nil {
 		return a == b
 	}
 	return reflect.DeepEqual(x, y)
 }
 
-// decodeSpec is a spec as JSON, with its numbers kept as they were written. A
-// trailing value after the first is not one spec, and is an error.
-func decodeSpec(spec string) (any, error) {
-	dec := json.NewDecoder(strings.NewReader(spec))
+// decodeToken is a token as JSON, with its numbers kept as they were written. A
+// trailing value after the first is not one token, and is an error.
+func decodeToken(token string) (any, error) {
+	dec := json.NewDecoder(strings.NewReader(token))
 	dec.UseNumber()
 	var v any
 	if err := dec.Decode(&v); err != nil {

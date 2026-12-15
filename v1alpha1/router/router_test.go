@@ -311,7 +311,7 @@ func (c cacheOf) Secret() []byte { return c.secret }
 func (cacheOf) Load(...cache.Option) string   { return "" }
 func (cacheOf) Save(...cache.Option)          {}
 func (cacheOf) String() string                { return "" }
-func (cacheOf) Spec() <-chan string           { return nil }
+func (cacheOf) Token() <-chan string          { return nil }
 func (cacheOf) Mutable(string) (string, bool) { return "", false }
 func (cacheOf) SetMutable(string, string)     {}
 func (c cacheOf) Key() string                 { return c.key }
@@ -509,8 +509,8 @@ func TestEnv(t *testing.T) {
 		if resp, _ := ask(t, "GET", url, auth); resp.StatusCode != 401 {
 			t.Errorf("GET .env before any save = %d, want 401: no secret yet", resp.StatusCode)
 		}
-		for _, spec := range []string{"saved-spec", "resaved-spec"} {
-			c.Save(cache.WithOrigins(shown), cache.WithSpec(spec), cache.WithSecret(secret),
+		for _, token := range []string{"saved-token", "resaved-token"} {
+			c.Save(cache.WithOrigins(shown), cache.WithToken(token), cache.WithSecret(secret),
 				cache.WithTracking(map[string]string{"TUNNELD_LOG": "debug"}))
 			onDisk, err := os.ReadFile(filepath.Join(dir, shown.Key()+".env"))
 			if err != nil {
@@ -527,7 +527,7 @@ func TestEnv(t *testing.T) {
 		var applied []string
 		c := cache.New(cache.WithDir(t.TempDir()), cache.WithMutable(v1.WWWAuthenticateEnv,
 			func(string) error { return nil }, func(v string) { applied = append(applied, v) }))
-		c.Save(cache.WithOrigins(shown), cache.WithSpec("spec"), cache.WithSecret(secret))
+		c.Save(cache.WithOrigins(shown), cache.WithToken("token"), cache.WithSecret(secret))
 		url := controlOf(t, New(WithCache(c)), ".env")
 		resp, _ := ask(t, "GET", url, auth)
 		grant := resp.Header.Get(v1.GrantHeader)
@@ -1819,7 +1819,7 @@ func TestAuthenticateHeader(t *testing.T) {
 	secret := []byte("s3cr3t")
 	gate := &atomic.Value{}
 	gate.Store(`Basic realm="old"`)
-	respec := &mcpOf{http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	reopen := &mcpOf{http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		gate.Store(`Basic realm="new"`)
 		w.WriteHeader(http.StatusNoContent)
 	})}
@@ -1832,7 +1832,7 @@ func TestAuthenticateHeader(t *testing.T) {
 		"ping":                         {nil, "GET", "ping", "", `Basic realm="old"`, `Basic realm="old"`},
 		"a refusal":                    {nil, "GET", "nope", "", `Basic realm="old"`, `Basic realm="old"`},
 		"an answer that only writes":   {written, "POST", "mcp", tokenOf(secret), `Basic realm="old"`, `Basic realm="old"`},
-		"an answer that changed it":    {respec, "POST", "mcp", tokenOf(secret), `Basic realm="old"`, `Basic realm="new"`},
+		"an answer that changed it":    {reopen, "POST", "mcp", tokenOf(secret), `Basic realm="old"`, `Basic realm="new"`},
 		"a public tunnel says nothing": {nil, "GET", "ping", "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {

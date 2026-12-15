@@ -132,7 +132,7 @@ func (o Origin) URL() *url.URL {
 // The arguments ride the origin as a query because that is how they travel —
 // argv, the environment and a seed all spell them the same way — but a query
 // is a carrier, not a label. What the map says a tunnel reaches is the
-// program; how it was started is in the cache file beside the spec, and in
+// program; how it was started is in the cache file beside the token, and in
 // the key that names the file. An http origin's query is part of its address
 // and stays.
 func (o Origin) Label() string {

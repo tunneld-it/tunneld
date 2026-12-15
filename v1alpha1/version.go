@@ -82,7 +82,7 @@ func UserAgent() string {
 // VersionLine is the human-facing build banner printed by `tunneld version`
 // and logged at startup.
 //
-// And the cache key, when there is a run to name: it says which spec this run
+// And the cache key, when there is a run to name: it says which token this run
 // replays, which is the question behind a hostname that changed when it should
 // not have — or did not when it should have. Origins with nothing in them, or
 // none at all, drop the clause: that is what the frame's banner is built from,

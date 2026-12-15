@@ -212,11 +212,11 @@ const (
 	// Unset, the provider is DefaultProvider.
 	ProviderEnv = "TUNNELD_PROVIDER"
 
-	// NoCacheEnv turns the spec cache off — the mirror of --no-cache, which
+	// NoCacheEnv turns the token cache off — the mirror of --no-cache, which
 	// beats it. Any value strconv.ParseBool reads as true turns it off; unset
 	// or false leaves it on.
 	//
-	// On, a run files its spec under the user's cache directory, named for the
+	// On, a run files its token under the user's cache directory, named for the
 	// working directory it was started in and the origins it serves, and the
 	// next run of the same thing resumes that hostname. Off, every run creates a
 	// fresh one, which is what somebody wants when a hostname must not be
@@ -225,11 +225,11 @@ const (
 	// Where the file goes is CacheDirEnv's.
 	NoCacheEnv = "TUNNELD_NO_CACHE"
 
-	// CacheDirEnv names the directory a run's files go in: its cached spec,
+	// CacheDirEnv names the directory a run's files go in: its cached token,
 	// its .pid and its log, directly in it. Unset, they go in tunneld under
-	// the user's cache directory. A spec is credentials, so a directory inside
+	// the user's cache directory. A token is credentials, so a directory inside
 	// a checkout is one git can commit. An embedding program's
-	// v1alpha1.WithCacheDir beats it, for the spec.
+	// v1alpha1.WithCacheDir beats it, for the token.
 	CacheDirEnv = "TUNNELD_CACHE_DIR"
 
 	// HooksAddrEnv names the address a microVM's hooks are served on, as
@@ -293,7 +293,7 @@ const (
 	// NotifyPidEnv is how -d asks the run it started to say when it is up. It
 	// carries the starting process's pid, and a run whose parent has that
 	// pid sends it SIGUSR2 once its addresses are out, having first moved its
-	// stdout and stderr to a log beside its spec, so the starting process can
+	// stdout and stderr to a log beside its token, so the starting process can
 	// exit and hand the console back. A value naming any other process is
 	// ignored: SIGUSR2 ends a process that has not asked for it, and whatever
 	// started a run is not always -d.
@@ -322,12 +322,12 @@ const (
 	// A PATCH to /_tunneld/.env can change it on a running tunnel.
 	WWWAuthenticateEnv = "TUNNELD_WWW_AUTHENTICATE"
 
-	// SpecPathEnv is where the run's spec file is, in the environment of
+	// CacheFileEnv is where the run's token file is, in the environment of
 	// every program it starts: known before the tunnel is, so a program can
 	// read the file once the run has written it, for its hostname among the
 	// rest. Unset when the run keeps no file. Written for the run's programs,
 	// never read.
-	SpecPathEnv = "TUNNELD_ENV"
+	CacheFileEnv = "TUNNELD_ENV"
 
 	// HTTPOriginEnv is what every program a run starts is told the tunnel's
 	// origin by: https://<hostname>, the address its first origin answers
@@ -383,7 +383,7 @@ const DefaultMultiview = true
 //
 // A type rather than a []*url.URL, because the list answers questions no
 // slice can: Key is what identifies this run's tunnel, and it is the name its
-// cached spec is filed under; WebSocket is the origin marked +ws; Dialable is
+// cached token is filed under; WebSocket is the origin marked +ws; Dialable is
 // where each origin is dialed, a served one's address kept beside the origin
 // rather than in a second list. Len, At and All are the slice's own
 // vocabulary, so a caller reads the list the way it would read a slice.
@@ -470,7 +470,7 @@ type Builder interface {
 	// what the tunnel was given and not what it was asked for.
 	//
 	// The list is a value with an identity: Key names the tunnel these origins
-	// are, which is what the spec cache files it under.
+	// are, which is what the token cache files it under.
 	Origins() Origins
 	// Name returns the configured command name (CommandName if WithName was
 	// never given).
