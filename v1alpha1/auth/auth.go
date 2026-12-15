@@ -17,8 +17,8 @@ import (
 	"sync/atomic"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth/oidc"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth/oidc"
 )
 
 // loginHTML is the page a browser gets in place of the browser's own

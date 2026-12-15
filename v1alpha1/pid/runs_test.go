@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // TestRuns pins -l's registry: a run holding its file's lock is listed with

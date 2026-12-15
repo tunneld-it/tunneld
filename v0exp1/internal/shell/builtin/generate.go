@@ -51,7 +51,7 @@ const (
 	uroot  = "github.com/u-root/u-root"
 	// bbmainPath is what the rewrite imports; bbmain is where it goes.
 	bbmainPath = "bb.u-root.com/bb/pkg/bbmain"
-	self       = "github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin"
+	self       = "github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin"
 	bbmain     = self + "/internal/bbmain"
 )
 

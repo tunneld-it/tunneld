@@ -13,6 +13,7 @@ Deep-link by filename; line numbers will drift.
 | Process shell (signals → context → Execute)    | [`main.go`](./main.go)                                           |
 | Stable interface (`Builder`)                   | [`v1/v1.go`](./v1/v1.go)                                         |
 | `Origin`, `Scheme`, `Provider` (aliased in `v1`) | [`v1/origin/`](./v1/origin)                                    |
+| The `/cloudflared` client: a tunnel from the provider and cloudflared's supervisor on it, tunneld's and tunneld.it's own | [`v1/cloudflared/`](./v1/cloudflared) |
 | Shapes in tunneld's answers that need nothing from `v1alpha1` (`Machine`, `Session`) | [`v1/types/`](./v1/types)                                   |
 | `Err*` sentinels + env / default constants     | [`v1/v1.go`](./v1/v1.go)                                         |
 | `New`, `BuilderImpl`, the internal contracts + options | [`v1alpha1/v1alpha1.go`](./v1alpha1/v1alpha1.go)                 |
@@ -27,7 +28,7 @@ Deep-link by filename; line numbers will drift.
 | Docker provider of `Target` and `Targets`      | [`v1alpha1/attach/docker/`](./v1alpha1/attach/docker)            |
 | Local-program provider, pty settings, the terminal shim (`ttyshim/`, rebuilt by `make ttyshim`), and pipes on a machine with no pseudo-terminals | [`v1alpha1/attach/shell/`](./v1alpha1/attach/shell)             |
 | The MCP server served to agents on the control path | [`v1alpha1/mcp/`](./v1alpha1/mcp) |
-| A microVM's hooks (`HooksService`: exec, run, output, files; the lifecycle hooks and `hooks.d`) on a listener of their own, and `HooksService` on the router too, behind the tunnel's secret, documented in [`docs/hooks.md`](./docs/hooks.md); the proto, and the Go and JavaScript generated from it by `make proto` (which needs Node, for `npx`), the JavaScript published as `@tunnel-pizza/tunneld-proto` | [`v1alpha1/hooks/`](./v1alpha1/hooks), [`proto/`](./proto), [`gen/`](./gen) |
+| A microVM's hooks (`HooksService`: exec, run, output, files; the lifecycle hooks and `hooks.d`) on a listener of their own, and `HooksService` on the router too, behind the tunnel's secret, documented in [`docs/hooks.md`](./docs/hooks.md); the proto, and the Go and JavaScript generated from it by `make proto` (which needs Node, for `npx`), the JavaScript published as `@tunneld-it/tunneld-proto` | [`v1alpha1/hooks/`](./v1alpha1/hooks), [`proto/`](./proto), [`gen/`](./gen) |
 | A run as a microVM's lifecycle hooks drive it: `Lifecycle`, which the hooks call and the run implements (`LifecycleImpl`), holding the first create request until the `run` hook | [`v1alpha1/lifecycle/`](./v1alpha1/lifecycle) |
 | What every MCP tool shares, what each answers and how it refuses, and one package per tool | [`v1alpha1/mcp/tool/`](./v1alpha1/mcp/tool), [`v1alpha1/mcp/types/`](./v1alpha1/mcp/types), [`v1alpha1/mcp/errors/`](./v1alpha1/mcp/errors) and its [`refusals/`](./v1alpha1/mcp/errors/refusals), [`v1alpha1/mcp/tools/`](./v1alpha1/mcp/tools) |
 | An MCP run's stdout held for its client alone: fd 1 copied for the transport, pointed at stderr | [`v1alpha1/util/stdioutil/`](./v1alpha1/util/stdioutil) |
@@ -67,11 +68,11 @@ The module root is the `tunneld` command; the library tiers sit under it with
 stable/alpha versioning:
 
 ```
-github.com/tunnel-pizza/tunneld           — package main. Signals → context →
+github.com/tunneld-it/tunneld           — package main. Signals → context →
                                             Execute, and nothing else.
-github.com/tunnel-pizza/tunneld/v1        — stable Builder contract, Err*
+github.com/tunneld-it/tunneld/v1        — stable Builder contract, Err*
                                             sentinels, env / default constants.
-github.com/tunnel-pizza/tunneld/v1alpha1  — current implementation: command
+github.com/tunneld-it/tunneld/v1alpha1  — current implementation: command
                                             assembly, the tunnel it runs, the
                                             version resolution. May change
                                             between alpha revisions.
@@ -1116,10 +1117,10 @@ Patch releases are automatic. Every push to `main` runs the jobs in
   with `docker buildx imagetools create`, writing a manifest list over the two
   digests already in the registry under the release tag and `latest` (nothing
   is rebuilt), and signs the list's own digest; warms `proxy.golang.org` so
-  [pkg.go.dev](https://pkg.go.dev/github.com/tunnel-pizza/tunneld) surfaces
+  [pkg.go.dev](https://pkg.go.dev/github.com/tunneld-it/tunneld) surfaces
   the version; and, only with the repository variable `NPM_PUBLISH` set to
   `true`, publishes the six platform packages,
-  `@tunnel-pizza/tunneld-<platform>`, to npm with provenance, through npm's
+  `@tunneld-it/tunneld-<platform>`, to npm with provenance, through npm's
   trusted publisher binding for this repo and workflow (no token). `make
   npm-packages` makes each from `dist/`: the binary the launcher resolves,
   the notices, and `package.json` made over with the platform's name, `os`

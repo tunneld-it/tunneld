@@ -6,7 +6,7 @@ import (
 	"os"
 	"path/filepath"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // name is the directory under the user's cache directory.

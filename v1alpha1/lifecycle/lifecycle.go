@@ -20,13 +20,13 @@ import (
 	"sync"
 
 	"github.com/spf13/cobra"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/kubernetes"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/stdioutil"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/hooks"
+	"github.com/tunneld-it/tunneld/v1alpha1/kubernetes"
+	"github.com/tunneld-it/tunneld/v1alpha1/logs"
+	"github.com/tunneld-it/tunneld/v1alpha1/pid"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/envutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/stdioutil"
 )
 
 // StopHint is what a run with nothing left to draw is told stops it. The

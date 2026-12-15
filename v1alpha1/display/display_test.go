@@ -16,9 +16,9 @@ import (
 
 	"github.com/creack/pty"
 	pkgbrowser "github.com/pkg/browser"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/console"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // discard is the logger every test hands to Panel: nothing under test

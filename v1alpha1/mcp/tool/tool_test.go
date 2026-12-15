@@ -12,11 +12,11 @@ import (
 	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	v1types "github.com/tunnel-pizza/tunneld/v1/types"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	v1types "github.com/tunneld-it/tunneld/v1/types"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // logged is a Context logging into a buffer, and what it has logged so far.

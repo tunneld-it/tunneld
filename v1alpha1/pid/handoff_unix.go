@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // Handoff is a run with a command after --: exe run with args, the run's own

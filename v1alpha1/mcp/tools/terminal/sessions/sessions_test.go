@@ -6,13 +6,13 @@ import (
 	"strings"
 	"testing"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	v1types "github.com/tunnel-pizza/tunneld/v1/types"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool/tooltest"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	v1types "github.com/tunneld-it/tunneld/v1/types"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool/tooltest"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/types"
 )
 
 // TestTerminalSessionsListing pins how terminal_sessions is listed: its

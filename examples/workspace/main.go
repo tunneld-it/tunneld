@@ -19,7 +19,7 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1"
+	"github.com/tunneld-it/tunneld/v1alpha1"
 )
 
 func main() {

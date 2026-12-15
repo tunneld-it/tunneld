@@ -20,7 +20,7 @@ ARG TARGETOS TARGETARCH
 # back to build info, which inside a COPYed source tree has no VCS stamp and
 # would report "unknown" to anyone running `tunneld version` in a container.
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
-      -ldflags "-s -w -X github.com/tunnel-pizza/tunneld/v1alpha1.version=${VERSION}" \
+      -ldflags "-s -w -X github.com/tunneld-it/tunneld/v1alpha1.version=${VERSION}" \
       -o /tunneld .
 
 # The binary alone, one layer: another image can take it on top of its own, as

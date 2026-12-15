@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // TestDir pins where a run's files go: $TUNNELD_CACHE_DIR whole when set,

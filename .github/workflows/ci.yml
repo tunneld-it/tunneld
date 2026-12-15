@@ -125,8 +125,9 @@ jobs:
   build-test:
     needs: [prepare]
     runs-on: ${{ matrix.os }}
-    # A cell takes 6 minutes at most; one still going at 10 is hung.
-    timeout-minutes: 10
+    # A cell takes 6 minutes at most, and nearly 11 on macOS Intel with a cold
+    # Go cache, as after a dependency change; one still going at 15 is hung.
+    timeout-minutes: 15
     strategy:
       fail-fast: false
       matrix:

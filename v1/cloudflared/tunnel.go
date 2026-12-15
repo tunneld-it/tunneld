@@ -1,4 +1,4 @@
-// Package pkg is a tunnel from the provider, and cloudflared on it: NewTunnel asks for one at its /cloudflared,
+// Package cloudflared is a tunnel from the provider, and cloudflared on it: NewTunnel asks for one at its /cloudflared,
 // Tunnel is its answer, decoded onto cloudflared's own types, and NewSupervisor runs cloudflared's supervisor on it.
 package cloudflared
 
@@ -92,7 +92,7 @@ func NewTunnel(ctx context.Context, provider string, rules []config.UnvalidatedI
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
-	// Who's asking, as tunneld names itself to the provider: its product token, and libtunnel's platform comment
+	// Who's asking, as tunneld names itself to the provider: its product token, and the platform comment
 	// (GOOS/GOARCH; go version), which the provider answers as client.Config's Version and Arch.
 	request.Header.Set("User-Agent", fmt.Sprintf("%s (%s/%s; %s)", product, runtime.GOOS, runtime.GOARCH, runtime.Version()))
 	response, err := tunnel.client.Do(request)
@@ -187,7 +187,7 @@ func (t *Tunnel) Token() string {
 // and who's asking.
 func (t *Tunnel) Headers() http.Header { return t.headers }
 
-// TunnelID is the tunnel's id, as cloudflared registers it: its token's t, its record's and its edge's.
+// TunnelID is the tunnel's id, as cloudflared registers it: its token's t, and its edge's.
 func (t *Tunnel) TunnelID() string {
 	return t.Supervisor.Config.NamedTunnel.Credentials.TunnelID.String()
 }

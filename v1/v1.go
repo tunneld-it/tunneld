@@ -4,11 +4,11 @@
 //
 // The tunneld tier is two packages:
 //
-//   - github.com/tunnel-pizza/tunneld/v1 (this package) — the Builder
+//   - github.com/tunneld-it/tunneld/v1 (this package) — the Builder
 //     contract, the Err* sentinels, and the constants naming every
 //     environment knob and default. Declare types with these and match
 //     errors against them.
-//   - github.com/tunnel-pizza/tunneld/v1alpha1 — the implementation: New,
+//   - github.com/tunneld-it/tunneld/v1alpha1 — the implementation: New,
 //     the command assembly, the tunnel it runs, the version resolution.
 //
 // New lives in v1alpha1 rather than here, so application code constructs from
@@ -43,7 +43,7 @@ import (
 	"net/url"
 
 	"github.com/spf13/cobra"
-	"github.com/tunnel-pizza/tunneld/v1/origin"
+	"github.com/tunneld-it/tunneld/v1/origin"
 )
 
 // Logger is the logger the tunnel and its helpers write to — an alias for

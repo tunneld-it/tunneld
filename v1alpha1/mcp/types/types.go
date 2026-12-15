@@ -4,9 +4,9 @@
 package types
 
 import (
-	v1types "github.com/tunnel-pizza/tunneld/v1/types"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
+	v1types "github.com/tunneld-it/tunneld/v1/types"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/errors/refusals"
 	"go.opentelemetry.io/otel/attribute"
 )
 

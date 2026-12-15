@@ -1,4 +1,4 @@
-module github.com/tunnel-pizza/tunneld
+module github.com/tunneld-it/tunneld
 
 // 1.27.3 is the toolchain tunneld is built and tested with. The module's own
 // needs are older — 1.24 for generic type aliases (`type BuilderV1[T any] =

@@ -9,7 +9,7 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach/shell/ttyshim"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell/ttyshim"
 )
 
 // shimReason is why the program at path cannot be given the terminal shim,

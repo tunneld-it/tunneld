@@ -17,8 +17,8 @@ import (
 	"strconv"
 	"strings"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/cacheutil"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/cacheutil"
 )
 
 // errLocked is what lock returns when another process holds the lock.

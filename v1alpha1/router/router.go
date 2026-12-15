@@ -43,12 +43,12 @@ import (
 	"syscall"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/hooks"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/netutil"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
+	"github.com/tunneld-it/tunneld/v1alpha1/hooks"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/netutil"
 )
 
 // Cookie is the sticky-routing cookie an explicit top-level pick answers

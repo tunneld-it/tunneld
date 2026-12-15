@@ -18,7 +18,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
+	"github.com/tunneld-it/tunneld/v1alpha1/pid"
 )
 
 // TestStatusPipe pins which descriptors are a launcher's status pipe: a pipe or

@@ -19,11 +19,11 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 )
 
 // envelope is the shape a real token has: a tagged JSON envelope, so it carries
@@ -883,10 +883,10 @@ func TestATokenBeingAppliedRefusesAnother(t *testing.T) {
 	if code := token("3"); code != 200 {
 		t.Errorf("a token PATCH after the reopen saved = %d, want 200", code)
 	}
-	<-c.Token() // taken as messages-only
+	<-c.Token() // taken as the one the run already has
 	c.Save(cache.WithSavedToken(envelope + "-3"))
 	if code := token("4"); code != 200 {
-		t.Errorf("a token PATCH after a messages-only save = %d, want 200", code)
+		t.Errorf("a token PATCH after a re-sent token's save = %d, want 200", code)
 	}
 }
 

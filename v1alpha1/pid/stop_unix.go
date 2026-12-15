@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // How long Stop waits for the runs it signalled, and how often it looks.

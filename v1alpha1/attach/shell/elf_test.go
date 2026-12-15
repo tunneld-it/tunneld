@@ -7,7 +7,7 @@ import (
 	"runtime"
 	"testing"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach/shell/ttyshim"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell/ttyshim"
 )
 
 // TestShimReason pins which programs get the shim: a dynamically linked

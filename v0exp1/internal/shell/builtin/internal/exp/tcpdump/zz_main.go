@@ -22,7 +22,7 @@ import (
 	"time"
 
 	"github.com/sirupsen/logrus"
-	bbmain "github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
+	bbmain "github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
 
 	"github.com/gopacket/gopacket"
 	pcap "github.com/packetcap/go-pcap"

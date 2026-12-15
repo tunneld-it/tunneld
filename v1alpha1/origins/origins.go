@@ -23,7 +23,7 @@ import (
 	"sync"
 	"unicode"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // keyWidth is how much of the digest a key carries. Sixteen hex characters is

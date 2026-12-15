@@ -16,28 +16,25 @@ package run
 import (
 	"cmp"
 	"context"
-	"encoding/json"
-	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
 	"net/url"
 	"os"
-	"reflect"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/spf13/cobra"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
+	"github.com/tunneld-it/tunneld/v1alpha1/console"
+	"github.com/tunneld-it/tunneld/v1alpha1/display"
+	"github.com/tunneld-it/tunneld/v1alpha1/lifecycle"
+	"github.com/tunneld-it/tunneld/v1alpha1/router"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 )
 
 // Option configures a RunImpl, at construction or for one call to Run.
@@ -622,7 +619,7 @@ func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (ne
 	for waiting := true; waiting; {
 		select {
 		case token := <-tokens:
-			if sameToken(token, saved) {
+			if token == saved {
 				if !own {
 					log.Info("the token sent is the one this tunnel already has; keeping the tunnel")
 					// A PATCH sent it: settled, so the cache takes the next.
@@ -691,33 +688,6 @@ func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (ne
 
 // empty reports whether origins has no origin in it.
 func empty(origins v1.Origins) bool { return origins == nil || origins.Len() == 0 }
-
-// sameToken reports whether a and b are one token: equal as JSON — the same
-// fields, in any order, with any spacing — or, when either is not JSON,
-// equal as strings.
-func sameToken(a, b string) bool {
-	x, errA := decodeToken(a)
-	y, errB := decodeToken(b)
-	if errA != nil || errB != nil {
-		return a == b
-	}
-	return reflect.DeepEqual(x, y)
-}
-
-// decodeToken is a token as JSON, with its numbers kept as they were written. A
-// trailing value after the first is not one token, and is an error.
-func decodeToken(token string) (any, error) {
-	dec := json.NewDecoder(strings.NewReader(token))
-	dec.UseNumber()
-	var v any
-	if err := dec.Decode(&v); err != nil {
-		return nil, err
-	}
-	if dec.More() {
-		return nil, errors.New("more than one JSON value")
-	}
-	return v, nil
-}
 
 // openEnv is the hammer, and the one thing about how a run is shown that is
 // typed rather than derived: OPEN=false shows this run nothing. No frame takes

@@ -7,7 +7,7 @@ package v1alpha1_test
 import (
 	"fmt"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1"
+	"github.com/tunneld-it/tunneld/v1alpha1"
 )
 
 // New returns a Builder configured by its options; finalize with Command,

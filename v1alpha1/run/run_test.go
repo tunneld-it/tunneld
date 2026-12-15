@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/lifecycle"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/router"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 )
 
 // TestPublicURL pins the routing contract: with more than one origin every
@@ -48,37 +48,6 @@ func TestPublicURL(t *testing.T) {
 	}
 	if public.RawQuery != "" {
 		t.Errorf("publicURL mutated its argument: RawQuery = %q, want empty", public.RawQuery)
-	}
-}
-
-// TestSameToken pins what counts as the token a tunnel already has: the same
-// JSON, however it is spaced or its keys ordered, with numbers compared as
-// written — and anything that is not JSON compared as it is.
-func TestSameToken(t *testing.T) {
-	const saved = `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0","port":7844}}`
-	for _, tc := range []struct {
-		name string
-		a, b string
-		want bool
-	}{
-		{"byte for byte", saved, saved, true},
-		{"keys reordered", saved, `{"token":{"port":7844,"secret":"c2VjcmV0","hostname":"0tk.tunneld.domain"},"backend":"cloudflare"}`, true},
-		{"spaced out", saved, "{ \"backend\" : \"cloudflare\",\n \"token\": {\"hostname\":\"0tk.tunneld.domain\", \"secret\":\"c2VjcmV0\", \"port\": 7844} }\n", true},
-		{"another secret", saved, `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"b3RoZXI=","port":7844}}`, false},
-		{"a key missing", saved, `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"}}`, false},
-		{"a number as written", `{"n":1}`, `{"n":1.0}`, false},
-		{"numbers past a float's precision", `{"n":9007199254740993}`, `{"n":9007199254740992}`, false},
-		{"empty against a token", "", saved, false},
-		{"not JSON, equal", "patched", "patched", true},
-		{"not JSON, different", "patched", "other", false},
-		{"two values are not one token", saved + saved, saved, false},
-	} {
-		if got := sameToken(tc.a, tc.b); got != tc.want {
-			t.Errorf("%s: sameToken = %v, want %v", tc.name, got, tc.want)
-		}
-		if got := sameToken(tc.b, tc.a); got != tc.want {
-			t.Errorf("%s, swapped: sameToken = %v, want %v", tc.name, got, tc.want)
-		}
 	}
 }
 

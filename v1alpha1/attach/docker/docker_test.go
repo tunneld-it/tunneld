@@ -21,7 +21,7 @@ import (
 	"github.com/moby/moby/client"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // discard is the logger every test here uses: these paths log warnings that

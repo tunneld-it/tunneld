@@ -8,10 +8,10 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/errors/refusals"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/types"
 	"go.opentelemetry.io/otel/attribute"
 )
 

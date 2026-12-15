@@ -12,7 +12,7 @@ import (
 	"testing"
 
 	"github.com/creack/pty"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"time"
 )
 

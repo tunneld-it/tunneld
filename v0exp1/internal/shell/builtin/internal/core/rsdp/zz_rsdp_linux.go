@@ -30,7 +30,7 @@ import (
 	"fmt"
 	"log"
 
-	bbmain "github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
+	bbmain "github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
 	"github.com/u-root/u-root/pkg/acpi"
 )
 

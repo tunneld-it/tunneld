@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach/shell/ttyshim"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell/ttyshim"
 )
 
 // TestPageLayout pins the bytes the shim reads: magic, version, the socket,

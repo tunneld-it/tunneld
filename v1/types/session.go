@@ -1,6 +1,6 @@
 package types
 
-import "github.com/tunnel-pizza/tunneld/v1/origin"
+import "github.com/tunneld-it/tunneld/v1/origin"
 
 // Session is one origin, with the address the other terminal tools take it
 // at.

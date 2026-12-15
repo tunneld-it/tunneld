@@ -17,9 +17,9 @@ import (
 
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach/shell"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // needsPTY skips a test on a platform with no pseudo-terminals, as the shell

@@ -11,7 +11,7 @@
 // This package is the process shell and nothing more: it turns signals into a
 // context and hands that to the command the builder assembles. The command
 // itself — flags, help, the tunnel it runs — comes from
-// [github.com/tunnel-pizza/tunneld/v1alpha1], which is also how another
+// [github.com/tunneld-it/tunneld/v1alpha1], which is also how another
 // program embeds tunneld as a subcommand of its own.
 package main
 
@@ -22,9 +22,9 @@ import (
 	"os/signal"
 	"syscall"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1"
+	"github.com/tunneld-it/tunneld/v1alpha1/pid"
 )
 
 func main() {

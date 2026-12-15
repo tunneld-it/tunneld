@@ -17,7 +17,7 @@ import (
 	"strings"
 
 	"github.com/florianl/go-tc"
-	bbmain "github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
+	bbmain "github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
 	trafficctl "github.com/u-root/u-root/pkg/tc"
 
 	// To build the dependencies of this package with TinyGo, we need to include

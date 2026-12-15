@@ -19,9 +19,9 @@ import (
 
 	"connectrpc.com/connect"
 	"github.com/creack/pty"
-	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/procutil"
+	hooksv1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/envutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 	"golang.org/x/sys/unix"
 )
 

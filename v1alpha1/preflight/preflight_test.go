@@ -392,9 +392,9 @@ func TestAssessment(t *testing.T) {
 
 func TestPlatformNames(t *testing.T) {
 	cases := []struct{ goos, goarch, asset, npm string }{
-		{"darwin", "arm64", "tunneld-darwin-arm64", "@tunnel-pizza/tunneld-darwin-arm64"},
-		{"linux", "amd64", "tunneld-linux-x64", "@tunnel-pizza/tunneld-linux-x64"},
-		{"windows", "amd64", "tunneld-win32-x64.exe", "@tunnel-pizza/tunneld-win32-x64"},
+		{"darwin", "arm64", "tunneld-darwin-arm64", "@tunneld-it/tunneld-darwin-arm64"},
+		{"linux", "amd64", "tunneld-linux-x64", "@tunneld-it/tunneld-linux-x64"},
+		{"windows", "amd64", "tunneld-win32-x64.exe", "@tunneld-it/tunneld-win32-x64"},
 		{"linux", "386", "", ""},
 		{"freebsd", "amd64", "", ""},
 	}
@@ -438,7 +438,7 @@ func downloads(t *testing.T) *httptest.Server {
 		http.Redirect(w, r, "/blob/tunneld-test?sig=x", http.StatusFound)
 	})
 	mux.HandleFunc("/blob/tunneld-test", file)
-	mux.HandleFunc("/npm/@tunnel-pizza/tunneld-test", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/npm/@tunneld-it/tunneld-test", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		fmt.Fprintf(w, `{"dist-tags":{"latest":"1.2.3"},"versions":{"1.2.3":{"dist":{"tarball":"%s/npm/-/tunneld-test-1.2.3.tgz"}}}}`, server.URL)
 	})
@@ -453,7 +453,7 @@ func TestDownloads(t *testing.T) {
 	p := local(t, server)
 	p.releases = server.URL + "/releases"
 	p.npmRegistry = server.URL + "/npm"
-	p.asset, p.npmPackage = "tunneld-test", "@tunnel-pizza/tunneld-test"
+	p.asset, p.npmPackage = "tunneld-test", "@tunneld-it/tunneld-test"
 	host := strings.TrimPrefix(server.URL, "https://")
 
 	p.version = "v1.2.3"

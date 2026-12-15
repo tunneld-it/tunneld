@@ -12,10 +12,10 @@ import (
 
 // modulePath is tunneld's import path — used to find tunneld's own entry in a
 // build's info, which is where a `go install`ed binary records its version.
-const modulePath = "github.com/tunnel-pizza/tunneld"
+const modulePath = "github.com/tunneld-it/tunneld"
 
 // version is stamped into a release binary via
-// -ldflags "-X github.com/tunnel-pizza/tunneld/v1alpha1.version=<tag>". A `go build`
+// -ldflags "-X github.com/tunneld-it/tunneld/v1alpha1.version=<tag>". A `go build`
 // or `go install` that doesn't pass it leaves this empty and Version derives
 // the value from build info instead.
 var version string

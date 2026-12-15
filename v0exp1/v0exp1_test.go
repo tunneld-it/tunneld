@@ -5,7 +5,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin"
+	"github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin"
 )
 
 // TestBuiltin holds Experimental().Builtin() to the package it fronts: the

@@ -7,8 +7,8 @@ import (
 	"testing"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/errors/refusals"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/types"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/errors/refusals"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/types"
 )
 
 // texts is r's texts, failing unless r is a tool error carrying only text.

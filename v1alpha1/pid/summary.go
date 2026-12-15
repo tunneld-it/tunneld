@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 )
 
 // Style is how the summary and the list are painted: Color for ANSI styles,
