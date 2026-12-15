@@ -142,8 +142,8 @@ func WithCommand(cmd *cobra.Command) Option { return func(r *RunImpl) { r.cmd = 
 
 // WithOrigins sets where the origins the run exposes arrive: the first value
 // before the first create request, and each later one, the whole set, a new tunnel from
-// the token the run saved. An empty set is thrown away. Closed, the run keeps
-// the set it has.
+// the token the run saved. A later empty set is thrown away. Closed, the run
+// keeps the set it has.
 func WithOrigins(origins <-chan v1.Origins) Option { return func(r *RunImpl) { r.origins = origins } }
 
 // WithAttached sets what the origins are attached to: told the addresses they
@@ -226,9 +226,10 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
-	// The first set with an origin in it, before the first create request; an empty one
-	// is thrown away. One already sent is taken even when ctx is done, so a
-	// run stopped early still creates with its origins.
+	// The first set, before the first create request, even an empty one: a run
+	// with no origin still has a tunnel to add them to. One already sent is
+	// taken even when ctx is done, so a run stopped early still creates with
+	// its origins.
 	for run.origins != nil && run.current == nil {
 		var first v1.Origins
 		ok := true
@@ -244,7 +245,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		switch {
 		case !ok:
 			run.origins = nil
-		case !empty(first):
+		case first != nil:
 			run.current = first
 		}
 	}

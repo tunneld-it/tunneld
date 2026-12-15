@@ -22,9 +22,11 @@ For embedding tunneld in a Go program, see [embedding.md](./embedding.md).
 The origins are the arguments. One per local service, in order: the first is the
 default and each later one answers on `?n`. A missing scheme implies `http` and
 a missing host implies `localhost`, so `:8000`, `localhost:8000` and
-`http://localhost:8000` are one origin. At least one is required, from argv,
-from `TUNNELD_ORIGINS`, or seeded in code — and argv beats the variable, which
-beats the seed, each replacing the one under it rather than adding to it.
+`http://localhost:8000` are one origin. They come from argv, from
+`TUNNELD_ORIGINS`, or seeded in code — and argv beats the variable, which
+beats the seed, each replacing the one under it rather than adding to it. With
+none from any of them, a run serves this machine's shell (see
+[No arguments at all](#no-arguments-at-all)); `-` is none on purpose.
 
 ```sh
 tunneld :3000 :4000 attach://dockerd/my-container
@@ -795,8 +797,19 @@ https://0t8qsb6pq3.tunneld.domain/
 
 An argument, `TUNNELD_ORIGINS`, or a seed from an embedding program all outrank
 it. A `$SHELL` naming a program that is not there is passed over, with a warning
-naming it, rather than read as an address: a tunnel to nothing is never the
-answer.
+naming it, rather than read as an address.
+
+```sh
+tunneld -
+```
+
+exposes nothing, and does not fall back to a shell. `-` is an origin, the
+run's own terminal, which is not served. The tunnel still comes up: its
+control path, its hooks and its MCP server answer, and every other request is
+a `503` until an origin is added with `origin_add`. `TUNNELD_ORIGINS=-` and a
+`-` seed are the same. Beside other origins it adds nothing, so
+`tunneld - :3000` is `tunneld :3000`. A run with no terminal, its stdin a pipe
+as in CI or a sandbox, has none to serve, and there `-` is always nothing.
 
 **In a Kubernetes pod** (`KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`
 set), a bare run first looks for the pod's own apps: TCP sockets already
@@ -828,7 +841,7 @@ shell. It has its own line editor (history, completion, the arrow keys) and its
 own language, which is not POSIX: `export`, `$(…)` and `&&` are spelled
 differently. History lasts as long as the session; nothing is stored. Not on
 Windows, which has no pseudo-terminal to serve it on: there, a run with no
-shell of its own is refused for having no origin.
+shell of its own serves no origin, as `tunneld -` does.
 
 It brings commands with it: every one of [u-root](https://github.com/u-root/u-root)'s
 that builds for the system — `ls`, `cat`, `grep`, `find`, `tar`, `wget`

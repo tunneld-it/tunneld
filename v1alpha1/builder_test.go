@@ -1300,18 +1300,19 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	// A set with no origin in it is thrown away, before the first create request and
-	// while the run waits: the run creates with the next set that has one.
-	t.Run("an empty set of origins is thrown away", func(t *testing.T) {
+	// An empty first set is created with, so a run with no origin has a
+	// tunnel; a later empty set is thrown away, and the run creates again
+	// only with the next set that has one.
+	t.Run("an empty first set is created with, a later one thrown away", func(t *testing.T) {
 		first, next := live(public), live(public)
 		h := newRunHarness(t, first, ":3000")
 		h.tunnels = append(h.tunnels, next)
 		next.order = &h.order
 		changes := make(chan v1.Origins, 2)
 		changes <- originsOf(t)
-		changes <- originsOf(t, "http://localhost:3000")
 		v1.Apply(h.b, WithRun(sendingOrigins{run.New(), changes}))
-		ctx, cancel := context.WithCancel(t.Context())
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
 		saves := 0
 		h.cache.onSave = func() {
 			saves++
@@ -1328,7 +1329,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("run() = %v, want nil after a signal", err)
 		}
 		if len(h.tokens) != 2 {
-			t.Errorf("created %d times (%q), want twice: once per set with an origin", len(h.tokens), h.tokens)
+			t.Errorf("created %d times (%q), want twice: the empty first set, then the set with origins", len(h.tokens), h.tokens)
 		}
 	})
 
@@ -2271,16 +2272,20 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 		onPath  []string // fake shells on $PATH
 		shell   string   // $SHELL: a fake's name, a path that is not there, or ""
 		args    []string
+		env     string // TUNNELD_ORIGINS
 		want    string // the fake chosen, "builtin", ":3000", or "" for none
 		mention string
 	}{
-		{"a runnable $SHELL is the origin", []string{"zsh", "bash", "sh"}, "zsh", nil, "zsh", ""},
-		{"an unrunnable $SHELL is passed over for bash", []string{"bash", "sh"}, "missing", nil, "bash", "not exposing $SHELL"},
-		{"no $SHELL is bash", []string{"bash", "sh"}, "", nil, "bash", ""},
-		{"no bash is sh", []string{"sh"}, "", nil, "sh", ""},
-		{"no shell at all is the built-in one, parsed like any origin", nil, "", nil, "builtin", "interpolated into"},
-		{"an unrunnable $SHELL and nothing else is the built-in one", nil, "missing", nil, "builtin", "not exposing $SHELL"},
-		{"an argument outranks it", []string{"bash"}, "", []string{":3000"}, ":3000", ""},
+		{"a runnable $SHELL is the origin", []string{"zsh", "bash", "sh"}, "zsh", nil, "", "zsh", ""},
+		{"an unrunnable $SHELL is passed over for bash", []string{"bash", "sh"}, "missing", nil, "", "bash", "not exposing $SHELL"},
+		{"no $SHELL is bash", []string{"bash", "sh"}, "", nil, "", "bash", ""},
+		{"no bash is sh", []string{"sh"}, "", nil, "", "sh", ""},
+		{"no shell at all is the built-in one, parsed like any origin", nil, "", nil, "", "builtin", "interpolated into"},
+		{"an unrunnable $SHELL and nothing else is the built-in one", nil, "missing", nil, "", "builtin", "not exposing $SHELL"},
+		{"an argument outranks it", []string{"bash"}, "", []string{":3000"}, "", ":3000", ""},
+		{"- outranks it and serves nothing", []string{"zsh"}, "zsh", []string{"-"}, "", "", "not serving the run's own terminal"},
+		{"- in the environment outranks it", []string{"zsh"}, "zsh", nil, "-", "", "not serving the run's own terminal"},
+		{"- beside an origin adds nothing to it", []string{"zsh"}, "zsh", []string{"-", ":3000"}, "", ":3000", "not serving the run's own terminal"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -2289,7 +2294,7 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 				paths[name] = fake(t, dir, name)
 			}
 			t.Setenv("PATH", dir)
-			t.Setenv(v1.OriginsEnv, "") // a developer's shell must not seed this
+			t.Setenv(v1.OriginsEnv, tc.env) // a developer's shell must not seed this
 			switch tc.shell {
 			case "":
 				t.Setenv("SHELL", "")
@@ -2329,8 +2334,11 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 			}) {
 				t.Errorf("Origins() = %v, want %v", got, want)
 			}
-			if tc.mention != "" && len(want) > 0 && !strings.Contains(stderr.String(), tc.mention) {
+			if tc.mention != "" && (len(want) > 0 || tc.want == "") && !strings.Contains(stderr.String(), tc.mention) {
 				t.Errorf("stderr %q does not mention %q", stderr.String(), tc.mention)
+			}
+			if tc.want == "" && strings.Contains(stderr.String(), "autodetect: starting") {
+				t.Errorf("stderr %q: autodetect ran", stderr.String())
 			}
 		})
 	}

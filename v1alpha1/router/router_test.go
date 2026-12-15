@@ -172,8 +172,8 @@ func TestRouteNothingStillServes(t *testing.T) {
 				t.Fatalf("GET /: %v", err)
 			}
 			_ = res.Body.Close()
-			if res.StatusCode != http.StatusNotFound {
-				t.Errorf("GET / = %d, want 404", res.StatusCode)
+			if res.StatusCode != http.StatusServiceUnavailable {
+				t.Errorf("GET / = %d, want 503", res.StatusCode)
 			}
 		})
 	}
@@ -1034,8 +1034,8 @@ func TestRouteAnAddedOrigin(t *testing.T) {
 		return resp.StatusCode, body
 	}
 
-	if code, _ := fetch("/"); code != http.StatusNotFound {
-		t.Fatalf("GET / with no origins = %d, want 404", code)
+	if code, _ := fetch("/"); code != http.StatusServiceUnavailable {
+		t.Fatalf("GET / with no origins = %d, want 503", code)
 	}
 	web, _ := url.Parse("http://web:3000")
 	list.Add(origins.NewOrigin(web))

@@ -505,9 +505,10 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	// it has its own guard (authorize), and the panel answers nothing there.
 	//
 	// With no origins the tunnel still comes up and the control path still
-	// answers; every other request is a 404 until one is added.
+	// answers; every other request is a 503 until one is added. 503 and not
+	// 404: the address is right and will serve, and the edge caches a 404.
 	var site http.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		http.Error(w, "tunneld: nothing is exposed here yet", http.StatusNotFound)
+		http.Error(w, "tunneld: nothing is exposed here yet", http.StatusServiceUnavailable)
 	})
 	if origins != nil {
 		site = redirect(origins, logged(route.requests, route.proxy(site)))

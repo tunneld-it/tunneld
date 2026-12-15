@@ -547,6 +547,13 @@ func Parse(log v1.Logger, settled []string) *OriginsImpl {
 			log.Warn("dropping an origin", "origin", s, "reason", "empty, pass a local service URL (e.g. http://localhost:3000)")
 			continue
 		}
+		// "-" is the run's own terminal. It is not served, so it adds no
+		// origin; it is still an origin given, so the run does not fall back
+		// to a shell.
+		if s == "-" {
+			log.Info("not serving the run's own terminal", "origin", word)
+			continue
+		}
 		// Short circuit for executables: a path to a binary is not a URL, and the attacher runs it
 		if path, ok := Resolve(s); ok {
 			// Built rather than parsed, and done with: the reference resolved
