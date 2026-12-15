@@ -24,6 +24,7 @@ import (
 	"crypto/x509"
 	_ "embed"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"html/template"
@@ -43,10 +44,12 @@ import (
 	"time"
 
 	v1 "github.com/tunneld-it/tunneld/v1"
+	v1types "github.com/tunneld-it/tunneld/v1/types"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/hooks"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/util/netutil"
 )
 
@@ -194,10 +197,11 @@ type routes struct {
 	stops []func()
 }
 
-// New returns a RouterImpl configured by opts: no origins, none owning
-// WebSockets, nothing in front, a logger that discards, and the mux that
-// answers the ControlPath with the router's own endpoints:
+// New returns a RouterImpl configured by opts: no origins, nothing in front,
+// a logger that discards, and the mux that answers the ControlPath with the
+// router's own endpoints:
 //
+//	GET ControlPath          200 the run's status, as JSON (see status)
 //	GET ControlPath+"ping"   200 "pong": this tunnel reaches this tunneld
 //
 // and, once WithCache has been applied, whatever the cache's Handlers answer —
@@ -521,7 +525,7 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	gate := route.env.auth
 	route.env.mu.Unlock()
 	site = gate.Handler(metadata(site, gate))
-	control := route.cors(route.authorize(route.mux))
+	control := route.cors(route.authorize(route.status(route.mux)))
 	routing, stop := context.WithCancel(context.WithoutCancel(ctx))
 	// TLS, under a self-signed certificate the tunnel does not check, so
 	// HTTP/2 is offered beside HTTP/1.1: the tunnel sends HooksService over
@@ -553,6 +557,12 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 		TLSConfig: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w = &unstored{ResponseWriter: w}
+			// The prefix without its slash is tunneld's too, and answers as
+			// the prefix does: an origin never serves a path that names it.
+			if r.URL.Path == strings.TrimSuffix(ControlPath, "/") {
+				r = r.Clone(r.Context())
+				r.URL.Path, r.URL.RawPath = ControlPath, ""
+			}
 			if strings.HasPrefix(r.URL.Path, ControlPath) {
 				control.ServeHTTP(w, r)
 				return
@@ -575,6 +585,38 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	}
 	log.Info("routing origins", "listen", local.Host, "origins", n)
 	return local, nil
+}
+
+// status answers GET and HEAD of the ControlPath itself, and of the prefix
+// without its slash, with the run as JSON: its version, the provider it
+// created against, the machine as terminal_sessions gives it, and every
+// origin, as origin_list gives them. Never an origin's arguments or URI.
+// Behind authorize like the rest, so only the secret reads it.
+func (r *RouterImpl) status(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path != ControlPath || (req.Method != http.MethodGet && req.Method != http.MethodHead) {
+			next.ServeHTTP(w, req)
+			return
+		}
+		r.env.mu.Lock()
+		c := r.env.cache
+		r.env.mu.Unlock()
+		machine := tool.Context{Cache: c}.Machine()
+		out := struct {
+			Version  string            `json:"version,omitempty"`
+			Provider string            `json:"provider"`
+			Machine  v1types.Machine   `json:"machine"`
+			Origins  []v1types.Session `json:"origins"`
+		}{c.Get("TUNNELD_VERSION"), r.origin(), machine, []v1types.Session{}}
+		if r.origins != nil {
+			all := r.origins.All()
+			for _, o := range all {
+				out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(machine.Tunnel, o, len(all))})
+			}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(out)
+	})
 }
 
 // authorize guards the ControlPath. In order: a path and method

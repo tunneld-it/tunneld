@@ -187,11 +187,13 @@ terminals are unaffected wherever they are listed.
 ### The control path
 
 Every tunnel, one origin or several, keeps `/_tunneld/` for tunneld itself: a
-path under it is answered by tunneld and never reaches an origin. Everything
-else is the origins', passed through exactly as it was sent.
+path under it, and `/_tunneld` without its slash, which answers as
+`/_tunneld/` does, is answered by tunneld and never reaches an origin.
+Everything else is the origins', passed through exactly as it was sent.
 
 | Path | Auth | Answers |
 | ---- | ---- | ------- |
+| `GET /_tunneld/` | token | the run's status, `application/json`: `{version, provider, machine: {tunnel, hostname, username, pid, pwd}, origins: [{scheme, provider, ref, id, address}]}`, every origin as [`origin_list`](#agents) gives it, never its arguments or URI |
 | `GET /_tunneld/ping` | none | `200 pong`: the edge, the tunnel and tunneld are all up, whatever state the origins are in |
 | `GET /_tunneld/.env` | token | the run's cache file as last saved — `TUNNELD_TOKEN` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
 | `POST /_tunneld/mcp` | token, or a token for it from anyone signed in at the provider on an unprotected tunnel or, on an SSO tunnel, a listed person | an [MCP](https://modelcontextprotocol.io) server for agents: see [Agents](#agents) |

@@ -259,11 +259,13 @@ func TestControlPath(t *testing.T) {
 	}{
 		"ping":                     {"GET", "/_tunneld/ping", 200, "pong"},
 		"ping answers HEAD as GET": {"HEAD", "/_tunneld/ping", 200, ""},
-		"ping by another method needs the secret": {"POST", "/_tunneld/ping", 401, ""},
-		"an unregistered one is not the origin's": {"GET", "/_tunneld/nope", 401, ""},
-		"a lookalike prefix is the origin's":      {"GET", "/_tunneldx", 200, "A|/_tunneldx"},
-		"a doubled slash reaches the origin":      {"GET", "/a//b", 200, "A|/a//b"},
-		"a dot segment reaches the origin":        {"GET", "/a/../b", 200, "A|/a/../b"},
+		"ping by another method needs the secret":  {"POST", "/_tunneld/ping", 401, ""},
+		"an unregistered one is not the origin's":  {"GET", "/_tunneld/nope", 401, ""},
+		"the root needs the secret":                {"GET", "/_tunneld/", 401, ""},
+		"the prefix without its slash is the root": {"GET", "/_tunneld", 401, ""},
+		"a lookalike prefix is the origin's":       {"GET", "/_tunneldx", 200, "A|/_tunneldx"},
+		"a doubled slash reaches the origin":       {"GET", "/a//b", 200, "A|/a//b"},
+		"a dot segment reaches the origin":         {"GET", "/a/../b", 200, "A|/a/../b"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			req, err := http.NewRequest(tc.method, base+tc.path, nil)
@@ -294,6 +296,50 @@ func TestControlPath(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, strings.TrimSuffix(u.String(), "/")+"/_tunneld/ping", nil)
 	if _, body := get(t, loopback, req); body != "pong" {
 		t.Errorf("a lone origin's ping = %q, want pong", body)
+	}
+}
+
+// TestControlStatus pins the ControlPath's own answer: the run as JSON, to
+// the secret alone, at the prefix with or without its slash — its version,
+// the provider, the machine from the run's .env, and every origin by its ID
+// at its address, never an origin's arguments or URI.
+func TestControlStatus(t *testing.T) {
+	secret := []byte("0123456789abcdef0123456789abcdef")
+	list := origins.New(origins.WithOrigins(
+		origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:3000"}),
+		origins.NewOrigin(&url.URL{Scheme: "exec", Path: "/usr/bin/k9s", RawQuery: "arg=--readonly"}),
+	))
+	c := cache.New(cache.WithDir(t.TempDir()))
+	c.Save(cache.WithOrigins(list), cache.WithToken("token"), cache.WithSecret(secret), cache.WithTracking(map[string]string{
+		"TUNNELD_HOSTNAME": "0tabc.tunneld.domain", "TUNNELD_VERSION": "v0.1.126", "HOSTNAME": "box.local", "USERNAME": "christian", "PID": "16653", "PWD": "/work",
+	}))
+	r := New(WithCache(c), WithOrigin(func() string { return "https://tunneld.to" }))
+	u, err := r.Route(t.Context(), WithOrigins(list))
+	if err != nil {
+		t.Fatalf("Route: %v", err)
+	}
+	t.Cleanup(r.Cancel)
+	base := strings.TrimSuffix(u.String(), "/")
+	want := `{"version":"v0.1.126","provider":"https://tunneld.to",` +
+		`"machine":{"tunnel":"0tabc.tunneld.domain","hostname":"box.local","username":"christian","pid":16653,"pwd":"/work"},` +
+		`"origins":[{"scheme":"http","ref":"localhost:3000","id":"` + list.At(0).ID() + `","address":"https://0tabc.tunneld.domain/?` + list.At(0).ID() + `"},` +
+		`{"scheme":"exec","ref":"/usr/bin/k9s","id":"` + list.At(1).ID() + `","address":"https://0tabc.tunneld.domain/?` + list.At(1).ID() + `"}]}` + "\n"
+	for _, path := range []string{"/_tunneld/", "/_tunneld"} {
+		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		if resp, body := get(t, loopback, req); resp.StatusCode != http.StatusUnauthorized || body != "" {
+			t.Errorf("GET %s without the secret = %d %q, want a bare 401", path, resp.StatusCode, body)
+		}
+		req.Header.Set("Authorization", tokenOf(secret))
+		resp, body := get(t, loopback, req)
+		if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "application/json" {
+			t.Errorf("GET %s = %d %s, want 200 application/json", path, resp.StatusCode, resp.Header.Get("Content-Type"))
+		}
+		if body != want {
+			t.Errorf("GET %s =\n%s\nwant\n%s", path, body, want)
+		}
+		if strings.Contains(body, "--readonly") || strings.Contains(body, "exec:///") {
+			t.Errorf("GET %s = %s, want no arguments and no URI", path, body)
+		}
 	}
 }
 
