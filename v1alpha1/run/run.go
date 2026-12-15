@@ -264,7 +264,9 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
-	spec := run.spec
+	// A token in the environment, a run payload's included, is the tunnel to
+	// take up first, over the one cached.
+	spec := cmp.Or(os.Getenv(tunnel.TokenEnv), run.spec)
 	for {
 		tun, stop := run.create(ctx, spec)
 		mu.Lock()

@@ -4499,6 +4499,51 @@ func urlsOf(origins v1.Origins) []*url.URL {
 	return out
 }
 
+// TestATokenHandedInWins pins TUNNELD_TOKEN handed to a run: in a run
+// payload's env, or the environment it started in, it is the tunnel the first
+// create takes up, over the one cached; with none, the cached one is.
+func TestATokenHandedInWins(t *testing.T) {
+	for name, tc := range map[string]struct {
+		payload, env, want string
+	}{
+		"in a run payload":   {"payload-token", "", "payload-token"},
+		"in the environment": {"", "env-token", "env-token"},
+		"none":               {"", "", "cached-spec"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan struct{})}
+			h := newRunHarness(t, fake, "http://localhost:3000")
+			t.Setenv(tunnel.TokenEnv, tc.env)
+			t.Setenv(v1.HTTPOriginEnv, "")
+			h.cache.cached = "cached-spec"
+			var created string
+			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
+			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
+				fake.start(ctx, spec)
+				created = fake.hint
+				return fake
+			}))
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h.cache.onSave = cancel
+			done := make(chan error, 1)
+			go func() { done <- h.run(t, ctx) }()
+			start := <-hk.handed
+			env := map[string]string{}
+			if tc.payload != "" {
+				env[tunnel.TokenEnv] = tc.payload
+			}
+			go func() { _ = start(t.Context(), env) }()
+			if err := <-done; err != nil {
+				t.Fatalf("run() = %v", err)
+			}
+			if created != tc.want {
+				t.Errorf("created with %q, want %q", created, tc.want)
+			}
+		})
+	}
+}
+
 // TestPayloadOriginWins pins a run payload's HTTP_ORIGIN kept once the tunnel
 // is up, over the https://<hostname> tunneld would set; and tunneld's own when
 // the payload has none.
