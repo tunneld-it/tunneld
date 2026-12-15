@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package console draws a served terminal on the console tunneld was started
 // from, which is the other way of putting a tunnel in front of a person: the

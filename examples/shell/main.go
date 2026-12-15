@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Command shell exposes a local program as a browser terminal: it seeds a
 // program origin, opens the public URL in a browser, and blocks until

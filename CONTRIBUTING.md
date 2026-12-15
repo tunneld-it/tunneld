@@ -1178,7 +1178,7 @@ package comment by a blank line:
 
 ```go
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 ```
 
 Generated files keep their own notices.

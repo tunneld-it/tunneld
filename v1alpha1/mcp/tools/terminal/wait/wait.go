@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package wait is the terminal_wait tool: what one of the run's terminals
 // prints, read on from where this sign-in stopped or from a cursor, waiting

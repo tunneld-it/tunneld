@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package exec is the terminal_exec tool: running something in one of the
 // run's terminals, typed as the person at it would, with the files it needs

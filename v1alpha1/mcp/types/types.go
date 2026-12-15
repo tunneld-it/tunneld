@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package types is what the MCP tools answer: the output each one returns,
 // named once so the tool and the tool error that answers for it agree. On a

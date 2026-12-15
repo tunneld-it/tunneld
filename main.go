@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Command tunneld exposes one or more already-running local origins to the
 // public internet through a quick tunnel, in-process — no `cloudflared`

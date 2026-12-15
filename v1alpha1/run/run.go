@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package run is one run's tunnel, from its token to its end: created from the
 // token, brought up and put in front of everybody, and waited on until the run

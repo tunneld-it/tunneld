@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package types is the shapes in tunneld's answers that need nothing from
 // v1alpha1, named once so every answer that carries one says it the same way.

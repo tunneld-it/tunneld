@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package cloudflared is a tunnel from the provider, and cloudflared on it: NewTunnel asks for one at its /cloudflared,
 // Tunnel is its answer, decoded onto cloudflared's own types, and NewSupervisor runs cloudflared's supervisor on it.

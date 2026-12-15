@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package preflight checks every network path a tunnel depends on, all at
 // once, and reports whether a run gets through and the first thing in its

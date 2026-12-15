@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package v1 is the stable public surface for tunneld. The Builder interface
 // here is the contract callers depend on across releases; the implementation

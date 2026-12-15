@@ -366,7 +366,7 @@ reports go through [SECURITY.md](./SECURITY.md).
 
 ## License
 
-Copyright (C) 2006 TunnelD Ltd
+Copyright (C) 2026 TunnelD Ltd
 
 [GPL-2.0-or-later](./LICENSE): tunneld is free software; you can redistribute
 it and/or modify it under the terms of the GNU General Public License as

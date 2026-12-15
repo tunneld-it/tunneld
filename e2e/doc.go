@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package e2e builds the tunneld binary and drives it, asserting the exit code
 // and output of every path that resolves without a network — help, the version
