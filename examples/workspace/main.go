@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Command workspace exposes a small development workspace through one tunnel:
 // a Streamlit app, the terminal of the process serving it, and a Claude Code
 // session, side by side in the multiview panel.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Command basic is the smallest complete tunneld example: it starts a real
 // local service, exposes it to the public internet, opens the public URL in a
 // browser, and blocks until interrupted.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // The godoc examples for the tunneld builder. `example_test.go` is an
 // established Go idiom that renders as documentation on pkg.go.dev, so it
 // keeps its name rather than folding into v1alpha1_test.go — the one

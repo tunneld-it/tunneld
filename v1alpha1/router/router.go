@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package router is what puts several origins behind one tunnel hostname: a
 // loopback server in front of them that decides, per request, which one it
 // reaches, with the multiview panel and the framing-header scrub in front of

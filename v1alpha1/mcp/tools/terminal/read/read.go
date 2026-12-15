@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package read is the terminal_read tool: what one of the run's terminals
 // has printed, read on from where this sign-in stopped or from a cursor,
 // without waiting.

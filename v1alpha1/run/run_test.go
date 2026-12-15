@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // The tests for run.go. Most of what a run does is driven through the builder,
 // against its fakes, in TestRun; what is pinned here is this package's own.
 package run

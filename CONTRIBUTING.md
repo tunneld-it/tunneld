@@ -1173,4 +1173,15 @@ Tags must follow `vMAJOR.MINOR.PATCH` (Go module semver).
 ## License
 
 By contributing you agree your contributions are licensed under the
-[Functional Source License, FSL-1.1-MIT](./LICENSE.md).
+[GNU General Public License, version 2 or later](./LICENSE)
+(`GPL-2.0-or-later`).
+
+A new source file starts with the header the others carry, set off from a Go
+package comment by a blank line:
+
+```go
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+```
+
+Generated files and u-root's commands (`zz_*`) keep their own notices.

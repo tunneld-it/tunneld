@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package cache carries a tunnel's identity between runs.
 //
 // A tunnel gets a fresh hostname on every start unless it is told which

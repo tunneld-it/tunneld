@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package pid is how a run is found and handed back from outside it.
 //
 // Two things. A run registers itself as <key>.pid beside its cached token, a

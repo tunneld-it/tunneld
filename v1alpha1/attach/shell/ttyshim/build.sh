@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2006 TunnelD Ltd
+
 # Builds c/ttyshim.c for one architecture into ttyshim-<arch>.so beside it, then
 # gates it with symbols.sh. amd64 also refreshes the xterm-256color terminfo
 # entry and its licence from the same image.

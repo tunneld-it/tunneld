@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 //go:build ignore
 
 // generate writes the built-in shell's commands: every command in u-root

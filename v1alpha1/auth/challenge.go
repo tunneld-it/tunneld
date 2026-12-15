@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package auth is what stands between a visitor and everything a tunnel
 // serves: the password that TUNNELD_WWW_AUTHENTICATE names, the login page and
 // cookie a browser gets, and the bodyless 401 an API client gets.

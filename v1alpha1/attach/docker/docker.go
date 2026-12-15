@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package docker attaches to a running container over the Docker Engine API,
 // implementing the Target the attach package serves.
 //

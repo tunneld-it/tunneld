@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2006 TunnelD Ltd
+
 # The shim's gate: built against glibc, it must also load under musl, whose
 # loader refuses to start a process whose preload has an unresolved symbol.
 #

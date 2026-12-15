@@ -1,4 +1,7 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2006 TunnelD Ltd
+
 # Proves symbols.sh fails each way a build can go wrong. A gate that passes
 # everything would pass a broken shim too.
 #

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 import { Plugin } from "@opencode/plugin"
 
 import manifest from "../claude-plugin/.claude-plugin/plugin.json" with { type: "json" }

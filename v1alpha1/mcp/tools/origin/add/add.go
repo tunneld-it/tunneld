@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package add is the origin_add tool: a new origin for the running tunnel,
 // read the way the command line reads one.
 package add

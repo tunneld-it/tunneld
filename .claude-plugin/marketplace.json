@@ -11,7 +11,7 @@
     {
       "name": "tunneld",
       "description": "Slice and share your machine on a public URL: a port, a shell, a coding agent, a container, or your whole workspace. One command, no account.",
-      "license": "FSL-1.1-MIT",
+      "license": "GPL-2.0-or-later",
       "keywords": [
         "tunnel",
         "localhost",

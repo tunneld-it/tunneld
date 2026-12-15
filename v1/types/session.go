@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 package types
 
 import "github.com/tunneld-it/tunneld/v1/origin"

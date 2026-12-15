@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package origin is what one origin of a run is: the value every package
 // passes around, and what it reads off one.
 package origin

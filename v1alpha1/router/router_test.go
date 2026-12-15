@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 package router
 
 // The routing rules moved here from libtunnel's reverse proxy (#176), and

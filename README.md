@@ -7,7 +7,7 @@ coding agent, a container: one command, no account.
 [![CI](https://github.com/tunneld-it/tunneld/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tunneld-it/tunneld/actions/workflows/ci.yml)
 [![Go Reference](https://pkg.go.dev/badge/github.com/tunneld-it/tunneld.svg)](https://pkg.go.dev/github.com/tunneld-it/tunneld)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tunneld-it/tunneld/badge)](https://scorecard.dev/viewer/?uri=github.com/tunneld-it/tunneld)
-[![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](./LICENSE.md)
+[![License: GPL-2.0-or-later](https://img.shields.io/badge/License-GPL--2.0--or--later-blue.svg)](./LICENSE)
 
 ```sh
 npx tunneld
@@ -372,6 +372,9 @@ reports go through [SECURITY.md](./SECURITY.md).
 
 ## License
 
-[FSL-1.1-MIT](./LICENSE.md), the Functional Source License. Use, copy, modify,
-and redistribute it for any purpose except a product that competes with
-tunneld. Each version becomes plain MIT two years after its release.
+Copyright (C) 2006 TunnelD Ltd
+
+[GPL-2.0-or-later](./LICENSE): tunneld is free software; you can redistribute
+it and/or modify it under the terms of the GNU General Public License as
+published by the Free Software Foundation, either version 2 of the License, or
+(at your option) any later version. It comes with no warranty.

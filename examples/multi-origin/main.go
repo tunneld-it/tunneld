@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Command multi-origin exposes two local services through a single tunnel.
 //
 // It starts both — nothing else needs to be running — and puts them behind one
