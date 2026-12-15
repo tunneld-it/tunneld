@@ -137,8 +137,8 @@ jobs:
         # exist as discrete labels, so pinning the rest keeps the matrix
         # consistent. macos-26-intel is x64 (Intel), macos-26 is arm64 (Apple
         # Silicon). Bumping an image label renames its check context, so update
-        # the branch-protection required contexts when bumping. gofmt runs
-        # Linux-only (see below), covering both Linux cells.
+        # the branch-protection required contexts when bumping. gofmt and vet
+        # run Linux-only (see below), and between them cover every cell.
         os:
           - ubuntu-24.04
           - windows-2025
@@ -166,7 +166,34 @@ jobs:
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: ${{ matrix.go }}
-          cache: true
+          cache: false
+
+      # Go's build and module caches, by the runner's OS and architecture, the
+      # Go version and go.sum. A key that misses restores the nearest older
+      # one, so a dependency bump rebuilds what moved rather than everything
+      # (setup-go's own cache has no fallback: a miss was a cold build, near
+      # 11 minutes on macOS Intel). Saved from main only, at the end, so a
+      # pull request spends nothing uploading.
+      - name: go cache paths
+        id: go-cache
+        run: |
+          {
+            echo "build=$(go env GOCACHE)"
+            echo "mod=$(go env GOMODCACHE)"
+            echo "key=go-${{ runner.os }}-${{ runner.arch }}-$(go env GOVERSION)-${{ hashFiles('go.sum') }}"
+            echo "prefix=go-${{ runner.os }}-${{ runner.arch }}-$(go env GOVERSION)-"
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: go-cache-restore
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: ${{ steps.go-cache.outputs.key }}
+          restore-keys: |
+            ${{ steps.go-cache.outputs.prefix }}
+            go-${{ runner.os }}-${{ runner.arch }}-
 
       - name: gofmt
         # Linux-only: actions/checkout on Windows normalizes line endings to
@@ -184,8 +211,14 @@ jobs:
       # The make targets export CGO_ENABLED=0 (see Makefile) — the library is
       # pure Go, and windows-11-arm runners ship an x86_64 gcc that can't
       # assemble runtime/cgo's arm64 stubs.
+      #
+      # Each Linux cell vets its own architecture for linux, darwin and
+      # windows, so all six targets are vetted, on the fastest runners. vet
+      # was the longest step on macOS and Windows (near two minutes each),
+      # and what it checks does not depend on the machine it runs on.
       - name: go vet
-        run: make vet
+        if: runner.os == 'Linux'
+        run: make vet-every-os
 
       - name: build
         run: make build
@@ -203,6 +236,14 @@ jobs:
 
       - name: e2e
         run: make e2e
+
+      - uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.go-cache-restore.outputs.cache-hit != 'true'
+        with:
+          path: |
+            ${{ steps.go-cache.outputs.build }}
+            ${{ steps.go-cache.outputs.mod }}
+          key: ${{ steps.go-cache.outputs.key }}
 
   race:
     needs: [prepare]
@@ -239,13 +280,34 @@ jobs:
     name: ttyshim (${{ matrix.arch }})
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The merge commit and its first parent, main as the pull request
+          # meets it: the two the next step compares.
+          fetch-depth: 2
+      # On a pull request, the shim's steps run when it changes something
+      # they go through: the packages its tests build (go list -deps -test
+      # ./v1alpha1/attach/shell/...), the module, the Makefile or this
+      # workflow. Everywhere else, always: a push to main runs them before
+      # every release.
+      - name: whether the shim is touched
+        id: touched
+        run: |
+          if [ "${{ github.event_name }}" != pull_request ] ||
+             git diff --name-only HEAD^1 HEAD | grep -qE '^(v1alpha1/(attach|util|logs|tunnel)/|v1/|gen/|go\.(mod|sum)$|Makefile$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "run=false" >> "$GITHUB_OUTPUT"
+          fi
       - name: rebuild matches what is committed
+        if: steps.touched.outputs.run == 'true'
         run: |
           sh v1alpha1/attach/shell/ttyshim/build.sh ${{ matrix.arch }}
           git diff --exit-code -- v1alpha1/attach/shell/ttyshim/
       - name: the gate catches broken builds
+        if: steps.touched.outputs.run == 'true'
         run: sh v1alpha1/attach/shell/ttyshim/negative.sh ${{ matrix.arch }}
       - name: real programs through the shim
+        if: steps.touched.outputs.run == 'true'
         run: make shim-test
 
   # One binary per cell, six cells, cross-compiled on Linux — pure Go with CGO
@@ -733,52 +795,6 @@ jobs:
             done
           done
 
-      # The npm packages carry the binaries already in dist/, so this job
-      # needs no Go toolchain. Last in the job so a registry failure never
-      # gates the image or the signatures.
-      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
-        with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
-
-      # Auth is npm trusted publishing (OIDC through id-token: write above),
-      # configured on each package's npmjs.com settings for this repo and this
-      # workflow file; no token secret. That also produces the provenance
-      # attestation.
-      #
-      # The binaries ship as one package per platform, made by `make
-      # npm-packages` from the bytes the binaries job built and this job
-      # signed, each declaring os and cpu so npm installs only the host's. One
-      # already published (a re-run) is left as it is.
-      #
-      # tunneld itself is not published here: it pins these in its shrinkwrap,
-      # which npm writes from the registry, and npm serves a new version
-      # minutes, sometimes tens of minutes, after it is published. publish.yml
-      # publishes it, run by hand once npm serves all six.
-      #
-      # --ignore-scripts, so nothing in package.json runs. A release publishes
-      # to latest; a manual run of this workflow from main can choose beta
-      # instead (the dist_tag input).
-      #
-      # Only with the repository variable NPM_PUBLISH set to true; unset, a
-      # release is the tag, the GitHub release and the images, and npm keeps
-      # the version it has.
-      - name: publish the platform packages to npm
-        if: vars.NPM_PUBLISH == 'true'
-        run: |
-          set -euo pipefail
-          tag="${{ needs.prepare.outputs.tag }}"
-          v="${tag#v}"
-          make npm-packages VERSION="$tag"
-          for d in dist/npm/*/; do
-            name="$(jq -r .name "$d/package.json")"
-            if npm view "$name@$v" version >/dev/null 2>&1; then
-              echo "$name@$v is already published"
-            else
-              npm publish "$d" --ignore-scripts --tag "${{ inputs.dist_tag || 'latest' }}" --access public --provenance
-            fi
-          done
-
       # Docker Hub's description and overview, from the repository: the
       # README, its relative links made absolute so they resolve from Hub.
       # Last, so Hub's API never gates a release. The token needs Read,
@@ -803,3 +819,81 @@ jobs:
           short-description: "Slice and share your machine on a public URL: a port, a shell, a coding agent, a container."
           readme-filepath: ./README.md
           enable-url-completion: true
+
+  # The platform packages, published beside release rather than after it:
+  # they carry the bytes the binaries job built and signed, and nothing
+  # release makes, so the two run at once and a registry failure fails this
+  # job alone, never the image or the signatures. No Go toolchain: the
+  # binaries are in dist/ already.
+  npm:
+    needs: [prepare, build-test, race, binaries, licenses, image, ttyshim, plugin]
+    if: >-
+      vars.NPM_PUBLISH == 'true'
+      && needs.prepare.outputs.release == 'true'
+      && ((github.event_name == 'push' && (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')))
+      || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write   # npm trusted publishing and its provenance
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          pattern: dist-*
+          path: dist
+          merge-multiple: true
+
+      # As in release: the artifact zip dropped the binaries' mode bits, and
+      # npm packs a file with the mode it has.
+      - name: restore the executable bit
+        run: |
+          set -euo pipefail
+          n=0
+          for f in dist/tunneld-*; do
+            case "$f" in *.sigstore) ;; *) chmod +x "$f"; n=$((n + 1)) ;; esac
+          done
+          test "$n" -eq 6
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Auth is npm trusted publishing (OIDC through id-token: write above),
+      # configured on each package's npmjs.com settings for this repo and this
+      # workflow file; no token secret. That also produces the provenance
+      # attestation.
+      #
+      # The binaries ship as one package per platform, made by `make
+      # npm-packages` from the bytes the binaries job built and signed, each
+      # declaring os and cpu so npm installs only the host's. One
+      # already published (a re-run) is left as it is.
+      #
+      # tunneld itself is not published here: it pins these in its shrinkwrap,
+      # which npm writes from the registry, and npm serves a new version
+      # minutes, sometimes tens of minutes, after it is published. publish.yml
+      # publishes it, run by hand once npm serves all six.
+      #
+      # --ignore-scripts, so nothing in package.json runs. A release publishes
+      # to latest; a manual run of this workflow from main can choose beta
+      # instead (the dist_tag input).
+      #
+      # Only with the repository variable NPM_PUBLISH set to true; unset, a
+      # release is the tag, the GitHub release and the images, and npm keeps
+      # the version it has.
+      - name: publish the platform packages to npm
+        run: |
+          set -euo pipefail
+          tag="${{ needs.prepare.outputs.tag }}"
+          v="${tag#v}"
+          make npm-packages VERSION="$tag"
+          for d in dist/npm/*/; do
+            name="$(jq -r .name "$d/package.json")"
+            if npm view "$name@$v" version >/dev/null 2>&1; then
+              echo "$name@$v is already published"
+            else
+              npm publish "$d" --ignore-scripts --tag "${{ inputs.dist_tag || 'latest' }}" --access public --provenance
+            fi
+          done

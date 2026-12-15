@@ -1,4 +1,4 @@
-.PHONY: all check clean fmt fmt-check vet build binary binaries host npm-packages npm-proto licenses image windows test race e2e run ttyshim ttyshim-check shim-test proto proto-check
+.PHONY: all check clean fmt fmt-check vet vet-every-os build binary binaries host npm-packages npm-proto licenses image windows test race e2e run ttyshim ttyshim-check shim-test proto proto-check
 
 # tunneld and its dependencies are pure Go. Forcing CGO off keeps every build
 # identical across hosts, produces a dependency-free binary that runs on a
@@ -33,6 +33,12 @@ fmt-check:
 # Static analysis across every package.
 vet:
 	go vet ./...
+
+# vet for linux, darwin and windows on the host's architecture: what each
+# Linux CI cell runs, so every target is vetted on Linux and the macOS and
+# Windows cells vet nothing.
+vet-every-os:
+	for goos in linux darwin windows; do GOOS=$$goos go vet ./... || exit 1; done
 
 # Build the whole module for the host platform.
 build:

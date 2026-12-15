@@ -292,7 +292,9 @@ file is internal, and the genuine consumer's view is covered by `e2e`.
 
 Or `make all`, which is all of the above plus the Windows cross-build.
 
-CI runs the same on every PR, and adds one lane `make all` leaves out:
+CI runs the same on every PR, with vet as `make vet-every-os` in the two
+Linux cells (linux, darwin and windows, each on its own architecture) rather
+than a vet in every cell, and adds one lane `make all` leaves out:
 
 - `make race` — the unit packages under the race detector, the same list as
   `make test`. It sits outside `make all` because it is the only target
@@ -1090,10 +1092,10 @@ Patch releases are automatic. Every push to `main` runs the jobs in
   bundle; tags the image
   with `docker buildx imagetools create`, writing a manifest list over the two
   digests already in the registry under the release tag and `latest` (nothing
-  is rebuilt), and signs the list's own digest; warms `proxy.golang.org` so
+  is rebuilt), and signs the list's own digest; and warms `proxy.golang.org` so
   [pkg.go.dev](https://pkg.go.dev/github.com/tunneld-it/tunneld) surfaces
-  the version; and, only with the repository variable `NPM_PUBLISH` set to
-  `true`, publishes the six platform packages,
+  the version. Beside it, the `npm` job, only with the repository variable
+  `NPM_PUBLISH` set to `true`, publishes the six platform packages,
   `@tunneld-it/tunneld-<platform>`, to npm with provenance, through npm's
   trusted publisher binding for this repo and workflow (no token). `make
   npm-packages` makes each from `dist/`: the binary the launcher resolves,
