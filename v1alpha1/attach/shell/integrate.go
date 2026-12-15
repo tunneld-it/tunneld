@@ -20,14 +20,14 @@ import (
 // the person's, fish an init command, and the POSIX shells an ENV file whose
 // prompt carries $?. They have no hook before a command, so they mark no C;
 // nor does bash before 4.4, which has no PS0. Any other program, or a shell
-// given arguments, is started as it is.
+// given arguments, is started as it is. The bool is whether it marks.
 //
 // Each also unsets, after the person's startup files, the names
 // TerminalEnviron left out, which those files may export again: listed in
 // unsetEnv, itself unset with them.
-func integrated(dir, path string, args, env []string) ([]string, []string) {
+func integrated(dir, path string, args, env []string) ([]string, []string, bool) {
 	if len(args) > 0 || dir == "" {
-		return args, env
+		return args, env, false
 	}
 	shell := set(env, unsetEnv, strings.Join(envutil.TerminalHidden(), " "))
 	write := func(name, body string) string {
@@ -40,29 +40,29 @@ func integrated(dir, path string, args, env []string) ([]string, []string) {
 	switch filepath.Base(path) {
 	case "bash":
 		if rc := write("bashrc", bashrc); rc != "" {
-			return []string{"--rcfile", rc}, shell
+			return []string{"--rcfile", rc}, shell, true
 		}
 	case "zsh":
 		zdotdir := filepath.Join(dir, "zsh")
 		if os.MkdirAll(zdotdir, 0o700) != nil {
-			return args, env
+			return args, env, false
 		}
 		for name, body := range map[string]string{".zshenv": zshenv, ".zprofile": zprofile, ".zshrc": zshrc} {
 			if write(filepath.Join("zsh", name), body) == "" {
-				return args, env
+				return args, env, false
 			}
 		}
 		user, _ := lookup(env, "ZDOTDIR")
-		return args, set(shell, "ZDOTDIR", zdotdir, "TUNNELD_USER_ZDOTDIR", user)
+		return args, set(shell, "ZDOTDIR", zdotdir, "TUNNELD_USER_ZDOTDIR", user), true
 	case "fish":
-		return []string{"--init-command", fishInit}, shell
+		return []string{"--init-command", fishInit}, shell, true
 	case "sh", "dash", "ksh", "ksh93", "mksh", "ash":
 		if rc := write("shrc", shrc); rc != "" {
 			user, _ := lookup(env, "ENV")
-			return args, set(shell, "ENV", rc, "TUNNELD_USER_ENV", user)
+			return args, set(shell, "ENV", rc, "TUNNELD_USER_ENV", user), true
 		}
 	}
-	return args, env
+	return args, env, false
 }
 
 // unsetEnv lists, space-separated, the names a shell unsets after the

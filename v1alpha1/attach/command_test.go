@@ -5,6 +5,42 @@ package attach
 
 import "testing"
 
+// TestALineTypedBeforeThePrompt pins a line typed into a program started
+// marking its commands before it has marked a prompt: a command from the
+// start, running until the first D after its first prompt, the first prompt's
+// own D ending nothing, with or without a C, as the POSIX shells mark none.
+// The next run starts unknown again.
+func TestALineTypedBeforeThePrompt(t *testing.T) {
+	for name, marks := range map[string][]string{
+		"bash, zsh, fish": {"D;0", "A", "C", "D;7", "A"},
+		"sh, dash, ksh":   {"D;0", "A", "D;7", "A"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			o := newOutput(outputSize)
+			early := o.typed(o.offset(), true)
+			if c, ok := o.command(early); !ok || c.Running == nil || !*c.Running {
+				t.Fatalf("command(%s) typed before the prompt = %+v, %v; want running", early, c, ok)
+			}
+			if busy, ok := o.running(); !ok || busy.CommandCursor != early {
+				t.Errorf("running() before the prompt = %+v, %v; want the line typed", busy, ok)
+			}
+			for i, m := range marks {
+				o.osc133([]byte(m))
+				if c, _ := o.command(early); i < 2 && c.Ended() {
+					t.Fatalf("command(%s) ended at the first prompt's %s, want it still running", early, m)
+				}
+			}
+			if c, _ := o.command(early); !c.Ended() || *c.ExitCode != 7 {
+				t.Errorf("command(%s) after D;7 = %+v, want ended 7", early, c)
+			}
+			o.reset()
+			if _, ok := o.command(o.typed(o.offset(), false)); ok {
+				t.Error("a line typed into the next run, before its prompt, is known without its program marking")
+			}
+		})
+	}
+}
+
 // TestCommandMarks pins what the shell's marks (OSC 133) and Run's typing
 // add up to: a D before any prompt ends nothing; a line typed runs until the
 // first D after it, which is how it exited; a line typed, or a C, since the
@@ -12,7 +48,7 @@ import "testing"
 // and so is everything for a shell that has marked no prompt.
 func TestCommandMarks(t *testing.T) {
 	o := newOutput(outputSize)
-	if _, ok := o.command(o.typed(o.offset())); ok {
+	if _, ok := o.command(o.typed(o.offset(), false)); ok {
 		t.Fatal("a shell that marked nothing knows a command")
 	}
 	if _, busy := o.running(); busy {
@@ -25,7 +61,7 @@ func TestCommandMarks(t *testing.T) {
 		t.Fatal("at a prompt, running")
 	}
 
-	first := o.typed(o.offset())
+	first := o.typed(o.offset(), false)
 	c, ok := o.command(first)
 	if !ok || c.Running == nil || !*c.Running || c.ExitCode != nil || c.CommandCursor != first {
 		t.Fatalf("command(%s) just typed = %+v, %v; want running, no exit code", first, c, ok)
@@ -78,11 +114,11 @@ func TestALatePromptEndsNothing(t *testing.T) {
 	o := newOutput(outputSize)
 	o.osc133([]byte("D;0"))
 	o.osc133([]byte("A"))
-	first := o.typed(o.offset())
+	first := o.typed(o.offset(), false)
 	_, _ = o.Write([]byte("its output\r\n"))
 	o.osc133([]byte("D;7"))
 
-	next := o.typed(o.offset())
+	next := o.typed(o.offset(), false)
 	o.osc133([]byte("A"))
 	if busy, ok := o.running(); !ok || busy.CommandCursor != next {
 		t.Fatalf("running() with the last prompt's A after the line typed = %+v, %v; want %s running", busy, ok, next)
@@ -110,7 +146,7 @@ func TestARestartEndsWhatRan(t *testing.T) {
 	o := newOutput(outputSize)
 	o.osc133([]byte("D;0"))
 	o.osc133([]byte("A"))
-	stale := o.typed(o.offset())
+	stale := o.typed(o.offset(), false)
 	_, _ = o.Write([]byte("exec bash\r\n"))
 
 	o.reset()

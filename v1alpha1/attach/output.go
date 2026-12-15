@@ -103,9 +103,12 @@ type output struct {
 
 	// marks is what the shell's integration said, and the lines Run typed,
 	// oldest first; prompted is whether it has marked a prompt since the
-	// program last started, and seq numbers the marks. See command.go.
+	// program last started, marking whether a line was typed into a program
+	// started marking its commands since then, and seq numbers the marks.
+	// See command.go.
 	marks    []mark
 	prompted bool
+	marking  bool
 	seq      int64
 }
 
@@ -491,7 +494,7 @@ func (o *output) reset() {
 	o.em.ClearScrollback()
 	o.buf = o.buf[:0]
 	o.logged, o.held, o.line = nil, "", ""
-	o.prompted = false
+	o.prompted, o.marking = false, false
 	// The commands the program that went away ran, an unended one included.
 	o.marks = o.marks[:0]
 	o.notify()

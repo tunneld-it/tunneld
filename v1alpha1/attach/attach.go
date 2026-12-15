@@ -165,6 +165,14 @@ type Noticer interface {
 	Notice() string
 }
 
+// Marker says whether the program running now was started marking its
+// commands (OSC 133), as tunneld's own shell is: a command line typed before
+// its first prompt is then one of its commands, read once the shell is
+// ready. Optional the way Repeatable is.
+type Marker interface {
+	Marks() bool
+}
+
 // Targets opens an origin's reference as a Target. It is the half of the
 // provider contract the attacher depends on — resolving what the operator
 // typed — where Target is the half Server depends on. One provider

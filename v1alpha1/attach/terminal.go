@@ -238,7 +238,8 @@ func (s *session) send(reader string, run bool, input ...Input) (from, typed str
 	at0 := s.out.since(reader, at)
 	s.out.moved(reader, at0)
 	if run {
-		typed = s.out.typed(at)
+		marker, ok := s.Target.(Marker)
+		typed = s.out.typed(at, ok && marker.Marks())
 	}
 	for i, ev := range events {
 		if ev == nil {
