@@ -2969,8 +2969,9 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 	})
 }
 
-// TestRunServesTheHooks pins the hooks served once, beside the router, and a
-// run whose hooks cannot be served ending saying why.
+// TestRunServesTheHooks pins the hooks served once, beside the router, and
+// closed once the run ends; and a run whose hooks cannot be served ending
+// saying why.
 func TestRunServesTheHooks(t *testing.T) {
 	for name, tc := range map[string]struct {
 		err error
@@ -2985,8 +2986,8 @@ func TestRunServesTheHooks(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			h.cache.onSave = cancel
 			err := h.run(t, ctx)
-			if !slices.Equal(hooks.calls, []string{"serve"}) {
-				t.Errorf("asked %q, want served once", hooks.calls)
+			if !slices.Equal(hooks.calls, []string{"serve", "close"}) {
+				t.Errorf("asked %q, want served once, then closed", hooks.calls)
 			}
 			if (tc.err == nil) != (err == nil) || tc.err != nil && !strings.Contains(err.Error(), tc.err.Error()) {
 				t.Errorf("run() = %v, want %v", err, tc.err)

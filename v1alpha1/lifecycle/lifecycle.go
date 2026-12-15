@@ -7,6 +7,7 @@
 package lifecycle
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -137,6 +138,11 @@ func WithKubernetes(k kubernetes.Kubernetes) Option {
 type LifecycleImpl struct {
 	started, up                    chan struct{}
 	startOnce, upOnce, servingOnce sync.Once
+	// ended is closed by Ended, endedErr why the run ended: a run hook still
+	// waiting on the tunnel answers with it.
+	ended     chan struct{}
+	endedOnce sync.Once
+	endedErr  error
 
 	hooks      hooks.Hooks
 	logs       logs.Log
@@ -172,7 +178,7 @@ var _ Lifecycle = (*LifecycleImpl)(nil)
 // New returns a LifecycleImpl configured by opts, begun (see Lifecycle):
 // nothing served, started or up.
 func New(opts ...Option) *LifecycleImpl {
-	l := v1.Apply(&LifecycleImpl{ctx: context.Background(), started: make(chan struct{}), up: make(chan struct{})}, opts...)
+	l := v1.Apply(&LifecycleImpl{ctx: context.Background(), started: make(chan struct{}), up: make(chan struct{}), ended: make(chan struct{})}, opts...)
 	if l.cmd != nil && !l.mcp && l.kubernetes != nil && l.kubernetes.Piped(l.cmd.InOrStdin()) {
 		l.piped = l.cmd.InOrStdin()
 	}
@@ -281,6 +287,8 @@ func (l *LifecycleImpl) runHook(ctx context.Context, env map[string]string) erro
 	select {
 	case <-l.up:
 		return nil
+	case <-l.ended:
+		return fmt.Errorf("the run ended before the tunnel came up: %w", cmp.Or(l.endedErr, errors.New("no error")))
 	case <-ctx.Done():
 		return fmt.Errorf("the tunnel did not come up within the run hook's limit: %w", ctx.Err())
 	}
@@ -366,6 +374,16 @@ func (l *LifecycleImpl) Hint() string {
 
 // Ended implements Lifecycle.
 func (l *LifecycleImpl) Ended(err error) {
+	// A run hook still waiting on the tunnel answers with why the run ended,
+	// and the hooks' server is shut down once it has: the answer gets out
+	// before the process does.
+	l.endedOnce.Do(func() {
+		l.endedErr = err
+		close(l.ended)
+	})
+	if l.hooks != nil {
+		_ = l.hooks.Close()
+	}
 	if l.terminal != nil {
 		if l.logs != nil {
 			l.logs.Detach()

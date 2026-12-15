@@ -3,7 +3,9 @@ package hooks
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net"
 	"net/http"
@@ -74,6 +76,59 @@ func serveBare(t *testing.T, opts ...Option) served {
 	s.h2 = hooksv1connect.NewHooksServiceClient(&http.Client{Transport: &http.Transport{Protocols: h2}}, s.base)
 	s.h1 = hooksv1connect.NewHooksServiceClient(http.DefaultClient, s.base)
 	return s
+}
+
+// TestServeAnswersWhatItIsAnswering pins the end of the hooks' server: a
+// run hook still being answered when its context ends, or Close is called,
+// is answered, not dropped (here with the run's failure), and then nothing
+// more is.
+func TestServeAnswersWhatItIsAnswering(t *testing.T) {
+	for _, end := range []string{"context", "Close"} {
+		t.Run(end, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			h := New(WithDir(t.TempDir()), WithRecordsTo(io.Discard), WithHooksDir(t.TempDir()), WithListener(listen(t)))
+			addr, err := h.Serve(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			release := make(chan struct{})
+			h.Handle(ctx, func(context.Context, map[string]string) error {
+				<-release
+				return errors.New("create refused")
+			})
+			answered := make(chan string, 1)
+			go func() {
+				code, body := post(t, served{base: "http://" + addr.String() + "/_tunneld"}, "run", "{}")
+				answered <- fmt.Sprint(code, " ", body)
+			}()
+			time.Sleep(100 * time.Millisecond)
+			closed := make(chan struct{})
+			go func() {
+				defer close(closed)
+				if end == "context" {
+					cancel()
+				} else {
+					_ = h.Close()
+				}
+			}()
+			time.Sleep(100 * time.Millisecond)
+			close(release)
+			select {
+			case got := <-answered:
+				if !strings.HasPrefix(got, "500 ") || !strings.Contains(got, "create refused") {
+					t.Errorf("run = %q, want a 500 saying why", got)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("run never answered")
+			}
+			<-closed
+			if res, err := http.Get("http://" + addr.String() + "/"); err == nil {
+				res.Body.Close()
+				t.Errorf("the hooks still answer once %s ended them", end)
+			}
+		})
+	}
 }
 
 // TestServe pins where the hooks answer: HooksService under the control

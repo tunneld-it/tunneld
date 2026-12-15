@@ -187,6 +187,36 @@ func TestRunHookWaitsForTheTunnel(t *testing.T) {
 	}
 }
 
+// TestRunHookAnswersAnEndedRun pins a run hook waiting on a tunnel that
+// never comes up: the run ending is its answer, with why, and Ended shuts
+// the hooks down once it is.
+func TestRunHookAnswersAnEndedRun(t *testing.T) {
+	h := &fakeHooks{addr: &net.TCPAddr{}}
+	l := New(WithHooks(h))
+	if err := l.Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	returned := make(chan error, 1)
+	go func() { returned <- h.start(t.Context(), nil) }()
+	select {
+	case err := <-returned:
+		t.Fatalf("run hook returned %v before the run ended", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	l.Ended(errors.New("create refused"))
+	select {
+	case err := <-returned:
+		if err == nil || !strings.Contains(err.Error(), "create refused") {
+			t.Errorf("run hook once the run ended = %v, want why it ended", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run hook never returned once the run ended")
+	}
+	if !h.closed {
+		t.Error("Ended left the hooks served")
+	}
+}
+
 // TestRunHookScriptsSeeAPayloadOrigin pins HTTP_ORIGIN in a run hook's
 // payload env set before its scripts start, so a script sees it.
 func TestRunHookScriptsSeeAPayloadOrigin(t *testing.T) {
@@ -489,6 +519,12 @@ type fakeHooks struct {
 	heldOut io.Writer
 	ctx     context.Context
 	start   hooks.Start
+	closed  bool
+}
+
+func (f *fakeHooks) Close() error {
+	f.closed = true
+	return nil
 }
 
 func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {
