@@ -181,8 +181,17 @@ func NewSupervisor(ctx context.Context, tunnel *Tunnel, log *zerolog.Logger) (_ 
 		return nil, err
 	}
 
-	// The supervisor, run through the relay until a connection is registered; its context ending when it does.
-	tunnelSupervisor, err := supervisor.NewSupervisor(&tunnel.Supervisor.Config, orchestrator, gracefulShutdown)
+	// The supervisor, run through the relay until a connection is registered; its context ending when it does. Built
+	// with prometheus.DefaultRegisterer a noop (under promMu): it registers its collectors there as it's built, which
+	// a second supervisor in the process would collide with, and which would land in the host program's metrics.
+	tunnelSupervisor, err := func() (*supervisor.Supervisor, error) {
+		promMu.Lock()
+		defer promMu.Unlock()
+		registerer := prometheus.DefaultRegisterer
+		prometheus.DefaultRegisterer = noop()
+		defer func() { prometheus.DefaultRegisterer = registerer }()
+		return supervisor.NewSupervisor(&tunnel.Supervisor.Config, orchestrator, gracefulShutdown)
+	}()
 	if err != nil {
 		return nil, err
 	}
@@ -223,3 +232,21 @@ func (s *Supervisor) Stop() error {
 	<-s.done
 	return s.err
 }
+
+// promMu serializes the prometheus.DefaultRegisterer swap in NewSupervisor.
+var promMu sync.Mutex
+
+// noopImpl is a prometheus.Registerer that registers nothing.
+type noopImpl struct {
+	prometheus.Registerer
+}
+
+var _ prometheus.Registerer = (*noopImpl)(nil)
+
+func noop() *noopImpl {
+	return &noopImpl{}
+}
+
+func (n *noopImpl) Register(prometheus.Collector) error  { return nil }
+func (n *noopImpl) MustRegister(...prometheus.Collector) {}
+func (n *noopImpl) Unregister(prometheus.Collector) bool { return true }
