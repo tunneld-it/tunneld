@@ -14,10 +14,10 @@ import (
 	"sync/atomic"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 )
 
 // Mcp serves one run's origins to agents over streamable HTTP, and over stdio

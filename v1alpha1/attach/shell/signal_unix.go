@@ -6,7 +6,7 @@ import (
 	"os"
 	"syscall"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/procutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 	"golang.org/x/sys/unix"
 )
 

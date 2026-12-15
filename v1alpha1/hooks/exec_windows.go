@@ -5,7 +5,7 @@ import (
 	"errors"
 
 	"connectrpc.com/connect"
-	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
+	hooksv1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
 )
 
 // Exec is not offered on Windows: the hooks are a Linux microVM's.

@@ -121,7 +121,7 @@ $(BINARIES): dist/tunneld-%:
 	GOOS=$(subst win32,windows,$(word 1,$(subst -, ,$(basename $*)))) \
 	GOARCH=$(subst x64,amd64,$(word 2,$(subst -, ,$(basename $*)))) \
 	go build -trimpath \
-	  -ldflags="-s -w -X github.com/tunnel-pizza/tunneld/v1alpha1.version=$(VERSION)" \
+	  -ldflags="-s -w -X github.com/tunneld-it/tunneld/v1alpha1.version=$(VERSION)" \
 	  -o $@ .
 
 # The license notices of everything a release binary links, in one file beside

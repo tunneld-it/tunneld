@@ -22,8 +22,8 @@ import (
 	"sync"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/envutil"
 )
 
 // LifecyclePaths are where microVM providers post their lifecycle hooks, by

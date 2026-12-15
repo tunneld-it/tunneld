@@ -28,7 +28,7 @@ import (
 	"github.com/insomniacslk/dhcp/dhcpv4/server4"
 	"github.com/insomniacslk/dhcp/dhcpv6"
 	"github.com/insomniacslk/dhcp/dhcpv6/server6"
-	bbmain "github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
+	bbmain "github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
 	"pack.ag/tftp"
 
 	// To build the dependencies of this package with TinyGo, we need to include

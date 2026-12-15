@@ -29,8 +29,8 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	"github.com/tunnel-pizza/tunneld/examples/sites"
-	"github.com/tunnel-pizza/tunneld/v1alpha1"
+	"github.com/tunneld-it/tunneld/examples/sites"
+	"github.com/tunneld-it/tunneld/v1alpha1"
 )
 
 func main() {

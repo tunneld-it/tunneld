@@ -17,9 +17,9 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/pid"
 )
 
 func discard() *slog.Logger { return slog.New(slog.DiscardHandler) }

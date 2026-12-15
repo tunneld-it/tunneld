@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/display"
 )
 
 // TestNewSatisfiesTheContract pins that the implementation is assignable to

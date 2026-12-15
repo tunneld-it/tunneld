@@ -11,7 +11,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 )
 

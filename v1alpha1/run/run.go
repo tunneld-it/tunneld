@@ -27,14 +27,14 @@ import (
 	"time"
 
 	"github.com/spf13/cobra"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
+	"github.com/tunneld-it/tunneld/v1alpha1/console"
+	"github.com/tunneld-it/tunneld/v1alpha1/display"
+	"github.com/tunneld-it/tunneld/v1alpha1/lifecycle"
+	"github.com/tunneld-it/tunneld/v1alpha1/router"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 )
 
 // Option configures a RunImpl, at construction or for one call to Run.

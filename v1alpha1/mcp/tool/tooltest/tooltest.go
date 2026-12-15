@@ -17,10 +17,10 @@ import (
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // Call calls tl with args, a JSON object, reading c: with access on the

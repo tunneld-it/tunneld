@@ -3,8 +3,8 @@ package mcp
 import (
 	"slices"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tools/origin"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tools/terminal"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/origin"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/terminal"
 )
 
 // tools is every tool the server offers: each group under tools/ hands over

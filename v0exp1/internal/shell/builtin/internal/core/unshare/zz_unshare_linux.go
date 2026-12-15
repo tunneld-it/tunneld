@@ -46,7 +46,7 @@ import (
 	"os/exec"
 	"syscall"
 
-	bbmain "github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
+	bbmain "github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
 )
 
 func command(ipc, mount, pid, net, uts, user bool, args ...string) *exec.Cmd {

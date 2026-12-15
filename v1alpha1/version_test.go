@@ -9,9 +9,9 @@ import (
 	"testing"
 
 	"github.com/charmbracelet/x/ansi"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // TestVersionStampWins pins the release-stamp precedence: when the build

@@ -3,12 +3,12 @@
 package terminal
 
 import (
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tool"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tools/terminal/exec"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tools/terminal/read"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tools/terminal/screen"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tools/terminal/sessions"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp/tools/terminal/wait"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/terminal/exec"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/terminal/read"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/terminal/screen"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/terminal/sessions"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/terminal/wait"
 )
 
 // Tools is every terminal_ tool, each in a package of its own here.

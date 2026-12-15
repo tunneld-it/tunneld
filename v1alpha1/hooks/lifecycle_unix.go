@@ -14,7 +14,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/procutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 )
 
 // runsScripts is whether lifecycle hooks run their scripts here.

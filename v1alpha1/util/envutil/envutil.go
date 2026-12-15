@@ -7,8 +7,8 @@ import (
 	"strings"
 	"sync"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 )
 
 // Environ is tunneld's environment for a program it starts, without the

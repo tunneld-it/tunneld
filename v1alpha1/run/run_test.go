@@ -8,11 +8,11 @@ import (
 	"testing"
 	"time"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/lifecycle"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/router"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 )
 
 // TestPublicURL pins the routing contract: with more than one origin every

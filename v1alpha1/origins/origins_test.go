@@ -9,7 +9,7 @@ import (
 	"slices"
 	"testing"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // The contract this implements, asserted where the implementation is.

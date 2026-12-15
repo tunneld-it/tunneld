@@ -24,7 +24,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/trustutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/trustutil"
 	"golang.org/x/net/http/httpproxy"
 )
 
@@ -135,7 +135,7 @@ func New(provider, version string) *Preflight {
 		// paths time out.
 		timeout:     5 * time.Second,
 		version:     version,
-		releases:    "https://github.com/tunnel-pizza/tunneld/releases",
+		releases:    "https://github.com/tunneld-it/tunneld/releases",
 		npmRegistry: cmp.Or(strings.TrimSuffix(os.Getenv("npm_config_registry"), "/"), "https://registry.npmjs.org"),
 		asset:       asset(runtime.GOOS, runtime.GOARCH),
 		npmPackage:  npmPackage(runtime.GOOS, runtime.GOARCH),

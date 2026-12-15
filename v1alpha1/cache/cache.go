@@ -33,10 +33,10 @@ import (
 	"unicode/utf8"
 
 	"github.com/spf13/viper"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/cacheutil"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/cacheutil"
 )
 
 // ext is what a cache file is called after its key. The contents are a file of

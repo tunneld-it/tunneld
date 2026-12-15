@@ -30,7 +30,7 @@ import (
 	// cpuid package. The cpuid package will use the tinygo bridge to get the
 	// CPU information. For further information see
 	// github.com/u-root/cpuid/cpuid_amd64_tinygo_bridge.go
-	bbmain "github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
+	bbmain "github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
 	_ "github.com/u-root/cpuid"
 )
 

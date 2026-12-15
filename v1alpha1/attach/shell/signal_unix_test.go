@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/procutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 )
 
 // TestSignalGroupWhoseLeaderHasGone pins a key reaching the job in front when

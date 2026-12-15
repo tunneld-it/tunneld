@@ -8,7 +8,7 @@ import (
 	connect "connectrpc.com/connect"
 	context "context"
 	errors "errors"
-	v1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
+	v1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
 	http "net/http"
 	strings "strings"
 )

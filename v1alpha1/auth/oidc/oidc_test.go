@@ -20,7 +20,7 @@ import (
 
 	jose "github.com/go-jose/go-jose/v4"
 	"github.com/go-jose/go-jose/v4/jwt"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/trustutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/trustutil"
 )
 
 // host is the tunnel these tests' tokens are for.

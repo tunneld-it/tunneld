@@ -20,23 +20,23 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"github.com/tunnel-pizza/tunneld/v0exp1"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach/shell"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/mcp"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/preflight"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/run"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/netutil"
+	"github.com/tunneld-it/tunneld/v0exp1"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
+	"github.com/tunneld-it/tunneld/v1alpha1/console"
+	"github.com/tunneld-it/tunneld/v1alpha1/display"
+	"github.com/tunneld-it/tunneld/v1alpha1/lifecycle"
+	"github.com/tunneld-it/tunneld/v1alpha1/logs"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/pid"
+	"github.com/tunneld-it/tunneld/v1alpha1/preflight"
+	"github.com/tunneld-it/tunneld/v1alpha1/router"
+	"github.com/tunneld-it/tunneld/v1alpha1/run"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/netutil"
 	"golang.org/x/term"
 )
 
@@ -288,7 +288,7 @@ In a terminal's frame, Ctrl+K then q shows a QR code for a phone,
 d detaches, and x ends the run.
 
 Flags go before the origins. Addresses go to stdout, everything else
-to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
+to stderr. More: https://github.com/tunneld-it/tunneld#readme`
 
 		cmd := &cobra.Command{
 			// [flags] spelled first, because that is where they go: flag

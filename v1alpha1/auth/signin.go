@@ -17,8 +17,8 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth/oidc"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/auth/oidc"
 )
 
 // flowCookie carries one sign-in from the login page to the callback: the

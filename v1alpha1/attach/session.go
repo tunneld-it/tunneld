@@ -16,7 +16,7 @@ import (
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
+	"github.com/tunneld-it/tunneld/v1alpha1/logs"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 )
 

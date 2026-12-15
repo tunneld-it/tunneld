@@ -17,8 +17,8 @@ import (
 	"golang.org/x/sys/unix"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach/shell/ttyshim"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell/ttyshim"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/envutil"
 )
 
 // shimDir is the directory the shim, its terminfo and the pages live in,

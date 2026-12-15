@@ -68,11 +68,11 @@ The module root is the `tunneld` command; the library tiers sit under it with
 stable/alpha versioning:
 
 ```
-github.com/tunnel-pizza/tunneld           — package main. Signals → context →
+github.com/tunneld-it/tunneld           — package main. Signals → context →
                                             Execute, and nothing else.
-github.com/tunnel-pizza/tunneld/v1        — stable Builder contract, Err*
+github.com/tunneld-it/tunneld/v1        — stable Builder contract, Err*
                                             sentinels, env / default constants.
-github.com/tunnel-pizza/tunneld/v1alpha1  — current implementation: command
+github.com/tunneld-it/tunneld/v1alpha1  — current implementation: command
                                             assembly, the tunnel it runs, the
                                             version resolution. May change
                                             between alpha revisions.
@@ -1117,7 +1117,7 @@ Patch releases are automatic. Every push to `main` runs the jobs in
   with `docker buildx imagetools create`, writing a manifest list over the two
   digests already in the registry under the release tag and `latest` (nothing
   is rebuilt), and signs the list's own digest; warms `proxy.golang.org` so
-  [pkg.go.dev](https://pkg.go.dev/github.com/tunnel-pizza/tunneld) surfaces
+  [pkg.go.dev](https://pkg.go.dev/github.com/tunneld-it/tunneld) surfaces
   the version; and, only with the repository variable `NPM_PUBLISH` set to
   `true`, publishes the six platform packages,
   `@tunnel-pizza/tunneld-<platform>`, to npm with provenance, through npm's

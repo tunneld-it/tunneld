@@ -5,7 +5,7 @@ coding agent, a container: one command, no account.
 
 [![npm](https://img.shields.io/npm/v/tunneld)](https://www.npmjs.com/package/tunneld)
 [![CI](https://github.com/tunneld-it/tunneld/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/tunneld-it/tunneld/actions/workflows/ci.yml)
-[![Go Reference](https://pkg.go.dev/badge/github.com/tunnel-pizza/tunneld.svg)](https://pkg.go.dev/github.com/tunnel-pizza/tunneld)
+[![Go Reference](https://pkg.go.dev/badge/github.com/tunneld-it/tunneld.svg)](https://pkg.go.dev/github.com/tunneld-it/tunneld)
 [![OpenSSF Scorecard](https://api.scorecard.dev/projects/github.com/tunneld-it/tunneld/badge)](https://scorecard.dev/viewer/?uri=github.com/tunneld-it/tunneld)
 [![License: FSL-1.1-MIT](https://img.shields.io/badge/License-FSL--1.1--MIT-blue.svg)](./LICENSE.md)
 
@@ -45,7 +45,7 @@ its own to share your shell.
 
 - **npm, for good:** `npm install -g tunneld`, then drop the `npx` from
   everything below.
-- **Go:** `go install github.com/tunnel-pizza/tunneld@latest`
+- **Go:** `go install github.com/tunneld-it/tunneld@latest`
 - **A binary:** every [release](https://github.com/tunneld-it/tunneld/releases)
   carries a signed one per platform, and [SECURITY.md](./SECURITY.md) has the
   recipe to verify it.
@@ -271,7 +271,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1"
+	"github.com/tunneld-it/tunneld/v1alpha1"
 )
 
 func main() {

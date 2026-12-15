@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"runtime"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 	"src.elv.sh/pkg/prog"
 	elvish "src.elv.sh/pkg/shell"
 )

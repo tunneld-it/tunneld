@@ -33,7 +33,7 @@ import (
 	"github.com/moby/moby/api/types/container"
 	"github.com/moby/moby/client"
 	"github.com/spf13/cobra"
-	"github.com/tunnel-pizza/tunneld/v1alpha1"
+	"github.com/tunneld-it/tunneld/v1alpha1"
 )
 
 // name is the container this example attaches to. Fixed rather than generated,

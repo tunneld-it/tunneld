@@ -13,8 +13,8 @@
 package v0exp1
 
 import (
-	"github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin"
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // Experiments is every experiment, one method each. A method returning nil is

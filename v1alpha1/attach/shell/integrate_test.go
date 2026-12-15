@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/envutil"
 )
 
 // TestIntegrated pins what each shell given no arguments is started with:

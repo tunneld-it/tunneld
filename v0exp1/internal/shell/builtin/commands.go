@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
+	"github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
 )
 
 //go:generate go run generate.go

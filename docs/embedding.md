@@ -14,7 +14,7 @@ import (
 	"context"
 	"os"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1"
+	"github.com/tunneld-it/tunneld/v1alpha1"
 )
 
 func main() {
@@ -201,22 +201,22 @@ const ArgKey         = "arg"     // a program's arguments, as ?arg=…&arg=…
 The module root is the command; the library tiers sit under it.
 
 ```
-github.com/tunnel-pizza/tunneld           — package main. Signals → context →
+github.com/tunneld-it/tunneld           — package main. Signals → context →
                                             Execute, and nothing else.
-github.com/tunnel-pizza/tunneld/v1        — stable Builder contract, the Err*
+github.com/tunneld-it/tunneld/v1        — stable Builder contract, the Err*
                                             sentinels, the env/default constants.
-github.com/tunnel-pizza/tunneld/v1/cloudflared — the /cloudflared client:
+github.com/tunneld-it/tunneld/v1/cloudflared — the /cloudflared client:
                                             NewTunnel asks the provider for a
                                             tunnel (or takes one up by its
                                             token), NewSupervisor runs
                                             cloudflared's supervisor on it.
                                             tunneld runs on it, and so does
                                             tunneld.it's own end-to-end test.
-github.com/tunnel-pizza/tunneld/v1alpha1  — current implementation: command
+github.com/tunneld-it/tunneld/v1alpha1  — current implementation: command
                                             assembly, the tunnel it runs, the
                                             version resolution. May change
                                             between alpha revisions.
-github.com/tunnel-pizza/tunneld/v1alpha1/<name>  — one implementation each,
+github.com/tunneld-it/tunneld/v1alpha1/<name>  — one implementation each,
                                             behind the contracts in v1alpha1.
                                             See CONTRIBUTING.
 ```

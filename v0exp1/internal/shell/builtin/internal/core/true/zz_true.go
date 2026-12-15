@@ -15,7 +15,7 @@
 //	Command line arguments are ignored.
 package bbtrue
 
-import bbmain "github.com/tunnel-pizza/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
+import bbmain "github.com/tunneld-it/tunneld/v0exp1/internal/shell/builtin/internal/bbmain"
 
 func registeredMain() {
 }

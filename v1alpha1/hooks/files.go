@@ -11,8 +11,8 @@ import (
 	"syscall"
 
 	"connectrpc.com/connect"
-	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/fileutil"
+	hooksv1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/fileutil"
 )
 
 // maxRead bounds what one ReadFile answers: a larger file is read in ranges.

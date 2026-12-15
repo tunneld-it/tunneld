@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/envutil"
 )
 
 // integrated is what a shell run with no arguments is started with so that it

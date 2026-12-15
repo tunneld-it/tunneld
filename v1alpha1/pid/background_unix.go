@@ -12,7 +12,7 @@ import (
 	"strconv"
 	"syscall"
 
-	v1 "github.com/tunnel-pizza/tunneld/v1"
+	v1 "github.com/tunneld-it/tunneld/v1"
 )
 
 // Background is -d's start: exe run with args and env in a session

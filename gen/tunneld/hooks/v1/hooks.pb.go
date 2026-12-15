@@ -1249,7 +1249,7 @@ const file_tunneld_hooks_v1_hooks_proto_rawDesc = "" +
 	"\x06Output\x12\x1f.tunneld.hooks.v1.OutputRequest\x1a .tunneld.hooks.v1.OutputResponse\x12Q\n" +
 	"\bReadFile\x12!.tunneld.hooks.v1.ReadFileRequest\x1a\".tunneld.hooks.v1.ReadFileResponse\x12T\n" +
 	"\tWriteFile\x12\".tunneld.hooks.v1.WriteFileRequest\x1a#.tunneld.hooks.v1.WriteFileResponse\x12H\n" +
-	"\x05MkDir\x12\x1e.tunneld.hooks.v1.MkDirRequest\x1a\x1f.tunneld.hooks.v1.MkDirResponseB>Z<github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1;hooksv1b\x06proto3"
+	"\x05MkDir\x12\x1e.tunneld.hooks.v1.MkDirRequest\x1a\x1f.tunneld.hooks.v1.MkDirResponseB<Z:github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1;hooksv1b\x06proto3"
 
 var (
 	file_tunneld_hooks_v1_hooks_proto_rawDescOnce sync.Once

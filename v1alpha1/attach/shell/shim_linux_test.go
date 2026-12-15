@@ -13,7 +13,7 @@ import (
 
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 
-	"github.com/tunnel-pizza/tunneld/v1alpha1/attach/shell/ttyshim"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell/ttyshim"
 )
 
 // shimRun is one program on rung 2 the way a viewer drives it: keys in, the

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"connectrpc.com/connect"
-	hooksv1 "github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1"
+	hooksv1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
 )
 
 func u64(n uint64) *uint64 { return &n }
