@@ -170,6 +170,9 @@ type RouterImpl struct {
 	// browser origin CORS answers on .env, and the one the unreachable page
 	// credits.
 	origin func() string
+	// end ends the run, as a signal would: DELETE of the ControlPath calls
+	// it. Nil answers that DELETE as any unregistered request.
+	end func()
 }
 
 // CacheKeyHeader is what every response under the ControlPath carries, a
@@ -202,6 +205,7 @@ type routes struct {
 // router's own endpoints:
 //
 //	GET ControlPath          200 the run's status, as JSON (see status)
+//	DELETE ControlPath       202 the run ends, as a signal would (see WithEnd)
 //	GET ControlPath+"ping"   200 "pong": this tunnel reaches this tunneld
 //
 // and, once WithCache has been applied, whatever the cache's Handlers answer —
@@ -383,6 +387,13 @@ func WithAuth(a auth.Auth) Option {
 			})
 		}
 	}
+}
+
+// WithEnd sets what DELETE of the ControlPath calls to end the run: the
+// run's own cancel, which leaves the router serving until the tunnel has
+// drained, so the answer reaches the caller.
+func WithEnd(end func()) Option {
+	return func(r *RouterImpl) { r.end = end }
 }
 
 // WithOrigin is where the provider's origin is read from, on every request,
@@ -587,13 +598,20 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	return local, nil
 }
 
-// status answers GET and HEAD of the ControlPath itself, and of the prefix
-// without its slash, with the run as JSON: its version, the provider it
-// created against, the machine as terminal_sessions gives it, and every
-// origin, as origin_list gives them. Never an origin's arguments or URI.
-// Behind authorize like the rest, so only the secret reads it.
+// status answers the ControlPath itself, and the prefix without its slash.
+// GET and HEAD answer the run as JSON: its version, the provider it created
+// against, the machine as terminal_sessions gives it, and every origin, as
+// origin_list gives them; never an origin's arguments or URI. DELETE answers
+// 202 and then ends the run, which exits as a signal would. Behind authorize
+// like the rest, so only the secret reaches either.
 func (r *RouterImpl) status(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
+		if req.URL.Path == ControlPath && req.Method == http.MethodDelete && r.end != nil {
+			w.WriteHeader(http.StatusAccepted)
+			r.log.Info("ending the run", "by", "DELETE "+ControlPath)
+			r.end()
+			return
+		}
 		if req.URL.Path != ControlPath || (req.Method != http.MethodGet && req.Method != http.MethodHead) {
 			next.ServeHTTP(w, req)
 			return

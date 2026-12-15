@@ -299,10 +299,11 @@ func TestControlPath(t *testing.T) {
 	}
 }
 
-// TestControlStatus pins the ControlPath's own answer: the run as JSON, to
-// the secret alone, at the prefix with or without its slash — its version,
-// the provider, the machine from the run's .env, and every origin by its ID
-// at its address, never an origin's arguments or URI.
+// TestControlStatus pins the ControlPath's own answers, to the secret alone,
+// at the prefix with or without its slash: GET is the run as JSON — its
+// version, the provider, the machine from the run's .env, and every origin by
+// its ID at its address, never an origin's arguments or URI — and DELETE ends
+// the run.
 func TestControlStatus(t *testing.T) {
 	secret := []byte("0123456789abcdef0123456789abcdef")
 	list := origins.New(origins.WithOrigins(
@@ -313,7 +314,8 @@ func TestControlStatus(t *testing.T) {
 	c.Save(cache.WithOrigins(list), cache.WithToken("token"), cache.WithSecret(secret), cache.WithTracking(map[string]string{
 		"TUNNELD_HOSTNAME": "0tabc.tunneld.domain", "TUNNELD_VERSION": "v0.1.126", "HOSTNAME": "box.local", "USERNAME": "christian", "PID": "16653", "PWD": "/work",
 	}))
-	r := New(WithCache(c), WithOrigin(func() string { return "https://tunneld.to" }))
+	ended := 0
+	r := New(WithCache(c), WithOrigin(func() string { return "https://tunneld.to" }), WithEnd(func() { ended++ }))
 	u, err := r.Route(t.Context(), WithOrigins(list))
 	if err != nil {
 		t.Fatalf("Route: %v", err)
@@ -340,6 +342,30 @@ func TestControlStatus(t *testing.T) {
 		if strings.Contains(body, "--readonly") || strings.Contains(body, "exec:///") {
 			t.Errorf("GET %s = %s, want no arguments and no URI", path, body)
 		}
+	}
+	// DELETE ends the run, to the secret alone, at either spelling.
+	for _, path := range []string{"/_tunneld", "/_tunneld/"} {
+		req, _ := http.NewRequest(http.MethodDelete, base+path, nil)
+		if resp, _ := get(t, loopback, req); resp.StatusCode != http.StatusUnauthorized || ended != 0 {
+			t.Errorf("DELETE %s without the secret = %d, ended %d times; want 401, not ended", path, resp.StatusCode, ended)
+		}
+		req.Header.Set("Authorization", tokenOf(secret))
+		if resp, _ := get(t, loopback, req); resp.StatusCode != http.StatusAccepted || ended != 1 {
+			t.Errorf("DELETE %s = %d, ended %d times; want 202, ended once", path, resp.StatusCode, ended)
+		}
+		ended = 0
+	}
+	// A router with nothing to end answers it as any unregistered request.
+	plain := New(WithCache(c))
+	pu, err := plain.Route(t.Context(), WithOrigins(list))
+	if err != nil {
+		t.Fatalf("Route: %v", err)
+	}
+	t.Cleanup(plain.Cancel)
+	req, _ := http.NewRequest(http.MethodDelete, strings.TrimSuffix(pu.String(), "/")+"/_tunneld/", nil)
+	req.Header.Set("Authorization", tokenOf(secret))
+	if resp, _ := get(t, loopback, req); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("DELETE with nothing to end = %d, want 404", resp.StatusCode)
 	}
 }
 

@@ -732,9 +732,9 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		attached.Start()
 	}
 
-	// An MCP client closing stdin ends the run, as a signal would. It cancels
-	// the run's context only: the router and the server outlive it until the
-	// tunnel has drained.
+	// An MCP client closing stdin ends the run, as a signal would, and so
+	// does DELETE of the control path. It cancels the run's context only:
+	// the router and the server outlive it until the tunnel has drained.
 	running, end := context.WithCancel(ctx)
 	defer end()
 
@@ -754,6 +754,8 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		router.WithAuth(b.auth),
 		router.WithOrigin(b.origin),
 		router.WithLog(log),
+		// DELETE of the control path ends the run as stdin closing does.
+		router.WithEnd(end),
 		// HooksService over the tunnel, behind its secret, for the provider
 		// holding the token; the lifecycle hooks stay on their own listener.
 		router.WithHooks(b.hooks),

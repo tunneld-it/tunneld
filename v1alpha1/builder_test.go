@@ -1813,6 +1813,44 @@ func TestRun(t *testing.T) {
 			}
 		}
 	})
+	t.Run("DELETE of the control path ends the run cleanly", func(t *testing.T) {
+		h := newRunHarness(t, live(public), ":3000")
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		status := make(chan int, 1)
+		h.cache.onSave = func() {
+			go func() {
+				origin := httptest.NewServer(http.NotFoundHandler())
+				defer origin.Close()
+				u, _ := url.Parse(origin.URL)
+				r := h.router.configured
+				local, err := r.Route(t.Context(), router.WithOrigins(origins.New(origins.WithOrigins(origins.NewOrigin(u)))))
+				if err != nil {
+					status <- 0
+					return
+				}
+				defer r.Cancel()
+				req, _ := http.NewRequest(http.MethodDelete, strings.TrimSuffix(local.String(), "/")+"/_tunneld", nil)
+				req.Header.Set("Authorization", "token "+base64.StdEncoding.EncodeToString([]byte("secret-of-foo.tunneld.domain")))
+				resp, err := loopback.Do(req)
+				if err != nil {
+					status <- 0
+					return
+				}
+				resp.Body.Close()
+				status <- resp.StatusCode
+			}()
+		}
+		if err := h.run(t, ctx); err != nil {
+			t.Fatalf("run() = %v, want nil: a run ended on purpose exits 0", err)
+		}
+		if ctx.Err() != nil {
+			t.Fatal("the run ended at the test's timeout, not on the DELETE")
+		}
+		if got := <-status; got != http.StatusAccepted {
+			t.Errorf("DELETE /_tunneld = %d, want 202", got)
+		}
+	})
 	t.Run("the MCP server is mounted on the control path", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000", ":4000")
 		ctx, cancel := context.WithCancel(t.Context())
