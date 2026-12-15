@@ -12,18 +12,15 @@ import (
 )
 
 // TestEnviron pins the environment a program starts from: tunneld's own,
-// without the tunnel's password, the mint token, the tunnel's spec or the
+// without the tunnel's password, the create request token, the tunnel's token or the
 // hooks' address, which a tunneld it starts would bind again, under
 // any spelling a case-blind environment would read as it. The hostname,
 // which is no secret, stays.
 func TestEnviron(t *testing.T) {
 	t.Setenv(v1.WWWAuthenticateEnv, "Basic pw=x")
-	t.Setenv(tunnel.TokenEnv, "a.mint.token")
-	t.Setenv(tunnel.SpecEnv, `{"backend":"cloudflare"}`)
+	t.Setenv(tunnel.TokenEnv, `{"backend":"cloudflare"}`)
 	t.Setenv(tunnel.HostnameEnv, "0t8qsb6pq3.tunneld.domain")
 	t.Setenv(v1.HooksAddrEnv, ":32768")
-	t.Setenv(v1.RecordIDEnv, "rec-1")
-	t.Setenv(tunnel.RecordIDEnv, "rec-1")
 	t.Setenv("TUNNELD_ENV_FIXTURE", "kept")
 	got := Environ()
 	for _, want := range []string{"TUNNELD_ENV_FIXTURE=kept", tunnel.HostnameEnv + "=0t8qsb6pq3.tunneld.domain"} {
@@ -32,8 +29,8 @@ func TestEnviron(t *testing.T) {
 		}
 	}
 	for _, kv := range got {
-		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) || strings.EqualFold(name, tunnel.SpecEnv) ||
-			strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, tunnel.RecordIDEnv) || name == v1.HooksAddrEnv {
+		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) ||
+			name == v1.HooksAddrEnv {
 			t.Errorf("Environ() kept %q", kv)
 		}
 	}
@@ -53,19 +50,18 @@ func TestEnviron(t *testing.T) {
 // unset.
 func TestTerminalEnviron(t *testing.T) {
 	t.Setenv(v1.ProviderEnv, "prov")
-	t.Setenv(v1.RecordIDEnv, "rec")
 	t.Setenv(tunnel.HostnameEnv, "host")
 	t.Setenv("LIBTUNNEL_ENV_FIXTURE", "0")
-	t.Setenv(v1.SpecPathEnv, "/spec.env")
+	t.Setenv(v1.CacheFileEnv, "/token.env")
 	t.Setenv("TUNNELD_ENV_FIXTURE", "x")
 	t.Setenv("APP_ENV_FIXTURE", "kept")
 	terminal := strings.Join(TerminalEnviron(), "\n")
-	for _, want := range []string{v1.SpecPathEnv + "=/spec.env", "APP_ENV_FIXTURE=kept"} {
+	for _, want := range []string{v1.CacheFileEnv + "=/token.env", "APP_ENV_FIXTURE=kept"} {
 		if !strings.Contains(terminal, want) {
 			t.Errorf("TerminalEnviron() lost %q", want)
 		}
 	}
-	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
+	for _, name := range []string{v1.ProviderEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
 		if strings.Contains(terminal, name+"=") {
 			t.Errorf("TerminalEnviron() kept %s", name)
 		}
@@ -77,12 +73,12 @@ func TestTerminalEnviron(t *testing.T) {
 		}
 	}
 	hidden := TerminalHidden()
-	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
+	for _, name := range []string{v1.ProviderEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
 		if !slices.Contains(hidden, name) {
 			t.Errorf("TerminalHidden() = %q, missing %s", hidden, name)
 		}
 	}
-	if slices.Contains(hidden, v1.SpecPathEnv) || slices.Contains(hidden, "APP_ENV_FIXTURE") {
+	if slices.Contains(hidden, v1.CacheFileEnv) || slices.Contains(hidden, "APP_ENV_FIXTURE") {
 		t.Errorf("TerminalHidden() = %q, want neither TUNNELD_ENV nor another program's name", hidden)
 	}
 }
@@ -102,31 +98,8 @@ func TestHide(t *testing.T) {
 	}
 }
 
-// TestApplyRecordID pins TUNNELD_RECORD_ID's short circuit: set, the record
-// is the engine's and the cache is off; unset, neither is touched.
-func TestApplyRecordID(t *testing.T) {
-	for _, record := range []string{"rec-1", ""} {
-		t.Run("record "+record, func(t *testing.T) {
-			t.Setenv(v1.RecordIDEnv, record)
-			for _, name := range []string{tunnel.RecordIDEnv, v1.NoCacheEnv} {
-				t.Setenv(name, "")
-			}
-			ApplyRecordID()
-			want := map[string]string{tunnel.RecordIDEnv: record, v1.NoCacheEnv: "1"}
-			for name, value := range want {
-				if record == "" {
-					value = ""
-				}
-				if got := os.Getenv(name); got != value {
-					t.Errorf("%s = %q, want %q", name, got, value)
-				}
-			}
-		})
-	}
-}
-
 // TestHideUnlessSet pins a name hidden unless this process had it when asked:
-// set later, as libtunnel sets QuicWarningEnv, it stays out of Environ; set
+// set later, as a library may set QuicWarningEnv, it stays out of Environ; set
 // already, by whoever started tunneld, it passes on.
 func TestHideUnlessSet(t *testing.T) {
 	t.Setenv("TUNNELD_TEST_LATE", "")

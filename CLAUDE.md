@@ -65,7 +65,7 @@ agent-specific framing.
   and PRs may be stacked. Don't push to `main`. Full flow in
   [CONTRIBUTING.md → Branch / PR flow](./CONTRIBUTING.md#branch--pr-flow).
 - Don't commit secrets. [`.gitignore`](./.gitignore) covers `.env*`, `.claude/`
-  and `*.local`. The cached tunnel spec is credentials and needs no entry: it
+  and `*.local`. The cached tunnel token is credentials and needs no entry: it
   lands under the user's cache directory, in `tunneld/<key>.env`, unless
   `TUNNELD_CACHE_DIR` (or `v1alpha1.WithCacheDir` in code) names another;
   never point either at a checkout. `make clean` removes the default cache

@@ -17,7 +17,7 @@ import (
 const assertionInfo = "tunneld client assertion key"
 
 // assertionKey is this tunnel's client key at the provider, derived from its
-// secret: whoever holds the spec can sign as the tunnel, as they can already
+// secret: whoever holds the token can sign as the tunnel, as they can already
 // act as it.
 func assertionKey(secret []byte) ed25519.PrivateKey {
 	seed, _ := hkdf.Key(sha256.New, secret, nil, assertionInfo, ed25519.SeedSize)

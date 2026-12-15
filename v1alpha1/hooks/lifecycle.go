@@ -23,7 +23,6 @@ import (
 	"time"
 
 	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
@@ -325,7 +324,7 @@ func (h *HooksImpl) lifecycle(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// The run's part comes first, so the mint and the scripts go on together,
+	// The run's part comes first, so the create request and the scripts go on together,
 	// and a hooks.d that can't be read holds no tunnel back: for run, the
 	// tunnel's start.
 	if err := h.drive(r.Context(), deadline, hook, body); err != nil {
@@ -427,9 +426,8 @@ func lsbsysinit(name string) bool {
 }
 
 // scriptEnv are the names a script sees that no other program tunneld starts
-// does: the hooks' address, so a script can reach the hooks' listener, and
-// the tunnel's record, a run payload's included.
-var scriptEnv = []string{v1.HooksAddrEnv, tunnel.RecordIDEnv}
+// does: the hooks' address, so a script can reach the hooks' listener.
+var scriptEnv = []string{v1.HooksAddrEnv}
 
 // hookEnviron is a script's environment: tunneld's for a program it starts,
 // without any TUNNELD_HOOK* of its own, with scriptEnv; then TUNNELD_HOOK,
@@ -579,10 +577,10 @@ func (h *HooksImpl) drive(ctx context.Context, deadline time.Time, hook string, 
 		return errors.New("the run has ended")
 	}
 	// A body with nothing usable in it is said, never what it held: the
-	// mint goes out without what the payload was to carry.
+	// create goes out without what the payload was to carry.
 	env, why := runEnv(body)
 	if why != "" {
-		h.log.Warn("the run hook's payload carried no env; the first mint goes without it", "why", why)
+		h.log.Warn("the run hook's payload carried no env; the first create request goes without it", "why", why)
 	}
 	ctx, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()

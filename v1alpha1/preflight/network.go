@@ -59,10 +59,7 @@ func (p *Preflight) proxyEnv() Check {
 
 	switch {
 	case proxy != nil:
-		c.Detail = target + " goes through " + redact(proxy.String()) + "; the edge on 7844 is dialed directly"
-		if proxy.Scheme == "socks5" || proxy.Scheme == "socks5h" {
-			hints = append(hints, "the relay reaches a proxy with HTTP CONNECT only, so through a SOCKS proxy the control plane is reached and the relay is not: name an HTTP proxy in HTTPS_PROXY")
-		}
+		c.Detail = target + " goes through " + redact(proxy.String())
 	case values["HTTPS_PROXY"] != "":
 		c.Detail = "NO_PROXY exempts " + host + ", so it goes direct"
 	default:
@@ -84,7 +81,7 @@ func (p *Preflight) proxyEnv() Check {
 	return c
 }
 
-// withoutProxy asks the provider's ping directly, bypassing the proxy, so a proxy
+// withoutProxy asks the provider's /cloudflared directly, bypassing the proxy, so a proxy
 // that refuses it can be told apart from a network that does.
 func (p *Preflight) withoutProxy(ctx context.Context) Check {
 	c := Check{OK: true}
@@ -95,7 +92,7 @@ func (p *Preflight) withoutProxy(ctx context.Context) Check {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+p.provider+pingPath, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.origin()+pingPath, nil)
 	if err != nil {
 		c.OK = false
 		c.Detail = err.Error()
@@ -108,7 +105,7 @@ func (p *Preflight) withoutProxy(ctx context.Context) Check {
 	}
 	resp.Body.Close()
 	c.Direct = true
-	c.Detail = "https://" + p.provider + pingPath + " answers " + resp.Status + " without the proxy too"
+	c.Detail = p.origin() + pingPath + " answers " + resp.Status + " without the proxy too"
 	return c
 }
 

@@ -48,7 +48,7 @@ type Hooks interface {
 	Handler() http.Handler
 }
 
-// Start starts a run's tunnel, with env set before its first mint (a run
+// Start starts a run's tunnel, with env set before its first create request (a run
 // payload's env); nil for none.
 type Start func(ctx context.Context, env map[string]string) error
 
@@ -95,6 +95,8 @@ type HooksImpl struct {
 	// nowhere, or for a bind that failed, listenErr why.
 	listener  net.Listener
 	listenErr error
+	// srv is the server Serve started, for Close to shut down.
+	srv *http.Server
 }
 
 var _ Hooks = (*HooksImpl)(nil)
@@ -138,8 +140,15 @@ func (h *HooksImpl) Hold(log v1.Logger, out io.Writer) {
 	h.log, h.lines = log, out
 }
 
-// Close implements Hooks.
+// Close implements Hooks: the listener, before Serve; after, the server,
+// once the requests it is answering have been answered, for at most
+// closeGrace.
 func (h *HooksImpl) Close() error {
+	if h.srv != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), closeGrace)
+		defer cancel()
+		return h.srv.Shutdown(ctx)
+	}
 	if h.listener == nil {
 		return nil
 	}
@@ -203,12 +212,17 @@ func (h *HooksImpl) Serve(ctx context.Context) (net.Addr, error) {
 		ReadHeaderTimeout: 10 * time.Second,
 		ErrorLog:          slog.NewLogLogger(h.log.Handler(), slog.LevelDebug),
 	}
-	h.serving = true
-	context.AfterFunc(ctx, func() { _ = srv.Close() })
+	h.serving, h.srv = true, srv
+	// Gracefully, as Close does: a run hook still being answered when the run
+	// ends is answered with why.
+	context.AfterFunc(ctx, func() { _ = h.Close() })
 	go func() { _ = srv.Serve(l) }()
 	h.log.Info("serving hooks", "addr", l.Addr().String(), "hooks.d", h.hooksDir, "lifecycle", h.served)
 	return l.Addr(), nil
 }
+
+// closeGrace is how long Close waits on the requests being answered.
+const closeGrace = 5 * time.Second
 
 // ServicePath is where HooksService is served on any listener:
 // /_tunneld/tunneld.hooks.v1.HooksService/, a method's name after it.

@@ -24,11 +24,10 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
-// TestLifecycleImpl pins the start: Run lets the first mint go ahead, once
+// TestLifecycleImpl pins the start: Run lets the first create request go ahead, once
 // however often it is called, and TunnelUp says so once however many tunnels
 // come up; neither before.
 func TestLifecycleImpl(t *testing.T) {
@@ -56,7 +55,7 @@ func TestLifecycleImpl(t *testing.T) {
 // from the programs it starts and the rest passed on, a name the environment
 // won't take skipped; and a later Run's never.
 func TestRunSetsEnv(t *testing.T) {
-	for _, name := range []string{"LIBTUNNEL__TEST_RECORD_ID", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD", "APP_TEST_SECOND"} {
+	for _, name := range []string{"LIBTUNNEL__TEST_PAYLOAD", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD", "APP_TEST_SECOND"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("HTTP_ORIGIN", "")
@@ -65,23 +64,23 @@ func TestRunSetsEnv(t *testing.T) {
 		t.Errorf("Origin before Run = %q, want none", l.Origin())
 	}
 	_ = l.Run(t.Context(), map[string]string{
-		"LIBTUNNEL__TEST_RECORD_ID": "abc",
-		"TUNNELD_TEST_PAYLOAD":      "t",
-		"APP_TEST_PAYLOAD":          "a",
-		"BAD=NAME":                  "x",
-		"HTTP_ORIGIN":               "http://name.localhost:8787",
+		"LIBTUNNEL__TEST_PAYLOAD": "abc",
+		"TUNNELD_TEST_PAYLOAD":    "t",
+		"APP_TEST_PAYLOAD":        "a",
+		"BAD=NAME":                "x",
+		"HTTP_ORIGIN":             "http://name.localhost:8787",
 	})
 	_ = l.Run(t.Context(), map[string]string{"APP_TEST_SECOND": "x", "HTTP_ORIGIN": "https://second.example"})
 	if l.Origin() != "http://name.localhost:8787" {
 		t.Errorf("Origin = %q, want the first payload's", l.Origin())
 	}
-	for name, want := range map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a", "APP_TEST_SECOND": ""} {
+	for name, want := range map[string]string{"LIBTUNNEL__TEST_PAYLOAD": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a", "APP_TEST_SECOND": ""} {
 		if got := os.Getenv(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
 	env := strings.Join(envutil.Environ(), "\n")
-	if strings.Contains(env, "LIBTUNNEL__TEST_RECORD_ID=") || strings.Contains(env, "TUNNELD_TEST_PAYLOAD=") || !strings.Contains(env, "APP_TEST_PAYLOAD=a") {
+	if strings.Contains(env, "LIBTUNNEL__TEST_PAYLOAD=") || strings.Contains(env, "TUNNELD_TEST_PAYLOAD=") || !strings.Contains(env, "APP_TEST_PAYLOAD=a") {
 		t.Errorf("programs' environment = %q, want LIBTUNNEL_ and TUNNELD_ hidden, the rest passed on", env)
 	}
 
@@ -98,26 +97,9 @@ func TestRunSetsEnv(t *testing.T) {
 	}
 }
 
-// TestRunShortCircuitsARecordID pins a run payload's TUNNELD_RECORD_ID
-// mapped as one at startup is, before the run mints: the engine's record id,
-// and the cache off.
-func TestRunShortCircuitsARecordID(t *testing.T) {
-	for _, name := range []string{v1.RecordIDEnv, tunnel.RecordIDEnv, v1.NoCacheEnv} {
-		t.Setenv(name, "")
-	}
-	l := New()
-	_ = l.Run(t.Context(), map[string]string{v1.RecordIDEnv: "rec-payload"})
-	<-l.Started()
-	for name, want := range map[string]string{tunnel.RecordIDEnv: "rec-payload", v1.NoCacheEnv: "1"} {
-		if got := os.Getenv(name); got != want {
-			t.Errorf("%s = %q once started, want %q", name, got, want)
-		}
-	}
-}
-
 // TestRunHookScriptsSeeThePayload pins a provider's run hook: its payload's
 // env is set, and the tunnel up with HTTP_ORIGIN, before the hook's scripts
-// start, so a script sees both, LIBTUNNEL_ and TUNNELD_ names kept from it.
+// start, so a script sees both, TUNNELD_ names kept from it.
 func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no hooks.d scripts on Windows")
@@ -125,9 +107,8 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	t.Setenv("APP_TEST_RUN_PAYLOAD", "")
 	t.Setenv("TUNNELD_TEST_RUN_PAYLOAD", "")
 	t.Setenv("HTTP_ORIGIN", "")
-	t.Setenv("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "")
 	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
-	script := "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$APP_TEST_RUN_PAYLOAD\" \"$TUNNELD_TEST_RUN_PAYLOAD\" \"$HTTP_ORIGIN\" \"$LIBTUNNEL__CLOUDFLARE_RECORD_ID\" > " + out + "\n"
+	script := "#!/bin/sh\nprintf '%s|%s|%s' \"$APP_TEST_RUN_PAYLOAD\" \"$TUNNELD_TEST_RUN_PAYLOAD\" \"$HTTP_ORIGIN\" > " + out + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "50-seen"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +127,7 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 		os.Setenv("HTTP_ORIGIN", "https://foo.tunneld.domain")
 		stage.TunnelUp()
 	}()
-	payload := base64.StdEncoding.EncodeToString([]byte(`{"env":{"APP_TEST_RUN_PAYLOAD":"abc","TUNNELD_TEST_RUN_PAYLOAD":"hidden","LIBTUNNEL__CLOUDFLARE_RECORD_ID":"rec-1"}}`))
+	payload := base64.StdEncoding.EncodeToString([]byte(`{"env":{"APP_TEST_RUN_PAYLOAD":"abc","TUNNELD_TEST_RUN_PAYLOAD":"hidden"}}`))
 	body := `{"microvmId":"vm-1","runHookPayload":"` + payload + `"}`
 	res, err := http.Post("http://"+l.Addr().String()+hooks.LifecyclePaths["aws.microvm"]+"run", "application/json", strings.NewReader(body))
 	if err != nil {
@@ -154,8 +135,8 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	}
 	_ = res.Body.Close()
 	seen, _ := os.ReadFile(out)
-	if res.StatusCode != http.StatusOK || string(seen) != "abc||https://foo.tunneld.domain|rec-1" {
-		t.Errorf("run = %d, the script saw %q; want 200, the payload's name, the TUNNELD_ one kept from it, HTTP_ORIGIN, and the record", res.StatusCode, seen)
+	if res.StatusCode != http.StatusOK || string(seen) != "abc||https://foo.tunneld.domain" {
+		t.Errorf("run = %d, the script saw %q; want 200, the payload's name, the TUNNELD_ one kept from it, and HTTP_ORIGIN", res.StatusCode, seen)
 	}
 }
 
@@ -203,6 +184,36 @@ func TestRunHookWaitsForTheTunnel(t *testing.T) {
 	}
 	if err := never.start(t.Context(), nil); err != nil {
 		t.Errorf("hooks never served: Run = %v, want nil at once", err)
+	}
+}
+
+// TestRunHookAnswersAnEndedRun pins a run hook waiting on a tunnel that
+// never comes up: the run ending is its answer, with why, and Ended shuts
+// the hooks down once it is.
+func TestRunHookAnswersAnEndedRun(t *testing.T) {
+	h := &fakeHooks{addr: &net.TCPAddr{}}
+	l := New(WithHooks(h))
+	if err := l.Serve(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	returned := make(chan error, 1)
+	go func() { returned <- h.start(t.Context(), nil) }()
+	select {
+	case err := <-returned:
+		t.Fatalf("run hook returned %v before the run ended", err)
+	case <-time.After(100 * time.Millisecond):
+	}
+	l.Ended(errors.New("create refused"))
+	select {
+	case err := <-returned:
+		if err == nil || !strings.Contains(err.Error(), "create refused") {
+			t.Errorf("run hook once the run ended = %v, want why it ended", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("run hook never returned once the run ended")
+	}
+	if !h.closed {
+		t.Error("Ended left the hooks served")
 	}
 }
 
@@ -508,6 +519,12 @@ type fakeHooks struct {
 	heldOut io.Writer
 	ctx     context.Context
 	start   hooks.Start
+	closed  bool
+}
+
+func (f *fakeHooks) Close() error {
+	f.closed = true
+	return nil
 }
 
 func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {

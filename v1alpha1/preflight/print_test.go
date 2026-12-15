@@ -13,16 +13,16 @@ import (
 func TestPrinterStartsALineAndEndsItLater(t *testing.T) {
 	var out bytes.Buffer
 	p := newPrinter(&out, "tunneld.to")
-	p.start("Edge", "HTTP/2")
+	p.start("Edge", "relay")
 	started := out.String()
-	if !strings.HasSuffix(started, "  HTTP/2"+strings.Repeat(" ", p.width-len("HTTP/2")+2)) || strings.HasSuffix(started, "\n") {
+	if !strings.HasSuffix(started, "  relay"+strings.Repeat(" ", p.width-len("relay")+2)) || strings.HasSuffix(started, "\n") {
 		t.Fatalf("after start: %q, want the name and no newline", started)
 	}
-	if !strings.Contains(started, "\nEdge  https://tunneld.to/ping, port 7844, or the relay on 443\n") {
+	if !strings.Contains(started, "\nEdge  https://tunneld.to/cloudflared and its relay on 443\n") {
 		t.Errorf("no heading before the first check of a category: %q", started)
 	}
-	p.end(Check{OK: false, Detail: "context deadline exceeded", Hint: "allow TCP 7844"})
-	want := started + "context deadline exceeded  ✗\n" + strings.Repeat(" ", 2+p.width+2) + "→ allow TCP 7844\n"
+	p.end(Check{OK: false, Detail: "context deadline exceeded", Hint: "allow WebSocket upgrades"})
+	want := started + "context deadline exceeded  ✗\n" + strings.Repeat(" ", 2+p.width+2) + "→ allow WebSocket upgrades\n"
 	if out.String() != want {
 		t.Errorf("after end:\n%q\nwant\n%q", out.String(), want)
 	}
@@ -83,7 +83,7 @@ func TestPrinterMarksAnInformationalFailureApart(t *testing.T) {
 // report: Run's output and Close match Write on the finished report.
 func TestRunPrintsWhatWritePrints(t *testing.T) {
 	server := provider(t, ok)
-	p := local(t, server, edgeTCP(t, server))
+	p := local(t, server)
 	var streamed, written bytes.Buffer
 	r := p.Run(context.Background(), &streamed)
 	streamErr := r.Close(&streamed)

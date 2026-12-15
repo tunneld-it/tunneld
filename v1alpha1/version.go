@@ -72,11 +72,9 @@ func Version() string {
 	return "unknown"
 }
 
-// UserAgent is the product token a run's mint request carries: tunneld and
-// the release this build is, as Version names it. libtunnel puts its own
-// comment after it — the library's version and the platform — so the mint
-// provider sees which tunneld is asking and what it is built on, where it
-// otherwise sees only libtunnel.
+// UserAgent is the product token a run's create request carries: tunneld and
+// the release this build is, as Version names it. The create request puts the
+// platform comment after it (GOOS/GOARCH; go version).
 func UserAgent() string {
 	return modulePath[strings.LastIndex(modulePath, "/")+1:] + "/" + Version()
 }
@@ -84,7 +82,7 @@ func UserAgent() string {
 // VersionLine is the human-facing build banner printed by `tunneld version`
 // and logged at startup.
 //
-// And the cache key, when there is a run to name: it says which spec this run
+// And the cache key, when there is a run to name: it says which token this run
 // replays, which is the question behind a hostname that changed when it should
 // not have — or did not when it should have. Origins with nothing in them, or
 // none at all, drop the clause: that is what the frame's banner is built from,

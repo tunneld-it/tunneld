@@ -81,7 +81,7 @@ func write(t *testing.T, dir, name string, mode os.FileMode) string {
 }
 
 // TestOpenResolves pins that everything knowable about a program origin is
-// settled before the tunnel is minted: a name that resolves to nothing is
+// settled before the tunnel is created: a name that resolves to nothing is
 // refused as an invalid origin, naming the value, rather than becoming a page
 // that answers an error to whoever was handed the URL.
 func TestOpenResolves(t *testing.T) {
@@ -184,9 +184,9 @@ func TestAttachLeavesOutTheQuicWarning(t *testing.T) {
 func TestAttachLeavesOutTunneldsNames(t *testing.T) {
 	needsPTY(t)
 	t.Setenv(v1.ProviderEnv, "prov")
-	t.Setenv(v1.SpecPathEnv, "/spec.env")
+	t.Setenv(v1.CacheFileEnv, "/token.env")
 	path := filepath.Join(t.TempDir(), "names")
-	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'prov=%s spec=%s' \"${"+v1.ProviderEnv+"-unset}\" \"${"+v1.SpecPathEnv+"-unset}\"\n"), 0o755); err != nil {
+	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'prov=%s token=%s' \"${"+v1.ProviderEnv+"-unset}\" \"${"+v1.CacheFileEnv+"-unset}\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
 	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
@@ -200,8 +200,8 @@ func TestAttachLeavesOutTunneldsNames(t *testing.T) {
 	if err := target.AttachContainer(t.Context(), "", "", "", strings.NewReader(""), out, &sink{}, true, resize); err != nil {
 		t.Fatalf("AttachContainer() = %v", err)
 	}
-	if got := out.String(); !strings.Contains(got, "prov=unset spec=/spec.env") {
-		t.Errorf("the program wrote %q, want %s unset and %s kept", got, v1.ProviderEnv, v1.SpecPathEnv)
+	if got := out.String(); !strings.Contains(got, "prov=unset token=/token.env") {
+		t.Errorf("the program wrote %q, want %s unset and %s kept", got, v1.ProviderEnv, v1.CacheFileEnv)
 	}
 }
 
@@ -411,7 +411,7 @@ func TestEndStopsTheProgramAndWhatItStarted(t *testing.T) {
 }
 
 // TestAttachKeepsThePasswordFromTheProgram pins that a program never
-// inherits the tunnel's password hash, the mint token or the tunnel's spec,
+// inherits the tunnel's password hash, the create request token or the tunnel's token,
 // on a terminal or over pipes, while the rest of tunneld's environment still
 // reaches it.
 func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
@@ -419,11 +419,10 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 		t.Skip("the fixture is a /bin/sh script")
 	}
 	t.Setenv(v1.WWWAuthenticateEnv, `Basic pw="$pbkdf2-sha256$i=600000$c2FsdA$aGFzaA"`)
-	t.Setenv(tunnel.TokenEnv, "a.mint.token")
-	t.Setenv(tunnel.SpecEnv, `{"backend":"cloudflare","spec":{"secret":"c2VjcmV0"}}`)
+	t.Setenv(tunnel.TokenEnv, `{"backend":"cloudflare","token":{"secret":"c2VjcmV0"}}`)
 	t.Setenv("APP_ENV_FIXTURE", "kept")
 	path := filepath.Join(t.TempDir(), "tunneld-env-fixture")
-	script := "#!/bin/sh\nprintf 'AUTH:%s|TOKEN:%s|SPEC:%s|KEPT:%s\\n' \"${TUNNELD_WWW_AUTHENTICATE-unset}\" \"${LIBTUNNEL_TOKEN-unset}\" \"${LIBTUNNEL_SPEC-unset}\" \"$APP_ENV_FIXTURE\"\n"
+	script := "#!/bin/sh\nprintf 'AUTH:%s|TOKEN:%s|SPEC:%s|KEPT:%s\\n' \"${TUNNELD_WWW_AUTHENTICATE-unset}\" \"${LIBTUNNEL_TOKEN-unset}\" \"${TUNNELD_TOKEN-unset}\" \"$APP_ENV_FIXTURE\"\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing the fixture: %v", err)
 	}
@@ -446,7 +445,7 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 				t.Fatalf("AttachContainer() = %v", err)
 			}
 			if got := out.String(); !strings.Contains(got, "AUTH:unset|TOKEN:unset|SPEC:unset|KEPT:kept") {
-				t.Errorf("the program saw %q, want no password, no mint token, no spec, and the rest kept", got)
+				t.Errorf("the program saw %q, want no password, no create request token, no token, and the rest kept", got)
 			}
 		})
 	}

@@ -252,9 +252,9 @@ origins, `'claude "next dev"'` for one. See [The npm launcher](./docs/reference.
 ## How it works
 
 tunneld is the command-line client for [tunneld.it](https://tunneld.it). It
-asks tunneld.to for a tunnel and a hostname, then runs the tunnel in-process
-through [libtunnel](https://github.com/cnuss/libtunnel), so there is nothing
-else to install. Your machine holds a WebSocket open to tunneld.it's relay, on
+asks tunneld.to for a tunnel and a hostname, then runs it in-process on
+[cloudflared](https://github.com/cloudflare/cloudflared)'s own supervisor, so
+there is nothing else to install. Your machine holds a WebSocket open to tunneld.it's relay, on
 HTTPS port 443. The relay answers HTTPS for your hostname and sends each
 request down that WebSocket to your machine, so it sees the requests it
 carries.
@@ -293,19 +293,20 @@ The options, `Run` for a tunnel without a CLI, and runnable examples are in
 
 tunneld is a thin layer over other people's work. Thank you to:
 
-- **[libtunnel](https://github.com/cnuss/libtunnel)** (`github.com/cnuss/libtunnel`):
-  the tunnel engine, behind every mint and every connection to the edge.
+- **[rootcerts](https://github.com/breml/rootcerts)** (`github.com/breml/rootcerts`):
+  Mozilla's root certificates compiled in, so tunneld verifies the provider on
+  an image with no CA store of its own.
 - **[cloudflared](https://github.com/cloudflare/cloudflared)**
   (`github.com/cloudflare/cloudflared`): Cloudflare's tunnel protocol and edge
-  client, linked in through libtunnel.
+  client. Every tunnel runs on its supervisor and orchestrator.
 - **[cri-streaming](https://github.com/kubernetes/cri-streaming)**
   (`k8s.io/cri-streaming`): Kubernetes' streaming library, which every terminal
   tunneld serves, a container's or a program's, is attached through.
 - **[coder/websocket](https://github.com/coder/websocket)**
-  (`nhooyr.io/websocket`, its former name) and
-  **[gorilla/websocket](https://github.com/gorilla/websocket)**
-  (`github.com/gorilla/websocket`): the WebSockets. coder's arrives through
-  cloudflared. gorilla's is tunneld's own direct dependency, which its tests
+  (`github.com/coder/websocket`, and `nhooyr.io/websocket`, its former name)
+  and **[gorilla/websocket](https://github.com/gorilla/websocket)**
+  (`github.com/gorilla/websocket`): the WebSockets. coder's carries each
+  tunnel connection to the provider's relay. gorilla's is what tunneld's tests
   dial a terminal with, and cloudflared links it too.
 - **[Charm](https://charm.land)**: [Bubble Tea](https://github.com/charmbracelet/bubbletea)
   (`charm.land/bubbletea/v2`), [Ultraviolet](https://github.com/charmbracelet/ultraviolet)
@@ -348,7 +349,8 @@ And the rest of what tunneld requires directly:
 | [`github.com/creack/pty`](https://github.com/creack/pty) | The pseudo-terminal behind every program and the shell fallback. |
 | [`github.com/moby/moby/client`](https://github.com/moby/moby), [`github.com/moby/moby/api`](https://github.com/moby/moby), [`github.com/containerd/errdefs`](https://github.com/containerd/errdefs) | `attach://dockerd`. |
 | [`github.com/spf13/cobra`](https://github.com/spf13/cobra), [`github.com/spf13/pflag`](https://github.com/spf13/pflag), [`github.com/spf13/viper`](https://github.com/spf13/viper) | The command line and its environment. |
-| [`github.com/yuin/goldmark`](https://github.com/yuin/goldmark) | Messages of the day. |
+| [`golang.org/x/oauth2`](https://pkg.go.dev/golang.org/x/oauth2) | The provider's sign-in token, refreshed as it expires. |
+| [`github.com/rs/zerolog`](https://github.com/rs/zerolog), [`github.com/prometheus/client_golang`](https://github.com/prometheus/client_golang) | The logger and metrics cloudflared's supervisor is built with. |
 | [`rsc.io/qr`](https://github.com/rsc/qr) | The QR code a phone reads. |
 | [`github.com/shirou/gopsutil/v4`](https://github.com/shirou/gopsutil) | How much memory is free, which sizes the terminal's history. |
 | [`github.com/go-jose/go-jose/v4`](https://github.com/go-jose/go-jose) | Checking the tokens the provider signs, for Single Sign-On. |

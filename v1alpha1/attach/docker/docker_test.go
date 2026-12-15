@@ -115,7 +115,7 @@ func startContainer(t *testing.T, cli *client.Client, tty, stdin bool) string {
 }
 
 // TestOpenRejects pins the two failures that must happen before the tunnel is
-// minted: a container that does not exist, and one that is not running. Both
+// created: a container that does not exist, and one that is not running. Both
 // are the operator's typo or stale assumption, and a public hostname that
 // answers only errors is a worse way to learn it.
 func TestOpenRejects(t *testing.T) {

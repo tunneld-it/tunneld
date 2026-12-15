@@ -17,6 +17,9 @@ package router
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
@@ -28,6 +31,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -163,7 +167,7 @@ type RouterImpl struct {
 }
 
 // CacheKeyHeader is what every response under the ControlPath carries, a
-// refusal included: the run's cache key, the name of the file its spec is
+// refusal included: the run's cache key, the name of the file its token is
 // saved in, so a caller knows which run answered. Absent only when the cache
 // does not know its run yet.
 const CacheKeyHeader = "X-Cache-Key"
@@ -196,8 +200,8 @@ type routes struct {
 // and, once WithCache has been applied, whatever the cache's Handlers answer —
 // the default cache's being:
 //
-//	GET ControlPath+".env"   200 the run's cached spec, as the cache file's
-//	                         LIBTUNNEL_SPEC line; 404 when nothing is cached
+//	GET ControlPath+".env"   200 the run's cached token, as the cache file's
+//	                         TUNNELD_TOKEN line; 404 when nothing is cached
 func New(opts ...Option) *RouterImpl {
 	mux := http.NewServeMux()
 	// Answered here, by tunneld, and never by an origin: a 200 says the edge,
@@ -258,7 +262,7 @@ func WithMcp(m mcp.Mcp) Option {
 
 // WithHooks puts h's HooksService (Hooks.Handler) at hooks.ServicePath on
 // the router's mux, behind the secret alone (see authorize): the provider
-// holding the spec calls it over the tunnel. The lifecycle hooks are never
+// holding the token calls it over the tunnel. The lifecycle hooks are never
 // here. The tunnel sends this path over HTTP/2 without TLS, so Exec's
 // two-way stream crosses it; over HTTP/1.1 Connect refuses one with a 505,
 // and Run is how a caller that can't stream its request runs a command.
@@ -376,7 +380,7 @@ func WithAuth(a auth.Auth) Option {
 
 // WithOrigin is where the provider's origin is read from, on every request,
 // so the one --provider settles is the one used: the one origin CORS answers
-// on .env (the provider minted the tunnel and holds its secret, so the
+// on .env (the provider created the tunnel and holds its secret, so the
 // owner's browser there can PATCH the password with a grant), and the one
 // the unreachable page credits. Nil keeps the default provider's.
 func WithOrigin(origin func() string) Option {
@@ -514,13 +518,34 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	site = gate.Handler(metadata(site, gate))
 	control := route.cors(route.authorize(route.mux))
 	routing, stop := context.WithCancel(context.WithoutCancel(ctx))
-	// HTTP/2 without TLS beside HTTP/1.1: the tunnel sends HooksService
-	// over it (see WithHooks), and everything else over HTTP/1.1.
+	// TLS, under a self-signed certificate the tunnel does not check, so
+	// HTTP/2 is offered beside HTTP/1.1: the tunnel sends HooksService over
+	// it (see WithHooks), and everything else over HTTP/1.1. It never leaves
+	// loopback.
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		_ = l.Close()
+		stop()
+		return nil, fmt.Errorf("router: key: %w", err)
+	}
+	certificate := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(10, 0, 0),
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, certificate, certificate, &key.PublicKey, key)
+	if err != nil {
+		_ = l.Close()
+		stop()
+		return nil, fmt.Errorf("router: certificate: %w", err)
+	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true)
+	protocols.SetHTTP2(true)
 	srv := &http.Server{
 		Protocols: protocols,
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w = &unstored{ResponseWriter: w}
 			if strings.HasPrefix(r.URL.Path, ControlPath) {
@@ -536,9 +561,9 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	route.live.mu.Lock()
 	route.live.stops = append(route.live.stops, stop)
 	route.live.mu.Unlock()
-	go func() { _ = srv.Serve(l) }()
+	go func() { _ = srv.ServeTLS(l, "", "") }()
 
-	local := &url.URL{Scheme: "http", Host: l.Addr().String()}
+	local := &url.URL{Scheme: "https", Host: l.Addr().String()}
 	n := 0
 	if origins != nil {
 		n = origins.Len()
@@ -551,7 +576,7 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 // publicMethods has (ping, login, logout, the sign-in's client document and
 // callback) is open; "Authorization: token <secret>", the running tunnel's
 // secret as the cache WithCache handed over holds it, base64-encoded (the
-// encoding the spec's own JSON gives it, so whoever holds the spec holds the
+// encoding the token's own JSON gives it, so whoever holds the token holds the
 // token), opens everything; then whatever authMethods asserts for the path
 // and method: a PATCH of .env carrying "Bearer <grant>", and on a tunnel set
 // to Single Sign-On a token the auth's Bearer admits for ControlPath+"mcp".
@@ -708,7 +733,6 @@ var publicMethods = map[string][]string{
 	"logout":      {http.MethodGet, http.MethodHead, http.MethodPost},
 	"client.json": {http.MethodGet, http.MethodHead},
 	"callback":    {http.MethodGet},
-	"token":       {http.MethodPost},
 }
 
 // authMethods is every path under the ControlPath a credential other than
@@ -749,11 +773,9 @@ var authMethods = map[string][]struct {
 
 // corsMethods is every path under the ControlPath a browser calls across
 // origins, by its name there and the methods its preflight allows: .env,
-// which the provider's page PATCHes with a grant, and token, which the
-// owner's browser POSTs a subject token to.
+// which the provider's page PATCHes with a grant.
 var corsMethods = map[string][]string{
-	".env":  {http.MethodPatch},
-	"token": {http.MethodPost},
+	".env": {http.MethodPatch},
 }
 
 // cors stands in front of the ControlPath's guard for a browser calling

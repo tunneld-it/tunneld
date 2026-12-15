@@ -5,15 +5,10 @@ package run
 import (
 	"context"
 	"net/url"
-	"os"
-	"slices"
 	"testing"
 	"time"
 
-	"net/http"
-
 	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/auth"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
@@ -56,158 +51,39 @@ func TestPublicURL(t *testing.T) {
 	}
 }
 
-// TestSameSpec pins what counts as the spec a tunnel already has: the same
+// TestSameToken pins what counts as the token a tunnel already has: the same
 // JSON, however it is spaced or its keys ordered, with numbers compared as
 // written — and anything that is not JSON compared as it is.
-func TestSameSpec(t *testing.T) {
-	const saved = `{"backend":"cloudflare","spec":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0","port":7844}}`
+func TestSameToken(t *testing.T) {
+	const saved = `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0","port":7844}}`
 	for _, tc := range []struct {
 		name string
 		a, b string
 		want bool
 	}{
 		{"byte for byte", saved, saved, true},
-		{"keys reordered", saved, `{"spec":{"port":7844,"secret":"c2VjcmV0","hostname":"0tk.tunneld.domain"},"backend":"cloudflare"}`, true},
-		{"spaced out", saved, "{ \"backend\" : \"cloudflare\",\n \"spec\": {\"hostname\":\"0tk.tunneld.domain\", \"secret\":\"c2VjcmV0\", \"port\": 7844} }\n", true},
-		{"another secret", saved, `{"backend":"cloudflare","spec":{"hostname":"0tk.tunneld.domain","secret":"b3RoZXI=","port":7844}}`, false},
-		{"a key missing", saved, `{"backend":"cloudflare","spec":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"}}`, false},
+		{"keys reordered", saved, `{"token":{"port":7844,"secret":"c2VjcmV0","hostname":"0tk.tunneld.domain"},"backend":"cloudflare"}`, true},
+		{"spaced out", saved, "{ \"backend\" : \"cloudflare\",\n \"token\": {\"hostname\":\"0tk.tunneld.domain\", \"secret\":\"c2VjcmV0\", \"port\": 7844} }\n", true},
+		{"another secret", saved, `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"b3RoZXI=","port":7844}}`, false},
+		{"a key missing", saved, `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"}}`, false},
 		{"a number as written", `{"n":1}`, `{"n":1.0}`, false},
 		{"numbers past a float's precision", `{"n":9007199254740993}`, `{"n":9007199254740992}`, false},
-		{"empty against a spec", "", saved, false},
+		{"empty against a token", "", saved, false},
 		{"not JSON, equal", "patched", "patched", true},
 		{"not JSON, different", "patched", "other", false},
-		{"two values are not one spec", saved + saved, saved, false},
+		{"two values are not one token", saved + saved, saved, false},
 	} {
-		if got := sameSpec(tc.a, tc.b); got != tc.want {
-			t.Errorf("%s: sameSpec = %v, want %v", tc.name, got, tc.want)
+		if got := sameToken(tc.a, tc.b); got != tc.want {
+			t.Errorf("%s: sameToken = %v, want %v", tc.name, got, tc.want)
 		}
-		if got := sameSpec(tc.b, tc.a); got != tc.want {
-			t.Errorf("%s, swapped: sameSpec = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
-// TestMessagesOnly pins what is a change to the messages alone, which the
-// run applies live, and what is a new tunnel: every other field is compared
-// as JSON, so a reformatted envelope with the same messages is neither.
-func TestMessagesOnly(t *testing.T) {
-	const saved = `{"backend":"cloudflare","hostname":"0tk.tunneld.domain","spec":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"},"metadata":{"record_id":"r1"},"messages":["warn","tip"]}`
-	for _, tc := range []struct {
-		name, next string
-		want       bool
-		messages   []string
-	}{
-		{"the warning dropped", `{"backend":"cloudflare","hostname":"0tk.tunneld.domain","spec":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"},"metadata":{"record_id":"r1"},"messages":["tip"]}`, true, []string{"tip"}},
-		{"all messages gone", `{"backend":"cloudflare","hostname":"0tk.tunneld.domain","spec":{"secret":"c2VjcmV0","hostname":"0tk.tunneld.domain"},"metadata":{"record_id":"r1"}}`, true, nil},
-		{"reordered, same messages", `{"messages":["warn","tip"],"metadata":{"record_id":"r1"},"spec":{"secret":"c2VjcmV0","hostname":"0tk.tunneld.domain"},"hostname":"0tk.tunneld.domain","backend":"cloudflare"}`, false, nil},
-		{"another secret", `{"backend":"cloudflare","hostname":"0tk.tunneld.domain","spec":{"hostname":"0tk.tunneld.domain","secret":"b3RoZXI="},"metadata":{"record_id":"r1"},"messages":["tip"]}`, false, nil},
-		{"another record", `{"backend":"cloudflare","hostname":"0tk.tunneld.domain","spec":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"},"metadata":{"record_id":"r2"},"messages":["tip"]}`, false, nil},
-		{"another hostname", `{"backend":"cloudflare","hostname":"0tz.tunneld.domain","spec":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"},"metadata":{"record_id":"r1"},"messages":["tip"]}`, false, nil},
-		{"another backend", `{"backend":"other","hostname":"0tk.tunneld.domain","spec":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"},"metadata":{"record_id":"r1"},"messages":["tip"]}`, false, nil},
-		{"not JSON", "patched", false, nil},
-	} {
-		got, ok := messagesOnly(tc.next, saved)
-		if ok != tc.want || ok && !slices.Equal(got, tc.messages) {
-			t.Errorf("%s: messagesOnly = %q, %v; want %q, %v", tc.name, got, ok, tc.messages, tc.want)
-		}
-	}
-}
-
-// gateOf is an Auth whose header carries gate.
-type gateOf string
-
-// The rest of auth.Auth, which the run never asks of it.
-func (gateOf) Handler(next http.Handler) http.Handler                              { return next }
-func (gateOf) Handlers(string) map[string]func(http.ResponseWriter, *http.Request) { return nil }
-func (gateOf) Set(string) error                                                    { return nil }
-func (gateOf) Value() string                                                       { return "" }
-func (gateOf) Unauthorized(http.ResponseWriter, *http.Request)                     {}
-func (gateOf) ResourceMetadata(http.ResponseWriter, *http.Request)                 {}
-func (gateOf) Bearer(*http.Request, string) (auth.Access, bool, error) {
-	return auth.Access{}, false, nil
-}
-func (g gateOf) Header() (string, string) { return v1.AuthenticateHeader, string(g) }
-
-// TestAuth pins the gate a mint is told about: the auth's own public form,
-// public ("") by default, and a nil auth keeps that rather than leaving mint
-// a nil to call.
-func TestAuth(t *testing.T) {
-	for name, tc := range map[string]struct {
-		opts []Option
-		want string
-	}{
-		"by default, public": {nil, ""},
-		"given":              {[]Option{WithAuth(gateOf(`Basic charset="UTF-8"`))}, `Basic charset="UTF-8"`},
-		"nil keeps public":   {[]Option{WithAuth(nil)}, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			if name, got := New(tc.opts...).auth.Header(); name != v1.AuthenticateHeader || got != tc.want {
-				t.Errorf("auth.Header() = %q, %q; want %s, %q", name, got, v1.AuthenticateHeader, tc.want)
-			}
-		})
-	}
-}
-
-// TestOriginsHeader pins what a mint tells the provider about the origins:
-// every one, in order, as scheme, host and path only. Credentials, a query
-// and a fragment can carry secrets, so they never leave the machine.
-func TestOriginsHeader(t *testing.T) {
-	parse := func(raw string) *url.URL {
-		u, err := url.Parse(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return u
-	}
-	for name, tc := range map[string]struct {
-		urls []string
-		want string
-	}{
-		"one exec":  {[]string{"exec:///bin/bash"}, "exec:///bin/bash"},
-		"in order":  {[]string{"http://localhost:3000", "exec:///usr/bin/htop"}, "http://localhost:3000, exec:///usr/bin/htop"},
-		"no secret": {[]string{"http://user:pw@localhost:3000/app?token=x#frag"}, "http://localhost:3000/app"},
-		"none":      {nil, ""},
-	} {
-		t.Run(name, func(t *testing.T) {
-			var opts []origins.Option
-			for _, raw := range tc.urls {
-				opts = append(opts, origins.WithOrigins(origins.NewOrigin(parse(raw))))
-			}
-			key, got := originsHeader(origins.New(opts...))
-			if key != v1.OriginsHeader || got != tc.want {
-				t.Errorf("originsHeader = %q, %q; want %s, %q", key, got, v1.OriginsHeader, tc.want)
-			}
-		})
-	}
-}
-
-// TestHostHeader pins what a mint tells the provider about the machine: its
-// hostname, the HOSTNAME a run saves, so localhost in an origin has a name.
-func TestHostHeader(t *testing.T) {
-	want, err := os.Hostname()
-	if err != nil {
-		t.Skipf("os.Hostname: %v", err)
-	}
-	key, got := hostHeader()
-	if key != v1.HostHeader || got != want {
-		t.Errorf("hostHeader = %q, %q; want %s, %q", key, got, v1.HostHeader, want)
-	}
-}
-
-// TestAgentHeader pins what a mint tells the provider about the agent host
-// that started the run: AI_AGENT as it is, and empty when nothing set it.
-func TestAgentHeader(t *testing.T) {
-	for _, want := range []string{"", "opencode"} {
-		t.Setenv("AI_AGENT", want)
-		key, got := agentHeader()
-		if key != v1.AgentHeader || got != want {
-			t.Errorf("agentHeader = %q, %q; want %s, %q", key, got, v1.AgentHeader, want)
+		if got := sameToken(tc.b, tc.a); got != tc.want {
+			t.Errorf("%s, swapped: sameToken = %v, want %v", tc.name, got, tc.want)
 		}
 	}
 }
 
 // TestWithLifecycle pins a run told by its stage to wait: it says Serving to
-// it once it waits on Started, before anything is minted, and a run stopped
+// it once it waits on Started, before anything is created, and a run stopped
 // there ends quietly. The tunnel-up side is driven through the builder.
 func TestWithLifecycle(t *testing.T) {
 	stage := &waitingStage{serving: make(chan struct{})}
@@ -221,7 +97,7 @@ func TestWithLifecycle(t *testing.T) {
 			WithRouter(cancelRouter{}),
 			WithOrigins(set),
 			WithTunnel(func(context.Context, string, ...tunnel.Option) tunnel.Tunnel {
-				t.Error("minted before Started")
+				t.Error("created before Started")
 				return nil
 			}),
 		)

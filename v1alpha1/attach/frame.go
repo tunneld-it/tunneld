@@ -846,36 +846,14 @@ func (f frame) box() uv.Rectangle {
 	if f.embedded {
 		return uv.Rect(0, 0, f.width, f.height)
 	}
-	banner := f.barRows()
 	w, h := f.sess.paneSize()
-	w, h = min(f.width, w+chromeWidth), min(f.height, h+chromeHeight+banner)
+	w, h = min(f.width, w+chromeWidth), min(f.height, h+chromeHeight)
 	return uv.Rect((f.width-w)/2, (f.height-h)/2, w, h)
 }
 
-// barRows is how many rows this frame's own bar takes: the session's count, or
-// none for a viewer embedded in the panel, whose bar is the panel's. The pane
-// is sized for the session's count either way — it is one screen shared by
-// every viewer — so an embedded box is that many rows shorter than its window
-// and centres in it like any box smaller than its window does.
-func (f frame) barRows() int {
-	if f.embedded {
-		return 0
-	}
-	return f.sess.bannerRows()
-}
-
-// frameRect is the box less its bar: the rectangle the border is drawn
-// around, and the one the labels in the border are measured against.
-//
-// The border goes around the screen, not around the notice. The bar sits on
-// top of it the way a title bar sits on a window — the same width, moving
-// with it — so everything that is about the border reads this rather than the
-// box, and the box stays the answer only to where the whole thing is.
-func (f frame) frameRect() uv.Rectangle {
-	box := f.box()
-	banner := min(f.barRows(), box.Dy())
-	return uv.Rect(box.Min.X, box.Min.Y+banner, box.Dx(), box.Dy()-banner)
-}
+// frameRect is the rectangle the border is drawn around, and the one the
+// labels in the border are measured against: the box.
+func (f frame) frameRect() uv.Rectangle { return f.box() }
 
 // pane is the area inside the border, in this viewer's window.
 func (f frame) pane() uv.Rectangle {
@@ -917,10 +895,6 @@ func (f frame) View() tea.View {
 	buf := uv.NewScreenBuffer(f.width, f.height)
 	border := uv.RoundedBorder().Style(borderStyle)
 	border.Draw(buf, f.frameRect())
-
-	// The provider's word, on top of the border in every view: one row per
-	// message, centred on the box, and no key touches it.
-	f.drawBanner(buf)
 
 	// No room to frame a screen. The border and the banner are what there
 	// is; the pane, its labels and the cursor wait for a window that fits
@@ -982,54 +956,6 @@ func (f frame) cursor() *tea.Cursor {
 		return nil
 	}
 	return tea.NewCursor(pane.Min.X+pos.X, pane.Min.Y+pos.Y)
-}
-
-// drawBanner draws the provider's word into buf: one row per message across
-// the top of the box, centred on it, and no key touches it.
-//
-// The bar is the box's title bar. It travels with the box, so every viewer
-// sees the same notice at the same place relative to the screen — the console
-// and a browser tab alike — and a small box in a large window does not carry
-// a strip a screen-height away from it, over columns the box does not have.
-//
-// Each row is filled across the box in the message's own severity colour, the
-// same bar the panel's strip draws rather than the frame's own chrome — read
-// off a cell the centred text already landed on rather than carried
-// separately, so a message with no severity leaves the row exactly as it was
-// drawn. An island of colour in the middle of the row reads as a chip;
-// spanning the box is what makes it a notice.
-//
-// An embedded viewer draws none: the panel around it is showing the same
-// messages already. See embedded.
-func (f frame) drawBanner(buf uv.ScreenBuffer) {
-	if f.embedded || f.sess.motd == nil {
-		return
-	}
-	box := f.box()
-	for i, line := range f.sess.motd.Lines(box.Dx()) {
-		y := box.Min.Y + i
-		if y >= f.height {
-			break
-		}
-		width := ansi.StringWidth(line)
-		x := box.Min.X + max(0, (box.Dx()-width)/2)
-		// Bounded by the box's right edge, so a message wider than the box
-		// is cut there rather than running on over the window's margin.
-		uv.NewStyledString(line).Draw(buf, uv.Rect(x, y, box.Max.X-x, 1))
-
-		cell := buf.CellAt(x, y)
-		if cell == nil || cell.Style.Bg == nil {
-			continue
-		}
-		for cx := box.Min.X; cx < box.Max.X; cx++ {
-			if cx >= x && cx < x+width {
-				continue
-			}
-			fill := uv.EmptyCell
-			fill.Style.Bg = cell.Style.Bg
-			buf.SetCell(cx, y, &fill)
-		}
-	}
 }
 
 // drawQR draws the public address as a code in the pane, centred, with the
@@ -1163,7 +1089,7 @@ func (f frame) row(buf uv.ScreenBuffer, y int, left, centre string, right ...str
 //
 // The top border's two corners are the origin and the address, and they are
 // not worth the same. The origin is a string somebody typed, and the frame
-// says it again as the page's own title; the address is the tunnel's, minted
+// says it again as the page's own title; the address is the tunnel's, created
 // for this run, and appears nowhere else on the screen. So when the row cannot
 // hold both, the one that can be recovered is the one that goes.
 //

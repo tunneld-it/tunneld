@@ -57,7 +57,7 @@ func TestCallerOptionBeatsDefault(t *testing.T) {
 // Command, so every row here executes the built command instead.
 // --log-level loud stops the "every collaborator seeded" case just past the
 // wiring check and well before anything touches the network, which is what
-// proves New wired every collaborator without actually minting a tunnel.
+// proves New wired every collaborator without actually creating a tunnel.
 func TestNewWiresEveryCollaborator(t *testing.T) {
 	_, _, err := execute(t, New(WithOrigin(":3000")), "--log-level", "loud")
 	if !errors.Is(err, v1.ErrInvalidLogLevel) {
@@ -71,7 +71,6 @@ func TestNewWiresEveryCollaborator(t *testing.T) {
 		{"browser", New(WithOrigin(":3000"), WithDisplay(nil))},
 		{"attacher", New(WithOrigin(":3000"), WithAttacher(nil))},
 		{"router", New(WithOrigin(":3000"), WithRouter(nil))},
-		{"motd", New(WithOrigin(":3000"), WithMotd(nil))},
 		{"auth", New(WithOrigin(":3000"), WithAuth(nil))},
 		{"run", New(WithOrigin(":3000"), WithRun(nil))},
 	} {
@@ -121,7 +120,7 @@ func TestContractOptionsLand(t *testing.T) {
 	}
 }
 
-// TestProvider pins the host a run mints against: TUNNELD_PROVIDER's, a
+// TestProvider pins the host a run creates against: TUNNELD_PROVIDER's, a
 // development and override knob, and the default without it.
 func TestProvider(t *testing.T) {
 	for env, want := range map[string]string{"": v1.DefaultProvider, "p.example": "p.example", "http://192.168.127.1:8787/tunnel": "http://192.168.127.1:8787/tunnel"} {

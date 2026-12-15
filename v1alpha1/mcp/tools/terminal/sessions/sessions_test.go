@@ -118,7 +118,7 @@ func TestTerminalSessions(t *testing.T) {
 // holds it, and each session's address from it: the bare address for a run
 // of one origin, ?n for a run of more, as the run prints them.
 func TestTerminalSessionsAddresses(t *testing.T) {
-	tracked := cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"LIBTUNNEL_HOSTNAME": "0tabc.tunneld.domain"}))
+	tracked := cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}))
 	for name, tc := range map[string]struct {
 		origins []string
 		want    []string

@@ -24,7 +24,7 @@ func TestRuns(t *testing.T) {
 	}
 	defer release()
 	key := run.Key()
-	if err := os.WriteFile(filepath.Join(dir, key+".env"), []byte("LIBTUNNEL_SPEC='{}'\nLIBTUNNEL_HOSTNAME='t.example'\nPWD='/work'\n"), 0o600); err != nil {
+	if err := os.WriteFile(filepath.Join(dir, key+".env"), []byte("TUNNELD_TOKEN='{}'\nTUNNELD_HOSTNAME='t.example'\nPWD='/work'\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	stale := filepath.Join(dir, "gone.pid")
@@ -40,7 +40,7 @@ func TestRuns(t *testing.T) {
 		t.Fatalf("Runs = %+v, want the one registered", runs)
 	}
 	r := runs[0]
-	if r.Pid != os.Getpid() || r.Key != key || r.EnvPath == "" || r.Env["LIBTUNNEL_HOSTNAME"] != "t.example" || r.Env["PWD"] != "/work" {
+	if r.Pid != os.Getpid() || r.Key != key || r.EnvPath == "" || r.Env["TUNNELD_HOSTNAME"] != "t.example" || r.Env["PWD"] != "/work" {
 		t.Errorf("run = %+v, want this process, its key, its settings", r)
 	}
 	if _, err := os.Stat(stale); !os.IsNotExist(err) {

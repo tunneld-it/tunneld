@@ -26,7 +26,6 @@ import (
 
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 )
 
@@ -116,17 +115,6 @@ type testLogs struct {
 }
 
 func (testLogs) Lines() []string { return []string{"a line tunneld wrote"} }
-
-// testMotd is a banner of fixed rows, what a frame test hands the session to
-// have something above the box.
-type testMotd []string
-
-func (m testMotd) Lines(int) []string { return []string(m) }
-
-// The rest of motd.Motd, which a frame never asks of it.
-func (testMotd) Learn([]string, v1.Logger) {}
-func (testMotd) HTML() []motd.Rendered     { return nil }
-func (testMotd) Changed() <-chan struct{}  { return nil }
 
 // fakeTarget stands in for a container. Every failure mode this package has to
 // handle — no TTY, no stdin, a stream that ends — is a field here rather than a
@@ -219,7 +207,7 @@ func serveFake(t *testing.T, target Target) *Server {
 // is how a test shuts the tunnel down rather than the test ending.
 func serveFakeOn(t *testing.T, ctx context.Context, target Target) *Server {
 	t.Helper()
-	s, err := Serve(ctx, target, testBanner, testLogs{}, nil, nil, newAsk(), slog.New(slog.DiscardHandler))
+	s, err := Serve(ctx, target, testBanner, testLogs{}, nil, newAsk(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
@@ -264,7 +252,7 @@ func TestWithSinksStoresAndServeAccepts(t *testing.T) {
 		t.Fatalf("attacher carries %d sinks, want 2", got)
 	}
 
-	s, err := Serve(t.Context(), newFakeTarget("api", true, true), testBanner, testLogs{}, nil, []Sink{&recorder{}}, newAsk(), slog.New(slog.DiscardHandler))
+	s, err := Serve(t.Context(), newFakeTarget("api", true, true), testBanner, testLogs{}, []Sink{&recorder{}}, newAsk(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
@@ -279,7 +267,7 @@ func TestWithSinksSeesWhatAnAppSays(t *testing.T) {
 	// A title, a mode, and a clipboard write — one of each shape.
 	target.out = "\x1b]0;hi\a\x1b[?25l\x1b]52;c;aGk=\a"
 
-	s, err := Serve(t.Context(), target, testBanner, testLogs{}, nil, []Sink{rec}, newAsk(), slog.New(slog.DiscardHandler))
+	s, err := Serve(t.Context(), target, testBanner, testLogs{}, []Sink{rec}, newAsk(), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Serve: %v", err)
 	}
@@ -444,7 +432,7 @@ func dialPath(t *testing.T, s *Server, path string) *websocket.Conn {
 // non-browser client, and breaking curl buys nothing.
 //
 // The rows carrying a Host are the shape a request arrives in through the
-// tunnel, where the page was served from the public hostname and libtunnel
+// tunnel, where the page was served from the public hostname and cloudflared
 // forwards the inbound Host rather than rewriting it to the origin's. It is
 // also the multiview shape: a tile's document is served from that same
 // hostname, so its socket's Origin is the same string again.
@@ -692,65 +680,6 @@ func TestColourSurvivesTheFrame(t *testing.T) {
 
 	readFrame(t, c) // the established frame
 	stdoutUntil(t, c, "\x1b[31mred")
-}
-
-// TestAnEmbeddedSocketDrawsNoBar pins the path a framed page dials: a viewer
-// on /attach/embedded gets its frame without the provider's bar, because the
-// multiview panel around it already shows that bar once. A viewer on /attach,
-// on a session with the same message, is the control — it is what shows the
-// message is there to be drawn, and that WARNING arrives whole on the wire.
-func TestAnEmbeddedSocketDrawsNoBar(t *testing.T) {
-	serve := func(t *testing.T) *Server {
-		s, err := Serve(t.Context(), newFakeTarget("api", true, true), testBanner, testLogs{}, testMotd{"WARNING public"}, nil, newAsk(), slog.New(slog.DiscardHandler))
-		if err != nil {
-			t.Fatalf("Serve: %v", err)
-		}
-		t.Cleanup(func() { _ = s.Close() })
-		return s
-	}
-
-	t.Run("a viewer in its own right draws the bar", func(t *testing.T) {
-		c := dialPath(t, serve(t), "/attach")
-		readFrame(t, c) // the established frame
-		stdoutUntil(t, c, "WARNING public")
-	})
-
-	t.Run("an embedded viewer draws none", func(t *testing.T) {
-		c := dialPath(t, serve(t), "/attach/embedded")
-		readFrame(t, c) // the established frame
-
-		// Everything the socket carries until the border has arrived and the
-		// socket has then gone quiet. Kept from the first byte rather than
-		// from the border on: the bar is drawn on the rows above the border,
-		// so it would arrive ahead of it.
-		//
-		// A read that times out ends the socket for reading, so the wait is
-		// one bounded read for the border and then a short one for quiet.
-		var seen strings.Builder
-		border := time.Now().Add(10 * time.Second)
-		for {
-			wait := border
-			if strings.Contains(seen.String(), "╭") {
-				wait = time.Now().Add(300 * time.Millisecond)
-			}
-			if err := c.SetReadDeadline(wait); err != nil {
-				t.Fatalf("set a read deadline: %v", err)
-			}
-			kind, data, err := c.ReadMessage()
-			if err != nil {
-				if !strings.Contains(seen.String(), "╭") {
-					t.Fatalf("never saw the border; got %q (%v)", seen.String(), err)
-				}
-				break
-			}
-			if kind == websocket.BinaryMessage && len(data) > 0 && data[0] == 1 {
-				seen.Write(data[1:])
-			}
-		}
-		if strings.Contains(seen.String(), "WARNING") {
-			t.Errorf("an embedded viewer was sent the bar: %q", seen.String())
-		}
-	})
 }
 
 // TestStdin pins that keystrokes reach the target.
@@ -1302,7 +1231,7 @@ func TestAttachPicksTheProviderByScheme(t *testing.T) {
 }
 
 // TestAttachRefusesAnUnservedScheme pins that a scheme no provider answers is an
-// error rather than an origin: dialing "exec:///usr/bin/htop" as an address would mint
+// error rather than an origin: dialing "exec:///usr/bin/htop" as an address would create
 // a public hostname in front of nothing at all.
 func TestAttachRefusesAnUnservedScheme(t *testing.T) {
 	display := shown(t, "exec:///usr/bin/htop")
@@ -1486,7 +1415,7 @@ func (r *rerunTarget) awaitRun(t *testing.T, want int) {
 func TestAHeldProgramWaitsForStart(t *testing.T) {
 	target := newRerunTarget(true)
 	t.Cleanup(target.release)
-	s, err := serve(t.Context(), target, testBanner, testLogs{}, nil, nil, newAsk(), true, slog.New(slog.DiscardHandler))
+	s, err := serve(t.Context(), target, testBanner, testLogs{}, nil, newAsk(), true, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("serve: %v", err)
 	}

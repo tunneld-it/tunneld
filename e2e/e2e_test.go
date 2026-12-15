@@ -42,7 +42,7 @@ func build(t *testing.T) string {
 //
 // SHELL is stripped because it is an origin: a run given nothing else exposes
 // it. Left in, a case with no origin would not be a refused invocation on any
-// machine a person or a runner ever uses — it would mint a hostname and put an
+// machine a person or a runner ever uses — it would create a hostname and put an
 // interactive shell behind it, and a case asserting a clean refusal would hang
 // until the suite's timeout with a public shell open the whole time.
 //
@@ -77,7 +77,7 @@ func run(t *testing.T, bin string, args ...string) (stdout, stderr string, code 
 func runEnv(t *testing.T, bin string, env map[string]string, args ...string) (stdout, stderr string, code int) {
 	t.Helper()
 	// Bounded, because every case here is one that exits on its own — a
-	// refusal, a banner, a help page — and a case that instead minted a tunnel
+	// refusal, a banner, a help page — and a case that instead created a tunnel
 	// would sit on it forever. That happened once: a trailing word that used to
 	// be a flag parsed as the origin http://warn, and the suite hung on a live
 	// tunnel to nowhere until the runner gave up. Thirty seconds turns that
@@ -322,6 +322,9 @@ type runner struct {
 	// Closed once the process is gone; err is Wait's answer, readable then.
 	exited chan struct{}
 	err    error
+
+	// The run's own cache directory, where its spec lands once it is up.
+	cache string
 }
 
 func newRunner(t *testing.T, name string) *runner {
@@ -478,12 +481,12 @@ func (r *runner) start(t *testing.T, args ...string) {
 	r.stdout, r.stderr = newReplayBuffer(), newReplayBuffer()
 	r.cmd = exec.Command(r.bin, args...)
 	r.cmd.Stdout, r.cmd.Stderr = r.stdout, r.stderr
-	// Cache nothing. A live run must not read the developer's real tunnel
-	// cache, which would replay a spec belonging to some other checkout, and
-	// must not write to it either, which would leave this test's tunnel behind
-	// in it. A directory of its own used to do that; the cache no longer takes
-	// one, and a run that caches nothing has nothing to leak either way.
-	r.cmd.Env = append(strippedEnv(), "TUNNELD_NO_CACHE=true")
+	// A cache directory of its own. A live run must not read the developer's
+	// real tunnel cache, which would replay a token belonging to some other
+	// checkout, nor write to it, which would leave this test's tunnel behind
+	// in it; and its own token is what deleteTheTunnel deletes by.
+	r.cache = t.TempDir()
+	r.cmd.Env = append(strippedEnv(), "TUNNELD_CACHE_DIR="+r.cache)
 
 	if err := r.cmd.Start(); err != nil {
 		t.Fatalf("start %s: %v", r.name, err)
@@ -589,6 +592,67 @@ func (r *runner) wait(t *testing.T) int {
 // public address, alone on its line.
 var publicAddress = regexp.MustCompile(`^https://\S+$`)
 
+// deleteTheTunnel deletes the tunnel the run created, by exactly its token,
+// once the test is over, however it ended: the provider keeps a tunnel until
+// it is deleted, and tunneld never deletes one. The token is the one the run
+// caches just after its address is up, so this goes after
+// awaitPublicAddress: the deletion is set up first, then the token waited
+// for. The provider has to answer 204.
+func deleteTheTunnel() func(t *testing.T, r *runner) {
+	return func(t *testing.T, r *runner) {
+		t.Helper()
+		t.Cleanup(func() {
+			token := cachedToken(r)
+			if token == "" {
+				t.Errorf("the run cached no token to delete its tunnel with, in %s", r.cache)
+				return
+			}
+			ctx, cancel := context.WithTimeout(context.Background(), liveTimeout)
+			defer cancel()
+			req, _ := http.NewRequestWithContext(ctx, http.MethodDelete, defaultProvider, nil)
+			req.Header.Set("Authorization", "Bearer "+token)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Errorf("DELETE the tunnel: %v", err)
+				return
+			}
+			resp.Body.Close()
+			if resp.StatusCode != http.StatusNoContent {
+				t.Errorf("DELETE the tunnel = %s, want 204", resp.Status)
+			}
+		})
+		deadline := time.After(liveTimeout)
+		for cachedToken(r) == "" {
+			select {
+			case <-time.After(100 * time.Millisecond):
+			case <-r.exited:
+				t.Fatalf("%s exited before it cached its token", r.name)
+			case <-deadline:
+				t.Fatalf("%s cached no token within %s", r.name, liveTimeout)
+			}
+		}
+	}
+}
+
+// cachedToken is the tunnel's token the run cached, its TUNNELD_TOKEN line,
+// empty until it has.
+func cachedToken(r *runner) string {
+	files, _ := filepath.Glob(filepath.Join(r.cache, "*.env"))
+	for _, file := range files {
+		body, _ := os.ReadFile(file)
+		for line := range strings.Lines(string(body)) {
+			if value, ok := strings.CutPrefix(strings.TrimSpace(line), "TUNNELD_TOKEN="); ok {
+				return strings.Trim(value, "'")
+			}
+		}
+	}
+	return ""
+}
+
+// defaultProvider is where a live row's tunnel is created and deleted: the
+// default provider's /cloudflared, since a run gets no TUNNELD_PROVIDER here.
+const defaultProvider = "https://tunneld.to/cloudflared"
+
 // awaitPublicAddress blocks until the tunnel is up and has published its
 // address. Nothing here inspects the address — that it arrived at all is the
 // assertion, since the wait fails when a tunnel never comes up.
@@ -612,7 +676,7 @@ func awaitBanner() func(t *testing.T, r *runner) {
 		t.Helper()
 		// The cache clause is part of the banner whenever the run has origins
 		// to key one by, which every example here does — it is what says which
-		// spec this run would replay.
+		// token this run would replay.
 		r.await(t, r.stderr, "waiting for the build banner on stderr",
 			regexp.MustCompile(`^tunneld \S+ \(built \S+(, cache [0-9a-f]{16})?\)$`))
 		r.await(t, r.stderr, "waiting for the opening log entry on stderr",
@@ -753,8 +817,8 @@ func assertLive(t *testing.T, r *runner, asserts []func(t *testing.T, r *runner)
 // example's own help, deliberately the part that differs between them — each
 // example's seeded origin list — so a case cannot pass against the wrong
 // example. assert is the live sequence, run in order against a process that is
-// actually up, for a row worth the public hostname it mints. skip is that
-// row's own answer to where minting one is worth it; the reasons that belong
+// actually up, for a row worth the public hostname it creates. skip is that
+// row's own answer to where creating one is worth it; the reasons that belong
 // to the machine instead are in the loop below, applied to every live row.
 func TestExamples(t *testing.T) {
 	cases := []struct {
@@ -770,13 +834,13 @@ func TestExamples(t *testing.T) {
 			if os.Getenv("CI") != "true" {
 				return false
 			}
-			if runtime.GOOS == "linux" && runtime.GOARCH == "amd64" {
-				return false
-			}
+			// Not on CI until tunneld.to deletes by the tunnel's token: a run
+			// there would leave its tunnel behind.
 			return true
 		}, []func(t *testing.T, r *runner){
 			awaitBanner(),
 			awaitPublicAddress(),
+			deleteTheTunnel(),
 			awaitOriginMap("http://localhost:3000"),
 			fetchThroughEdge("<title>frontend</title>"),
 			interruptAndExitCleanly(1),
@@ -794,14 +858,14 @@ func TestExamples(t *testing.T) {
 			t.Parallel()
 			// Only a live row is gated, and two of the reasons are about the
 			// machine rather than the row. -short is how a run with no
-			// internet, or no wish to mint, opts out: the --help rows still
+			// internet, or no wish to create, opts out: the --help rows still
 			// prove every example builds and speaks. Windows has no
 			// os.Interrupt to deliver to a child, so the teardown a live row
-			// ends on cannot be asserted there at all. Whether minting is
+			// ends on cannot be asserted there at all. Whether creating is
 			// worth it anywhere else is the row's own business. A row that
 			// only reads --help costs nothing and runs everywhere.
 			if tc.assert != nil && (testing.Short() || runtime.GOOS == "windows" || (tc.skip != nil && tc.skip(t))) {
-				t.Skipf("%s: a live tunnel is not minted here", tc.name)
+				t.Skipf("%s: a live tunnel is not created here", tc.name)
 			}
 			r := newRunner(t, tc.name)
 			if tc.want != "" {

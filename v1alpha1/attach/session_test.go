@@ -14,7 +14,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 	uv "github.com/charmbracelet/ultraviolet"
 	"github.com/charmbracelet/x/vt"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 )
 
@@ -155,45 +154,20 @@ func TestNegotiateTakesTheSmallestWindow(t *testing.T) {
 	}
 }
 
-// TestNegotiateResizesForALateBanner pins the banner that arrives after the
-// session sized itself. The messages come with the mint, after the session
-// has started, so a viewer of exactly the size the session began at still
-// has to shrink the pane by their rows — or the screen is drawn taller than
-// the box it sits in.
-func TestNegotiateResizesForALateBanner(t *testing.T) {
-	s := &session{
-		em:      vt.NewSafeEmulator(80-chromeWidth, 24-chromeHeight),
-		out:     newOutput(1 << 10),
-		viewers: map[*viewer]struct{}{},
-		size:    size(80, 24),
-	}
-	s.motd = testMotd{"WARNING public", "NOTE"}
-
-	s.viewers[&viewer{wake: make(chan struct{}, 1), size: size(80, 24)}] = struct{}{}
-	if got, want := s.negotiate(), size(80-chromeWidth, 24-chromeHeight-2); got != want {
-		t.Errorf("an unchanged window under a new banner settled on %v, want %v", got, want)
-	}
-	if w, h := s.em.Width(), s.em.Height(); w != 80-chromeWidth || h != 24-chromeHeight-2 {
-		t.Errorf("emulator is %dx%d, want %dx%d", w, h, 80-chromeWidth, 24-chromeHeight-2)
-	}
-}
-
-// TestPaneOfLeavesRoomForTheBanner pins the chrome a banner adds: one row per
-// message off the pane, the one-row floor kept when the window has no room.
-func TestPaneOfLeavesRoomForTheBanner(t *testing.T) {
+// TestPaneOf pins the chrome around the pane: the border off the window, and
+// a one-cell floor when the window has no room.
+func TestPaneOf(t *testing.T) {
 	for _, tc := range []struct {
 		window       remotecommand.TerminalSize
-		banner       int
 		wantW, wantH uint16
 	}{
-		{remotecommand.TerminalSize{Width: 80, Height: 24}, 0, 78, 22},
-		{remotecommand.TerminalSize{Width: 80, Height: 24}, 2, 78, 20},
-		{remotecommand.TerminalSize{Width: 80, Height: 3}, 2, 78, 1},
-		{remotecommand.TerminalSize{Width: 2, Height: 24}, 1, 1, 21},
+		{remotecommand.TerminalSize{Width: 80, Height: 24}, 78, 22},
+		{remotecommand.TerminalSize{Width: 80, Height: 2}, 78, 1},
+		{remotecommand.TerminalSize{Width: 2, Height: 24}, 1, 22},
 	} {
-		got := paneOf(tc.window, tc.banner)
+		got := paneOf(tc.window)
 		if got.Width != tc.wantW || got.Height != tc.wantH {
-			t.Errorf("paneOf(%v, %d) = %dx%d, want %dx%d", tc.window, tc.banner, got.Width, got.Height, tc.wantW, tc.wantH)
+			t.Errorf("paneOf(%v) = %dx%d, want %dx%d", tc.window, got.Width, got.Height, tc.wantW, tc.wantH)
 		}
 	}
 }
@@ -469,155 +443,6 @@ func (l *lockedBuffer) String() string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	return l.b.String()
-}
-
-// changingMotd is a banner that can change under a session, as the real motd
-// does when a messages-only spec arrives.
-type changingMotd struct {
-	motd.Motd // the rest, which a frame never asks of it
-	rows      []string
-	changed   chan struct{}
-}
-
-func (m *changingMotd) Lines(int) []string       { return m.rows }
-func (m *changingMotd) Changed() <-chan struct{} { return m.changed }
-
-// TestMotdChangeResizesThePane pins the live banner: a change that alters
-// the banner's height renegotiates the pane (shrinking or growing it) and
-// wakes every viewer; one that keeps the height only wakes them.
-func TestMotdChangeResizesThePane(t *testing.T) {
-	m := &changingMotd{rows: []string{"WARNING public"}, changed: make(chan struct{})}
-	s := &session{
-		em:      vt.NewSafeEmulator(80-chromeWidth, 24-chromeHeight-1),
-		out:     newOutput(1 << 10),
-		viewers: map[*viewer]struct{}{},
-		size:    size(80, 24),
-		motd:    m,
-		resize:  make(chan remotecommand.TerminalSize, 1),
-	}
-	v := &viewer{wake: make(chan struct{}, 1), size: size(80, 24)}
-	s.viewers[v] = struct{}{}
-
-	m.rows = nil // Public → Password: the warning goes
-	s.motdChanged()
-	if h := s.em.Height(); h != 24-chromeHeight {
-		t.Errorf("pane height = %d after the banner went, want %d", h, 24-chromeHeight)
-	}
-	select {
-	case got := <-s.resize:
-		if got != size(80-chromeWidth, 24-chromeHeight) {
-			t.Errorf("target resized to %v", got)
-		}
-	default:
-		t.Error("the target was not told the new size")
-	}
-	select {
-	case <-v.wake:
-	default:
-		t.Error("the viewer was not woken")
-	}
-
-	s.motdChanged() // same height again: a wake, no resize
-	select {
-	case got := <-s.resize:
-		t.Errorf("an unchanged banner resized the target to %v", got)
-	default:
-	}
-	select {
-	case <-v.wake:
-	default:
-		t.Error("an unchanged banner did not wake the viewer")
-	}
-}
-
-// swappingMotd closes and replaces its channel on each change, as the real
-// motd does, may be changed from another goroutine, and says when it is read.
-type swappingMotd struct {
-	motd.Motd // the rest, which a frame never asks of it
-	mu        sync.Mutex
-	rows      []string
-	changed   chan struct{}
-	asked     chan struct{} // a Changed call
-	read      chan struct{} // a Lines call
-}
-
-func signal(c chan struct{}) {
-	select {
-	case c <- struct{}{}:
-	default:
-	}
-}
-
-func (m *swappingMotd) Lines(int) []string {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	signal(m.read)
-	return m.rows
-}
-
-func (m *swappingMotd) Changed() <-chan struct{} {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	signal(m.asked)
-	return m.changed
-}
-
-func (m *swappingMotd) learn(rows []string) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	m.rows = rows
-	close(m.changed)
-	m.changed = make(chan struct{})
-}
-
-// TestFollowMotdSeesAChangeDuringTheLast pins followMotd against a change
-// that lands while the previous one is still being applied: the banner
-// changes again after the first change's height was read and before the
-// target took it, and the pane must still end at the second change's height.
-func TestFollowMotdSeesAChangeDuringTheLast(t *testing.T) {
-	m := &swappingMotd{
-		rows:    []string{"WARNING public"},
-		changed: make(chan struct{}),
-		asked:   make(chan struct{}, 1),
-		read:    make(chan struct{}, 1),
-	}
-	s := &session{
-		em:      vt.NewSafeEmulator(80-chromeWidth, 24-chromeHeight-1),
-		out:     newOutput(1 << 10),
-		viewers: map[*viewer]struct{}{},
-		size:    size(80, 24),
-		motd:    m,
-		resize:  make(chan remotecommand.TerminalSize), // unbuffered, as in a run
-	}
-	s.viewers[&viewer{wake: make(chan struct{}, 1), size: size(80, 24)}] = struct{}{}
-	ctx, cancel := context.WithCancel(t.Context())
-	defer cancel()
-	go s.followMotd(ctx, m)
-	wait := func(c chan struct{}, what string) {
-		t.Helper()
-		select {
-		case <-c:
-		case <-time.After(2 * time.Second):
-			t.Fatalf("followMotd never %s", what)
-		}
-	}
-	wait(m.asked, "asked for the change channel")
-
-	m.learn(nil) // Public → Password
-	wait(m.read, "read the banner")
-	// The first apply now waits on the target; the next change lands meanwhile.
-	m.learn([]string{"WARNING public"})
-
-	for i, want := range []uint16{24 - chromeHeight, 24 - chromeHeight - 1} {
-		select {
-		case got := <-s.resize:
-			if got != size(80-chromeWidth, want) {
-				t.Fatalf("resize %d = %v, want height %d", i+1, got, want)
-			}
-		case <-time.After(2 * time.Second):
-			t.Fatalf("change %d was never applied", i+1)
-		}
-	}
 }
 
 // sizeRecorder is a program that reports every window size it is sent.

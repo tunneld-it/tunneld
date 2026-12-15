@@ -144,7 +144,7 @@ var ErrNoDocker = errors.New("docker daemon unreachable")
 // ErrRunning reports a run refused because the same run — the same working
 // directory, origins and arguments — is already going on this machine. Two of
 // them would answer on one hostname and share one registration, so the second
-// is refused before it mints anything, as an ExitError with RunningCode whose
+// is refused before it creates anything, as an ExitError with RunningCode whose
 // error wraps this and names the first one's pid.
 var ErrRunning = errors.New("already running")
 
@@ -185,11 +185,6 @@ func (e ExitError) Unwrap() error { return e.Err }
 // namespaces the implementation, so two implementations can each expose a
 // TIMEOUT knob (TUNNELD__FOO_TIMEOUT, TUNNELD__BAR_TIMEOUT) without colliding
 // with each other or with a core TUNNELD_TIMEOUT.
-//
-// tunneld's tunnel engine is github.com/cnuss/libtunnel, which carries its own
-// LIBTUNNEL_* environment surface for everything this one does not expose —
-// origin TLS, spec replay, edge pinning, the cache directory. Those pass
-// straight through; they are documented in that library, not mirrored here.
 const (
 	// LogEnv names the level (debug|info|warn|error) of the tunnel's logger:
 	// set, it writes to stderr at that level; unset, it is silent. It is the
@@ -212,42 +207,35 @@ const (
 	// argument, which is parsed for no separator at all.
 	OriginsEnv = "TUNNELD_ORIGINS"
 
-	// ProviderEnv names the provider to mint against: a host, or an endpoint
+	// ProviderEnv names the provider to create against: a host, or an endpoint
 	// URL with its scheme. A development and override knob, not a flag.
 	// Unset, the provider is DefaultProvider.
 	ProviderEnv = "TUNNELD_PROVIDER"
 
-	// NoCacheEnv turns the spec cache off — the mirror of --no-cache, which
+	// NoCacheEnv turns the token cache off — the mirror of --no-cache, which
 	// beats it. Any value strconv.ParseBool reads as true turns it off; unset
 	// or false leaves it on.
 	//
-	// On, a run files its spec under the user's cache directory, named for the
+	// On, a run files its token under the user's cache directory, named for the
 	// working directory it was started in and the origins it serves, and the
-	// next run of the same thing resumes that hostname. Off, every run mints a
+	// next run of the same thing resumes that hostname. Off, every run creates a
 	// fresh one, which is what somebody wants when a hostname must not be
 	// reused.
 	//
 	// Where the file goes is CacheDirEnv's.
 	NoCacheEnv = "TUNNELD_NO_CACHE"
 
-	// RecordIDEnv names a provider's record to mint a hostname back by, from
-	// a provider that knows the run's environment: the run hands it to the
-	// engine as LIBTUNNEL__CLOUDFLARE_RECORD_ID and caches no spec, as
-	// NoCacheEnv does, so no cached hint mints another. Whoever knows a
-	// record's id can mint by it. Internal: not a flag.
-	RecordIDEnv = "TUNNELD_RECORD_ID"
-
-	// CacheDirEnv names the directory a run's files go in: its cached spec,
+	// CacheDirEnv names the directory a run's files go in: its cached token,
 	// its .pid and its log, directly in it. Unset, they go in tunneld under
-	// the user's cache directory. A spec is credentials, so a directory inside
+	// the user's cache directory. A token is credentials, so a directory inside
 	// a checkout is one git can commit. An embedding program's
-	// v1alpha1.WithCacheDir beats it, for the spec.
+	// v1alpha1.WithCacheDir beats it, for the token.
 	CacheDirEnv = "TUNNELD_CACHE_DIR"
 
 	// HooksAddrEnv names the address a microVM's hooks are served on, as
 	// :32768: HooksService, commands and files for the VM's caller, and the
 	// lifecycle hooks hooks.d answers, on a listener of their own, never the
-	// router's, which the tunnel reaches. Set, the tunnel is minted only on
+	// router's, which the tunnel reaches. Set, the tunnel is created only on
 	// the provider's run hook; unset, none is opened and the tunnel starts
 	// at once. What reaches the address is its only guard.
 	HooksAddrEnv = "TUNNELD_HOOKS_ADDR"
@@ -298,14 +286,14 @@ const (
 	KillEnv = "TUNNELD_KILL"
 
 	// PreflightEnv names whether a run checks the network paths a tunnel
-	// depends on and exits, minting nothing — the mirror of --preflight,
+	// depends on and exits, creating nothing — the mirror of --preflight,
 	// which beats it. Any value strconv.ParseBool accepts works.
 	PreflightEnv = "TUNNELD_PREFLIGHT"
 
 	// NotifyPidEnv is how -d asks the run it started to say when it is up. It
 	// carries the starting process's pid, and a run whose parent has that
 	// pid sends it SIGUSR2 once its addresses are out, having first moved its
-	// stdout and stderr to a log beside its spec, so the starting process can
+	// stdout and stderr to a log beside its token, so the starting process can
 	// exit and hand the console back. A value naming any other process is
 	// ignored: SIGUSR2 ends a process that has not asked for it, and whatever
 	// started a run is not always -d.
@@ -334,18 +322,12 @@ const (
 	// A PATCH to /_tunneld/.env can change it on a running tunnel.
 	WWWAuthenticateEnv = "TUNNELD_WWW_AUTHENTICATE"
 
-	// OwnerEnv is the line the cache file says the tunnel's owner on, as the
-	// latest mint answered it (OwnerHeader), absent when it named nobody.
-	// Written by the run for whoever opens the file, never read: not from
-	// the file, not from the environment.
-	OwnerEnv = "TUNNELD_OWNER"
-
-	// SpecPathEnv is where the run's spec file is, in the environment of
+	// CacheFileEnv is where the run's token file is, in the environment of
 	// every program it starts: known before the tunnel is, so a program can
 	// read the file once the run has written it, for its hostname among the
 	// rest. Unset when the run keeps no file. Written for the run's programs,
 	// never read.
-	SpecPathEnv = "TUNNELD_ENV"
+	CacheFileEnv = "TUNNELD_ENV"
 
 	// HTTPOriginEnv is what every program a run starts is told the tunnel's
 	// origin by: https://<hostname>, the address its first origin answers
@@ -355,13 +337,13 @@ const (
 	// run was started in is not passed on as this run's.
 	HTTPOriginEnv = "HTTP_ORIGIN"
 
-	// UserAgentHeader names which tunneld is asking, on every mint request.
+	// UserAgentHeader names which tunneld is asking, on every create request.
 	UserAgentHeader = "User-Agent"
 
 	// AuthenticateHeader carries a tunnel's challenges in their public form,
 	// comma-joined in one value: on every answer under /_tunneld/, ping and
 	// a grant's PATCH among them, absent when the tunnel is public; and on
-	// every mint request, empty when it is public.
+	// every create request, empty when it is public.
 	AuthenticateHeader = "X-Tunneld-Authenticate"
 
 	// ControlPath is the prefix tunneld keeps for itself on the tunnel
@@ -372,35 +354,11 @@ const (
 	// answer to GET /_tunneld/.env made with the tunnel secret.
 	GrantHeader = "X-Tunneld-Grant"
 
-	// OriginsHeader is what a tunnel serves, on every mint request: each
-	// origin in order, as scheme, host and path only, comma-joined in one
-	// value (RFC 9110 §5.6.1). Credentials, a query and a fragment never
-	// leave the machine. A provider shows them to the tunnel's owner and the
-	// agents the owner approves; n in ?n is an origin's place in the list.
-	OriginsHeader = "X-Tunneld-Origins"
-
-	// HostHeader is the machine's hostname, on every mint request: the
-	// HOSTNAME a run saves, so a provider can say which machine localhost in
-	// an origin is. Empty when the system has no name to give.
-	HostHeader = "X-Tunneld-Host"
-
-	// AgentHeader is the agent host that started the run, on every mint
-	// request: AI_AGENT as the run found it, so a provider can say which
-	// agent a tunnel is serving. Empty when no agent says it started the run.
-	AgentHeader = "X-Tunneld-Agent"
-
-	// OwnerHeader is who the provider says owns a tunnel, on its mint answer,
-	// in the form a provider access token's sub takes ("github:<id>"):
-	// absent when the mint named nobody. The owner's token opens the MCP
-	// server on any tunnel, and the owner counts as listed on one set to
-	// Single Sign-On.
-	OwnerHeader = "X-Tunneld-Owner"
-
 	// CommandName is the built command's default name, overridable with
 	// WithName so an embedding program can mount it under its own verb.
 	CommandName = "tunneld"
 
-	// DefaultProvider is the service tunneld mints against when ProviderEnv
+	// DefaultProvider is the service tunneld creates against when ProviderEnv
 	// names none.
 	DefaultProvider = "tunneld.to"
 
@@ -425,7 +383,7 @@ const DefaultMultiview = true
 //
 // A type rather than a []*url.URL, because the list answers questions no
 // slice can: Key is what identifies this run's tunnel, and it is the name its
-// cached spec is filed under; WebSocket is the origin marked +ws; Dialable is
+// cached token is filed under; WebSocket is the origin marked +ws; Dialable is
 // where each origin is dialed, a served one's address kept beside the origin
 // rather than in a second list. Len, At and All are the slice's own
 // vocabulary, so a caller reads the list the way it would read a slice.
@@ -512,7 +470,7 @@ type Builder interface {
 	// what the tunnel was given and not what it was asked for.
 	//
 	// The list is a value with an identity: Key names the tunnel these origins
-	// are, which is what the spec cache files it under.
+	// are, which is what the token cache files it under.
 	Origins() Origins
 	// Name returns the configured command name (CommandName if WithName was
 	// never given).

@@ -128,7 +128,7 @@ $(BINARIES): dist/tunneld-%:
 # the binaries: the Go standard library's, then every module's, each as its
 # authors wrote it. Most of what tunneld links is MIT, BSD or Apache-2.0, and
 # those ask for their notices to travel with a redistributed binary, which
-# every release is — cloudflared (Apache-2.0) and libtunnel (MIT) among them.
+# every release is — cloudflared (Apache-2.0) among them.
 #
 # The modules come from the source through go list rather than from built
 # binaries, so this runs anywhere without building six of them, and they are
@@ -208,7 +208,7 @@ windows:
 	GOOS=windows go build ./...
 
 # Unit tests: every package's own *_test.go, plus the godoc examples in lib.
-# Not ./... — that reaches e2e/, whose live row mints a real tunnel, and the
+# Not ./... — that reaches e2e/, whose live row creates a real tunnel, and the
 # examples are programs the e2e harness drives, not packages with tests. The
 # unit lane stays offline; `make e2e` is the target that goes out.
 #
@@ -229,7 +229,7 @@ test:
 # harness builds tunneld and every example with a plain `go build` and drives
 # them as child processes, so the detector would instrument the harness and
 # never the binaries it is testing: a minute of build work per push that could
-# not find a race if there were one. The live row would also mint a second
+# not find a race if there were one. The live row would also create a second
 # tunnel to re-check what the e2e lane already did.
 race:
 	CGO_ENABLED=1 go test -race . ./v1/... ./v1alpha1/... ./v0exp1/...
@@ -238,7 +238,7 @@ race:
 # drives them. -count=1 disables go test caching, since the harness builds those
 # at runtime and the cache key wouldn't otherwise pick up source changes.
 #
-# One row runs live and mints a real tunnel, so this target needs the public
+# One row runs live and creates a real tunnel, so this target needs the public
 # internet. `go test -short ./e2e` is the same lane without it.
 e2e:
 	go test -count=1 -v ./e2e

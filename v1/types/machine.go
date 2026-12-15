@@ -3,7 +3,7 @@
 package types
 
 // Machine is the run's own process, as its .env holds it (HOSTNAME,
-// USERNAME, PID, PWD and the tunnel's LIBTUNNEL_HOSTNAME); a line the file
+// USERNAME, PID, PWD and the tunnel's TUNNELD_HOSTNAME); a line the file
 // does not hold is left out.
 type Machine struct {
 	Tunnel   string `json:"tunnel,omitempty" jsonschema:"the public hostname of this machine's tunnel: its terminals are at https://<tunnel>/, or https://<tunnel>/?n for the origin at index n"`

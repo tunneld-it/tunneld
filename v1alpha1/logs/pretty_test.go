@@ -17,7 +17,7 @@ func TestPrettyIsOneReadableLinePerRecord(t *testing.T) {
 
 	log.Debug("not this one")
 	log.Info(`"next dev" interpolated into exec:///bin/next?arg=dev`)
-	log.Warn("mint asked us to wait, retrying...", "nextAttemptIn", "2s", "reason", "rate limited: resets in 2s")
+	log.Warn("create asked us to wait, retrying...", "nextAttemptIn", "2s", "reason", "rate limited: resets in 2s")
 	log.With("hostname", "a.b").WithGroup("edge").Error("gone", "code", 410)
 
 	lines := strings.Split(strings.TrimRight(out.String(), "\n"), "\n")
@@ -29,7 +29,7 @@ func TestPrettyIsOneReadableLinePerRecord(t *testing.T) {
 
 	for i, want := range []string{
 		`INFO  "next dev" interpolated into exec:///bin/next?arg=dev`,
-		`WARN  mint asked us to wait, retrying... nextAttemptIn=2s reason="rate limited: resets in 2s"`,
+		`WARN  create asked us to wait, retrying... nextAttemptIn=2s reason="rate limited: resets in 2s"`,
 		`ERROR gone hostname=a.b edge.code=410`,
 	} {
 		got := stamp.ReplaceAllString(plain(lines[i], ""), "")

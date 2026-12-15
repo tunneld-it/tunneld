@@ -7,6 +7,7 @@ package router
 import (
 	"cmp"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -51,6 +52,23 @@ import (
 
 // echo is an origin that answers with its name and the query it was
 // forwarded, which is everything routing can change about a request.
+
+// loopbackTLS dials addr over TLS offering protos, skipping the certificate
+// check on a loopback address and nowhere else: the router's listener is TLS
+// under a self-signed certificate.
+func loopbackTLS(ctx context.Context, network, addr string, protos ...string) (net.Conn, error) {
+	host, _, _ := net.SplitHostPort(addr)
+	ip := net.ParseIP(host)
+	return (&tls.Dialer{Config: &tls.Config{ServerName: host, NextProtos: protos, InsecureSkipVerify: ip != nil && ip.IsLoopback()}}).DialContext(ctx, network, addr)
+}
+
+// loopback is what a test asks the router through, over HTTP/1.1.
+var loopback = &http.Client{Transport: &http.Transport{
+	DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		return loopbackTLS(ctx, network, addr)
+	},
+}}
+
 func echo(t *testing.T, name string) *httptest.Server {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -122,7 +140,7 @@ func TestRouteALoneOriginIsRouted(t *testing.T) {
 	base := strings.TrimSuffix(got.String(), "/")
 	for path, want := range map[string]string{"/?1&x": "solo|1&x", "/_tunneld/ping": "pong"} {
 		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
-		if _, body := get(t, http.DefaultClient, req); body != want {
+		if _, body := get(t, loopback, req); body != want {
 			t.Errorf("GET %s = %q, want %q", path, body, want)
 		}
 	}
@@ -143,10 +161,10 @@ func TestRouteNothingStillServes(t *testing.T) {
 			}
 			base := strings.TrimSuffix(got.String(), "/")
 			req, _ := http.NewRequest(http.MethodGet, base+"/_tunneld/ping", nil)
-			if _, body := get(t, http.DefaultClient, req); body != "pong" {
+			if _, body := get(t, loopback, req); body != "pong" {
 				t.Errorf("GET /_tunneld/ping = %q, want pong", body)
 			}
-			res, err := http.Get(base + "/")
+			res, err := loopback.Get(base + "/")
 			if err != nil {
 				t.Fatalf("GET /: %v", err)
 			}
@@ -178,7 +196,7 @@ func TestOptions(t *testing.T) {
 			t.Fatalf("Route: %v", err)
 		}
 		req, _ := http.NewRequest(http.MethodGet, u.String(), nil)
-		_, body := get(t, http.DefaultClient, req)
+		_, body := get(t, loopback, req)
 		return body
 	}
 	a, b := listOf(t, echo(t, "A")), listOf(t, echo(t, "B"))
@@ -220,7 +238,7 @@ func TestControlPath(t *testing.T) {
 	t.Cleanup(r.Cancel)
 	base := strings.TrimSuffix(u.String(), "/")
 	// A redirect answered is the result, not something to follow.
-	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	noFollow := &http.Client{Transport: loopback.Transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	for name, tc := range map[string]struct {
@@ -264,7 +282,7 @@ func TestControlPath(t *testing.T) {
 		t.Fatalf("Route: %v", err)
 	}
 	req, _ := http.NewRequest(http.MethodGet, strings.TrimSuffix(u.String(), "/")+"/_tunneld/ping", nil)
-	if _, body := get(t, http.DefaultClient, req); body != "pong" {
+	if _, body := get(t, loopback, req); body != "pong" {
 		t.Errorf("a lone origin's ping = %q, want pong", body)
 	}
 }
@@ -293,7 +311,7 @@ func (c cacheOf) Secret() []byte { return c.secret }
 func (cacheOf) Load(...cache.Option) string   { return "" }
 func (cacheOf) Save(...cache.Option)          {}
 func (cacheOf) String() string                { return "" }
-func (cacheOf) Spec() <-chan string           { return nil }
+func (cacheOf) Token() <-chan string          { return nil }
 func (cacheOf) Mutable(string) (string, bool) { return "", false }
 func (cacheOf) SetMutable(string, string)     {}
 func (c cacheOf) Key() string                 { return c.key }
@@ -329,7 +347,7 @@ func ask(t *testing.T, method, url, auth string) (*http.Response, string) {
 	if auth != "" {
 		req.Header.Set("Authorization", auth)
 	}
-	return get(t, http.DefaultClient, req)
+	return get(t, loopback, req)
 }
 
 // TestAuthorize pins what guards the ControlPath: everything under it but
@@ -340,7 +358,7 @@ func ask(t *testing.T, method, url, auth string) (*http.Response, string) {
 // nothing but ping answers — not even to a token of nothing.
 func TestAuthorize(t *testing.T) {
 	secret := []byte("s3cr3t")
-	env := controlOf(t, New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey})), ".env")
+	env := controlOf(t, New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey})), ".env")
 	nope := strings.TrimSuffix(env, ".env") + "nope"
 	ping := strings.TrimSuffix(env, ".env") + "ping"
 	login := strings.TrimSuffix(env, ".env") + "login"
@@ -408,7 +426,7 @@ func TestAuthorize(t *testing.T) {
 	})
 
 	t.Run("no secret, nothing but ping", func(t *testing.T) {
-		for _, c := range []Option{WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", nil, runKey}), WithLog(nil)} {
+		for _, c := range []Option{WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", nil, runKey}), WithLog(nil)} {
 			url := controlOf(t, New(c), ".env")
 			for _, auth := range []string{"", "token ", tokenOf(nil)} {
 				if resp, _ := ask(t, "GET", url, auth); resp.StatusCode != 401 {
@@ -473,7 +491,7 @@ func TestEnv(t *testing.T) {
 	})
 
 	t.Run("the cache answers, under its method", func(t *testing.T) {
-		const saved = "LIBTUNNEL_SPEC='{\"v\":1}'\nTUNNELD_LOG='debug'\n"
+		const saved = "TUNNELD_TOKEN='{\"v\":1}'\nTUNNELD_LOG='debug'\n"
 		c := cacheOf{saved, secret, runKey}
 		if resp, body := ask(t, "GET", controlOf(t, New(WithCache(c)), ".env"), auth); resp.StatusCode != 200 || body != saved {
 			t.Errorf("GET .env = %d %q, want the cache's answer", resp.StatusCode, body)
@@ -491,8 +509,8 @@ func TestEnv(t *testing.T) {
 		if resp, _ := ask(t, "GET", url, auth); resp.StatusCode != 401 {
 			t.Errorf("GET .env before any save = %d, want 401: no secret yet", resp.StatusCode)
 		}
-		for _, spec := range []string{"saved-spec", "resaved-spec"} {
-			c.Save(cache.WithOrigins(shown), cache.WithSpec(spec), cache.WithSecret(secret),
+		for _, token := range []string{"saved-token", "resaved-token"} {
+			c.Save(cache.WithOrigins(shown), cache.WithToken(token), cache.WithSecret(secret),
 				cache.WithTracking(map[string]string{"TUNNELD_LOG": "debug"}))
 			onDisk, err := os.ReadFile(filepath.Join(dir, shown.Key()+".env"))
 			if err != nil {
@@ -509,7 +527,7 @@ func TestEnv(t *testing.T) {
 		var applied []string
 		c := cache.New(cache.WithDir(t.TempDir()), cache.WithMutable(v1.WWWAuthenticateEnv,
 			func(string) error { return nil }, func(v string) { applied = append(applied, v) }))
-		c.Save(cache.WithOrigins(shown), cache.WithSpec("spec"), cache.WithSecret(secret))
+		c.Save(cache.WithOrigins(shown), cache.WithToken("token"), cache.WithSecret(secret))
 		url := controlOf(t, New(WithCache(c)), ".env")
 		resp, _ := ask(t, "GET", url, auth)
 		grant := resp.Header.Get(v1.GrantHeader)
@@ -522,7 +540,7 @@ func TestEnv(t *testing.T) {
 				t.Fatal(err)
 			}
 			req.Header.Set("Authorization", "Bearer "+grant)
-			resp, _ := get(t, http.DefaultClient, req)
+			resp, _ := get(t, loopback, req)
 			return resp.StatusCode
 		}
 		if code := patch(); code != 204 || len(applied) != 1 {
@@ -585,7 +603,7 @@ func TestForwardingHeaders(t *testing.T) {
 			for h, v := range sent {
 				req.Header.Set(h, v)
 			}
-			_, body := get(t, http.DefaultClient, req)
+			_, body := get(t, loopback, req)
 			for h, v := range sent {
 				if want := fmt.Sprintf("%s=%q\n", h, []string{v}); !strings.Contains(body, want) {
 					t.Errorf("the origin was not told %s: %q, got:\n%s", h, v, body)
@@ -593,7 +611,7 @@ func TestForwardingHeaders(t *testing.T) {
 			}
 
 			req, _ = http.NewRequest(http.MethodGet, base+"/", nil)
-			_, body = get(t, http.DefaultClient, req)
+			_, body = get(t, loopback, req)
 			for _, h := range forwarding {
 				if want := fmt.Sprintf("%s=%q\n", h, []string(nil)); !strings.Contains(body, want) {
 					t.Errorf("with nothing forwarded the origin was told %s anyway:\n%s", h, body)
@@ -612,7 +630,7 @@ func TestForwardingHeaders(t *testing.T) {
 func TestRememberedPaths(t *testing.T) {
 	base := route(t, listOf(t, echo(t, "A"), echo(t, "B")), -1, nil, discard)
 	// A redirect answered is the result, not something to follow.
-	noRedirect := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	noRedirect := &http.Client{Transport: loopback.Transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	fetch := func(t *testing.T, path, referer, dest, cookie string) string {
@@ -703,7 +721,7 @@ func TestRouteAppliesTheFront(t *testing.T) {
 	base := route(t, listOf(t, echo(t, "solo")), -1, front, discard)
 	for path, want := range map[string]string{"/front": "front", "/?x": "solo|x"} {
 		req, _ := http.NewRequest("GET", base+path, nil)
-		if _, body := get(t, http.DefaultClient, req); body != want {
+		if _, body := get(t, loopback, req); body != want {
 			t.Errorf("GET %s = %q, want %q", path, body, want)
 		}
 	}
@@ -726,7 +744,7 @@ func TestRouteOutlivesItsContextUntilCancelled(t *testing.T) {
 
 	cancel()
 	time.Sleep(50 * time.Millisecond) // long enough for a close tied to ctx to have run
-	resp, err := http.Get(u.String())
+	resp, err := loopback.Get(u.String())
 	if err != nil {
 		t.Fatalf("GET after the context ended: %v, want the router still serving", err)
 	}
@@ -792,7 +810,7 @@ func TestRouteAnswersForAnOriginNothingListensOn(t *testing.T) {
 			req.Header.Set("Connection", "Upgrade")
 			req.Header.Set("Upgrade", "websocket")
 		}
-		return get(t, http.DefaultClient, req)
+		return get(t, loopback, req)
 	}
 
 	for name, tc := range map[string]struct {
@@ -912,7 +930,7 @@ func TestRouteAnswersForAnOriginNothingListensOn(t *testing.T) {
 		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(rude))), -1, nil, discard)
 		req, _ := http.NewRequest("GET", base+"/", nil)
 		req.Header.Set("Accept", browser)
-		resp, body := get(t, http.DefaultClient, req)
+		resp, body := get(t, loopback, req)
 		if resp.StatusCode != http.StatusBadGateway || body != "" || resp.Header.Get(unreachableHeader) != "" {
 			t.Errorf("= %d %q, marked %q; want a bare, unmarked 502", resp.StatusCode, body, resp.Header.Get(unreachableHeader))
 		}
@@ -957,7 +975,7 @@ func TestRoutePreservesTheHost(t *testing.T) {
 	base := route(t, listOf(t, host("A"), host("B")), -1, nil, discard)
 	req, _ := http.NewRequest("GET", base+"/?1", nil)
 	req.Host = "foo.tunneld.domain"
-	if _, body := get(t, http.DefaultClient, req); body != "B|foo.tunneld.domain" {
+	if _, body := get(t, loopback, req); body != "B|foo.tunneld.domain" {
 		t.Errorf("body = %q, want the inbound Host at origin 1", body)
 	}
 }
@@ -1009,7 +1027,7 @@ func TestRouteAnAddedOrigin(t *testing.T) {
 		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
 		req.Host = "foo.tunneld.domain"
 		req.Header.Set("X-Api-Key", "the visitor's")
-		resp, body := get(t, http.DefaultClient, req)
+		resp, body := get(t, loopback, req)
 		return resp.StatusCode, body
 	}
 
@@ -1108,7 +1126,7 @@ func TestRouteARemoteOrigin(t *testing.T) {
 			for h, v := range tc.sent {
 				req.Header.Set(h, v)
 			}
-			if _, body := get(t, http.DefaultClient, req); body != tc.want {
+			if _, body := get(t, loopback, req); body != tc.want {
 				t.Errorf("origin saw %q, want %q (Host|X-Forwarded-Host|X-Forwarded-Proto)", body, tc.want)
 			}
 		})
@@ -1132,7 +1150,7 @@ func TestRouteVerifiesARemoteCertificate(t *testing.T) {
 		u, _ := url.Parse(origin)
 		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), -1, nil, discard)
 		req, _ := http.NewRequest(http.MethodGet, base+"/", nil)
-		if resp, _ := get(t, http.DefaultClient, req); resp.StatusCode != want {
+		if resp, _ := get(t, loopback, req); resp.StatusCode != want {
 			t.Errorf("%s with a self-signed certificate = %d, want %d", origin, resp.StatusCode, want)
 		}
 	}
@@ -1156,7 +1174,7 @@ func TestUnreachableCreditsTheProvider(t *testing.T) {
 	req, _ := http.NewRequest(http.MethodGet, u.String(), nil)
 	req.Header.Set("Accept", "text/html")
 	req.Header.Set("Sec-Fetch-Dest", "document")
-	_, body := get(t, http.DefaultClient, req)
+	_, body := get(t, loopback, req)
 	if !strings.Contains(body, `<a href="https://tunneld.it/?utm_source=tunneld&amp;utm_medium=unreachable"`) || strings.Contains(body, "tunneld.to") {
 		t.Errorf("page credits:\n%s\nwant https://tunneld.it/ and no other provider", body)
 	}
@@ -1172,7 +1190,7 @@ func TestRouteDialsHTTPSUnverified(t *testing.T) {
 	t.Cleanup(tlsOrigin.Close)
 	base := route(t, listOf(t, echo(t, "A"), tlsOrigin), -1, nil, discard)
 	req, _ := http.NewRequest("GET", base+"/?1", nil)
-	if _, body := get(t, http.DefaultClient, req); body != "tls" {
+	if _, body := get(t, loopback, req); body != "tls" {
 		t.Errorf("body = %q, want the https origin's answer", body)
 	}
 }
@@ -1249,7 +1267,7 @@ func TestMultiOriginRouting(t *testing.T) {
 				req.Header.Set("Connection", "Upgrade")
 				req.Header.Set("Upgrade", "websocket")
 			}
-			resp, body := get(t, http.DefaultClient, req)
+			resp, body := get(t, loopback, req)
 			if body != tc.wantBody {
 				t.Errorf("body = %q, want %q", body, tc.wantBody)
 			}
@@ -1274,7 +1292,7 @@ func TestMultiOriginRouting(t *testing.T) {
 // passes through to the proxy.
 func TestMultiOriginRedirect(t *testing.T) {
 	base := route(t, listOf(t, echo(t, "A"), echo(t, "B")), -1, nil, discard)
-	noFollow := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error {
+	noFollow := &http.Client{Transport: loopback.Transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 
@@ -1370,7 +1388,7 @@ func TestWebSocketOriginRouting(t *testing.T) {
 				req.Header.Set("Connection", "Upgrade")
 				req.Header.Set("Upgrade", "websocket")
 			}
-			if _, body := get(t, http.DefaultClient, req); body != tc.wantBody {
+			if _, body := get(t, loopback, req); body != tc.wantBody {
 				t.Errorf("body = %q, want %q", body, tc.wantBody)
 			}
 		})
@@ -1394,7 +1412,7 @@ func TestUnroutableWebSocketWarns(t *testing.T) {
 	}
 	req.Header.Set("Connection", "Upgrade")
 	req.Header.Set("Upgrade", "websocket")
-	get(t, http.DefaultClient, req)
+	get(t, loopback, req)
 
 	got := logs.String()
 	if !strings.Contains(got, "/hmr") {
@@ -1428,7 +1446,7 @@ func TestProxyMarksUncachedResponses(t *testing.T) {
 			t.Cleanup(srv.Close)
 			base := route(t, listOf(t, srv), -1, nil, slog.New(slog.DiscardHandler))
 			req, _ := http.NewRequest(http.MethodGet, base+"/app.css", nil)
-			resp, _ := get(t, http.DefaultClient, req)
+			resp, _ := get(t, loopback, req)
 			if got := resp.Header.Values("Cache-Control"); len(got) != 1 || got[0] != tc.want {
 				t.Errorf("Cache-Control = %q, want exactly %q", got, tc.want)
 			}
@@ -1569,7 +1587,7 @@ func TestAuthorizeTakesABearer(t *testing.T) {
 			var mu sync.Mutex
 			var seen []string
 			a := bearerOf{sub: "github:1", ok: tc.ok, err: tc.err, mu: &mu, seen: &seen}
-			r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}), WithAuth(a), WithMcp(hello))
+			r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}), WithAuth(a), WithMcp(hello))
 			base := strings.TrimSuffix(controlOf(t, r, ".env"), ".env")
 			for _, c := range []struct {
 				method, path string
@@ -1590,7 +1608,7 @@ func TestAuthorizeTakesABearer(t *testing.T) {
 					t.Errorf("a 401 not the auth's: %q", resp.Header.Get("WWW-Authenticate"))
 				}
 			}
-			host := "https://" + strings.TrimPrefix(strings.TrimSuffix(base, "/_tunneld/"), "http://")
+			host := "https://" + strings.TrimPrefix(strings.TrimSuffix(base, "/_tunneld/"), "https://")
 			mu.Lock()
 			defer mu.Unlock()
 			if len(seen) != 1 || seen[0] != host+"/_tunneld/mcp" {
@@ -1604,7 +1622,7 @@ func TestAuthorizeTakesABearer(t *testing.T) {
 		var got auth.Access
 		var had bool
 		who := &mcpOf{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got, had = auth.AccessOf(r.Context()) })}
-		r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}), WithAuth(bearerOf{sub: "github:1", ok: true, mu: &mu, seen: &seen}), WithMcp(who))
+		r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}), WithAuth(bearerOf{sub: "github:1", ok: true, mu: &mu, seen: &seen}), WithMcp(who))
 		base := strings.TrimSuffix(controlOf(t, r, ".env"), ".env")
 		if resp, _ := ask(t, "POST", base+"mcp", "Bearer t0ken"); resp.StatusCode != 200 {
 			t.Fatalf("POST mcp = %d", resp.StatusCode)
@@ -1622,7 +1640,7 @@ func TestAuthorizeTakesABearer(t *testing.T) {
 	t.Run("the secret is asked first", func(t *testing.T) {
 		var mu sync.Mutex
 		var seen []string
-		r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}), WithAuth(bearerOf{mu: &mu, seen: &seen}))
+		r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}), WithAuth(bearerOf{mu: &mu, seen: &seen}))
 		if resp, _ := ask(t, "GET", controlOf(t, r, ".env"), tokenOf(secret)); resp.StatusCode != 200 {
 			t.Errorf("GET .env with the secret = %d", resp.StatusCode)
 		}
@@ -1643,7 +1661,7 @@ func TestAListedTokenNeverOpensDotenv(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	listed := bearerOf{sub: "github:1", ok: true, mu: &mu, seen: &seen}
-	r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}), WithAuth(listed))
+	r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}), WithAuth(listed))
 	env := controlOf(t, r, ".env")
 	for _, method := range []string{"GET", "HEAD", "PATCH", "POST", "DELETE"} {
 		resp, body := ask(t, method, env, "Bearer a-listed-jwt")
@@ -1671,7 +1689,7 @@ func TestAListedTokenNeverOpensDotenv(t *testing.T) {
 // control path: the client document by GET and HEAD, the callback by GET,
 // nothing else.
 func TestTheSignInNeedsNoSecret(t *testing.T) {
-	r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", []byte("s3cr3t"), runKey}))
+	r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", []byte("s3cr3t"), runKey}))
 	base := strings.TrimSuffix(controlOf(t, r, ".env"), ".env")
 	for name, tc := range map[string]struct {
 		method, path string
@@ -1709,7 +1727,7 @@ func TestAForgedSubWithNoAuth(t *testing.T) {
 		t.Fatal(err)
 	}
 	req.Header.Set(auth.SubHeader, "github:1")
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := loopback.Do(req)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1801,7 +1819,7 @@ func TestAuthenticateHeader(t *testing.T) {
 	secret := []byte("s3cr3t")
 	gate := &atomic.Value{}
 	gate.Store(`Basic realm="old"`)
-	respec := &mcpOf{http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+	reopen := &mcpOf{http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		gate.Store(`Basic realm="new"`)
 		w.WriteHeader(http.StatusNoContent)
 	})}
@@ -1814,7 +1832,7 @@ func TestAuthenticateHeader(t *testing.T) {
 		"ping":                         {nil, "GET", "ping", "", `Basic realm="old"`, `Basic realm="old"`},
 		"a refusal":                    {nil, "GET", "nope", "", `Basic realm="old"`, `Basic realm="old"`},
 		"an answer that only writes":   {written, "POST", "mcp", tokenOf(secret), `Basic realm="old"`, `Basic realm="old"`},
-		"an answer that changed it":    {respec, "POST", "mcp", tokenOf(secret), `Basic realm="old"`, `Basic realm="new"`},
+		"an answer that changed it":    {reopen, "POST", "mcp", tokenOf(secret), `Basic realm="old"`, `Basic realm="new"`},
 		"a public tunnel says nothing": {nil, "GET", "ping", "", "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -1835,7 +1853,7 @@ func TestAuthenticateHeader(t *testing.T) {
 // provider's origin alone, on every answer.
 func TestAuth(t *testing.T) {
 	secret := []byte("s3cr3t")
-	r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}))
+	r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}))
 	env := controlOf(t, r, ".env", WithAuth(authOf{}), WithOrigin(func() string { return "https://tunneld.to" }))
 	base := strings.TrimSuffix(env, "/_tunneld/.env")
 
@@ -1881,7 +1899,7 @@ func TestAuth(t *testing.T) {
 		req.Header.Set("Origin", origin)
 		req.Header.Set("Access-Control-Request-Method", "PATCH")
 		req.Header.Set("Access-Control-Request-Headers", "authorization, content-type")
-		resp, _ := get(t, http.DefaultClient, req)
+		resp, _ := get(t, loopback, req)
 		return resp
 	}
 	ok := preflight("https://tunneld.to", "/_tunneld/.env")
@@ -1901,25 +1919,19 @@ func TestAuth(t *testing.T) {
 		t.Errorf("OPTIONS with no Access-Control-Request-Method = %d, want 401", bare.StatusCode)
 	}
 	if ping := preflight("https://tunneld.to", "/_tunneld/ping"); ping.Header.Get("Access-Control-Allow-Origin") != "" {
-		t.Error("CORS answered on a path other than .env and token")
+		t.Error("CORS answered on a path other than .env")
 	}
-	if tok := preflight("https://tunneld.to", "/_tunneld/token"); tok.StatusCode != 204 ||
-		tok.Header.Get("Access-Control-Allow-Origin") != "https://tunneld.to" ||
-		!strings.Contains(tok.Header.Get("Access-Control-Allow-Methods"), "POST") {
-		t.Errorf("preflight for token: %d %v", tok.StatusCode, tok.Header)
+	if tok := preflight("https://tunneld.to", "/_tunneld/token"); tok.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Error("CORS answered for /_tunneld/token, which nothing serves")
 	}
-	if tok := preflight("https://evil.example", "/_tunneld/token"); tok.Header.Get("Access-Control-Allow-Origin") != "" {
-		t.Error("token answered CORS for another origin")
-	}
-	// Public: the exchange's own checks answer, never the guard's 401.
-	if resp, _ := ask(t, "POST", base+"/_tunneld/token", ""); resp.StatusCode == 401 {
-		t.Error("the guard stood in front of /_tunneld/token")
+	if resp, _ := ask(t, "POST", base+"/_tunneld/token", ""); resp.StatusCode != 401 {
+		t.Errorf("POST /_tunneld/token = %d, want the guard's 401: it is not a public path", resp.StatusCode)
 	}
 	// Every answer to a PATCH from the provider's origin, a 401 included.
 	req, _ := http.NewRequest("PATCH", env, nil)
 	req.Header.Set("Origin", "https://tunneld.to")
 	req.Header.Set("Authorization", "Bearer nope")
-	resp, _ = get(t, http.DefaultClient, req)
+	resp, _ = get(t, loopback, req)
 	if resp.StatusCode != 401 || resp.Header.Get("Access-Control-Allow-Origin") != "https://tunneld.to" ||
 		!strings.Contains(resp.Header.Get("Access-Control-Expose-Headers"), "Retry-After") ||
 		!strings.Contains(resp.Header.Get("Access-Control-Expose-Headers"), v1.AuthenticateHeader) {
@@ -1979,7 +1991,7 @@ func TestWithMcp(t *testing.T) {
 			if tc.auth != "" {
 				req.Header.Set("Authorization", tc.auth)
 			}
-			resp, body := get(t, http.DefaultClient, req)
+			resp, body := get(t, loopback, req)
 			if resp.StatusCode != tc.wantStatus || body != tc.wantBody {
 				t.Errorf("POST = %d %q, want %d %q", resp.StatusCode, body, tc.wantStatus, tc.wantBody)
 			}
@@ -1992,7 +2004,7 @@ func TestWithMcp(t *testing.T) {
 // tunnel sends HooksService.
 type authorized struct {
 	auth string
-	h2c  bool
+	h2   bool
 }
 
 func (a authorized) RoundTrip(r *http.Request) (*http.Response, error) {
@@ -2000,19 +2012,19 @@ func (a authorized) RoundTrip(r *http.Request) (*http.Response, error) {
 	if a.auth != "" {
 		r.Header.Set("Authorization", a.auth)
 	}
-	if a.h2c {
-		protocols := new(http.Protocols)
-		protocols.SetUnencryptedHTTP2(true)
-		return (&http.Transport{Protocols: protocols}).RoundTrip(r)
+	if a.h2 {
+		return (&http2.Transport{DialTLSContext: func(ctx context.Context, network, addr string, _ *tls.Config) (net.Conn, error) {
+			return loopbackTLS(ctx, network, addr, "h2")
+		}}).RoundTrip(r)
 	}
-	return http.DefaultTransport.RoundTrip(r)
+	return loopback.Transport.RoundTrip(r)
 }
 
 // TestWithHooks pins HooksService on the router: behind the secret alone,
 // refused as Connect's unauthenticated without it; over HTTP/1.1, Run
 // answered with the command's events through its exit, where Exec, a
-// two-way stream, is refused outright; and over HTTP/2 without TLS, as the
-// tunnel sends it, Exec both ways at once.
+// two-way stream, is refused outright; and over HTTP/2, as the tunnel sends
+// it, Exec both ways at once.
 func TestWithHooks(t *testing.T) {
 	secret := []byte("s3cr3t")
 	r := New(WithCache(cacheOf{secret: secret, key: runKey}), WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithRecordsTo(io.Discard))))
@@ -2096,7 +2108,7 @@ func TestWithHooks(t *testing.T) {
 	t.Run("Exec over HTTP/2", func(t *testing.T) {
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
-		h2 := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: authorized{auth: tokenOf(secret), h2c: true}}, base)
+		h2 := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: authorized{auth: tokenOf(secret), h2: true}}, base)
 		stream := h2.Exec(ctx)
 		if err := stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "cat"}}}); err != nil {
 			t.Fatalf("send the spec: %v", err)
@@ -2151,10 +2163,11 @@ func (r *relayRegistrar) UnregisterConnection(context.Context) {}
 func (r *relayRegistrar) UpdateLocalConfiguration(context.Context, []byte) error { return nil }
 
 // relayEdge is a provider serving its tunnels from a relay of its own, as
-// tunneld.it does: a mint answering a tunnel with X-Tunnel-Relay, and the
+// tunneld.it does: its /cloudflared, signed in to through the challenge it
+// answers a request without a token, creating a tunnel on its relay; and the
 // relay, each WebSocket plain HTTP/2 with the edge its client, registering
 // on the control stream. It returns each registered connection's client,
-// what the edge sends a request through, and the mint's URL.
+// what the edge sends a request through, and the provider's host.
 func relayEdge(t *testing.T) (<-chan *http2.ClientConn, string) {
 	t.Helper()
 	registered := make(chan *http2.ClientConn, 16)
@@ -2186,14 +2199,44 @@ func relayEdge(t *testing.T) (<-chan *http2.ClientConn, string) {
 		},
 	})
 	t.Cleanup(relay.Close)
-	spec := fmt.Sprintf(`{"success":true,"result":{"id":%q,"name":"relay","hostname":"relay.test","account_tag":"tag","secret":"c2VjcmV0"}}`, uuid.New())
-	mint := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Tunnel-Relay", "ws://"+relay.Listener.Addr().String()+"/relay")
-		fmt.Fprint(w, spec)
+	id := uuid.New().String()
+	relayURL := "ws://" + relay.Listener.Addr().String() + "/cloudflared?tunnel=" + id
+	var provider *httptest.Server
+	provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := provider.URL
+		switch {
+		case r.URL.Path == "/cloudflared" && r.Header.Get("Authorization") == "":
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/.well-known/oauth-protected-resource":
+			fmt.Fprintf(w, `{"resource":%q,"authorization_servers":[%q]}`, base+"/", base+"/")
+		case r.URL.Path == "/.well-known/oauth-authorization-server":
+			fmt.Fprintf(w, `{"token_endpoint":%q}`, base+"/token")
+		case r.URL.Path == "/token":
+			fmt.Fprint(w, `{"access_token":"access","token_type":"Bearer","expires_in":3600,"refresh_token":"refresh"}`)
+		case r.URL.Path == "/cloudflared" && r.Method == http.MethodPost:
+			// The ingress as asked for, as tunneld.it keeps it.
+			var asked struct {
+				Ingress json.RawMessage `json:"ingress"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&asked)
+			// The tunnel's own token, as tunneld.it hands it back: what a
+			// restart resumes by, and what the relay upgrade carries.
+			w.Header().Set("Authorization", "Bearer tunnel-token-"+id)
+			fmt.Fprintf(w, `{"supervisor":{"protocol":"http2","hostname":"relay.test",
+				"relay":{"url":%q,"pingInterval":30000000000,"pingTimeout":90000000000},
+				"client":{"Version":"test","Arch":"linux_arm64"},"tls":{"ServerName":"relay.test","NextProtos":[]},
+				"config":{"NamedTunnel":{"Credentials":{"AccountTag":"owner","TunnelSecret":"e30=","TunnelID":%q}},
+					"EdgeAddrs":[%q],"HAConnections":1,"GracePeriod":1000000000,"Retries":5,"MaxEdgeAddrRetries":8,
+					"NoPrechecks":true,"RPCTimeout":5000000000}},
+				"orchestrator":{"version":1,"config":{"ingress":%s,"originRequest":{},"warp-routing":{}},"tags":[],"internalRules":[]}}`,
+				relayURL, id, relayURL, asked.Ingress)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
-	t.Cleanup(mint.Close)
-	t.Setenv("LIBTUNNEL__CLOUDFLARE_RELAY", "")
-	return registered, mint.URL
+	t.Cleanup(provider.Close)
+	return registered, "localhost:" + provider.URL[strings.LastIndex(provider.URL, ":")+1:]
 }
 
 // edgeRoundTrip sends requests through an edge's connection, with auth as
@@ -2227,8 +2270,9 @@ func (e edgeRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
 }
 
 // TestHooksCrossTheTunnel pins Exec end to end over the tunnel: a tunnel to
-// the router, its HooksService path sent over HTTP/2 without TLS as the
-// tunnel sets it, and from the edge's side of the tunnel Exec both ways
+// the router, its HooksService path sent over HTTP/2 to the router's TLS
+// listener as the tunnel's ingress sets it, and from the edge's side of the
+// tunnel Exec both ways
 // at once, stdin echoed while the caller's side is open, behind the secret.
 func TestHooksCrossTheTunnel(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -2296,7 +2340,7 @@ func TestHooksCrossTheTunnel(t *testing.T) {
 // TestAuthorizeRefusesThroughTheAuth pins who answers a refusal under the
 // ControlPath: the auth handed over, through its Unauthorized.
 func TestAuthorizeRefusesThroughTheAuth(t *testing.T) {
-	url := controlOf(t, New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", []byte("s3cr3t"), runKey}), WithAuth(authOf{})), ".env")
+	url := controlOf(t, New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", []byte("s3cr3t"), runKey}), WithAuth(authOf{})), ".env")
 	resp, _ := ask(t, "GET", url, "")
 	if resp.StatusCode != 401 || resp.Header.Get("WWW-Authenticate") != "Fake" {
 		t.Errorf("GET .env = %d, WWW-Authenticate %q; want the auth's 401", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))
@@ -2350,7 +2394,7 @@ func TestResourceMetadataFallback(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := loopback.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}

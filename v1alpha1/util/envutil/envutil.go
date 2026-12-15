@@ -13,10 +13,8 @@ import (
 
 // Environ is tunneld's environment for a program it starts, without the
 // tunnel's password, which a viewer at the program could try passwords
-// against offline, the mint credential, which mints in its owner's name, the
-// spec libtunnel exports, which holds the tunnel's secret, or a record id,
-// tunneld's or libtunnel's, which mints that secret back; nor the hooks'
-// address, which a tunneld it starts would try to bind again. Matched
+// against offline, or the tunnel's token, which holds its secret and its
+// identity's token; nor the hooks' address, which a tunneld it starts would try to bind again. Matched
 // without case, as Windows reads names. A program running as the same user
 // can still read tunneld's own from /proc/<pid>/environ.
 func Environ() []string {
@@ -25,8 +23,8 @@ func Environ() []string {
 
 // TerminalEnviron is Environ for a terminal tunneld serves, an exec:// one
 // and the program in it, which anyone reaching the page can read: without
-// any of tunneld's own TUNNELD_ or libtunnel's LIBTUNNEL_ names either, but
-// TUNNELD_ENV, which names the run's spec file for the program.
+// any of tunneld's own TUNNELD_ or LIBTUNNEL_ names either, but
+// TUNNELD_ENV, which names the run's token file for the program.
 func TerminalEnviron() []string {
 	return without(hidesFromTerminal)
 }
@@ -49,14 +47,14 @@ func TerminalHidden() []string {
 // hides is whether Environ leaves name out.
 func hides(name string) bool {
 	_, hid := hidden.Load(name)
-	return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) || strings.EqualFold(name, tunnel.SpecEnv) ||
-		strings.EqualFold(name, v1.RecordIDEnv) || strings.EqualFold(name, tunnel.RecordIDEnv) || name == v1.HooksAddrEnv
+	return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) ||
+		name == v1.HooksAddrEnv
 }
 
 // hidesFromTerminal is whether TerminalEnviron leaves name out.
 func hidesFromTerminal(name string) bool {
 	upper := strings.ToUpper(name)
-	return hides(name) || (strings.HasPrefix(upper, "TUNNELD_") || strings.HasPrefix(upper, "LIBTUNNEL_")) && upper != v1.SpecPathEnv
+	return hides(name) || (strings.HasPrefix(upper, "TUNNELD_") || strings.HasPrefix(upper, "LIBTUNNEL_")) && upper != v1.CacheFileEnv
 }
 
 // without is tunneld's environment less every name hide answers true for.
@@ -77,25 +75,12 @@ func identifier(name string) bool {
 	return name != ""
 }
 
-// ApplyRecordID is TUNNELD_RECORD_ID's short circuit, from a provider that
-// knows the run's environment: set, the record is the engine's
-// (tunnel.RecordIDEnv) and the cache is off. Unset, it touches nothing. Called at startup and again once a run payload's env is
-// set, so a record id from either mints the same way.
-func ApplyRecordID() {
-	record := os.Getenv(v1.RecordIDEnv)
-	if record == "" {
-		return
-	}
-	_ = os.Setenv(tunnel.RecordIDEnv, record)
-	_ = os.Setenv(v1.NoCacheEnv, "1")
-}
-
 // hidden is every name Hide was given.
 var hidden sync.Map
 
 // QuicWarningEnv is what quic-go reads to keep quiet about its receive
-// buffer. libtunnel sets it in this process when unset; one it set stays out
-// of Environ, and one this process was started with passes on.
+// buffer. One set in this process after it started stays out of Environ, and
+// one this process was started with passes on.
 const QuicWarningEnv = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
 
 func init() { hideUnlessSet(QuicWarningEnv) }

@@ -1,70 +1,70 @@
 // Package tunnel puts the router on a public hostname: a tunnel the provider
-// mints, or the one a spec resumes, serving one local address until its
-// context ends.
-//
-// The engine is github.com/cnuss/libtunnel, and this package is the only
-// place in the run that names it: the run, the cache and the root take a
-// Tunnel and the names below, never libtunnel's own.
+// creates at its /cloudflared, served by cloudflared's own supervisor and
+// orchestrator (package cloudflared) until its context ends.
 package tunnel
 
 import (
+	"cmp"
 	"context"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
 	"log/slog"
-	"net/http"
 	"net/url"
-	"os"
+	"regexp"
+	"sync"
 
-	"github.com/cnuss/libtunnel"
-	ltv1 "github.com/cnuss/libtunnel/v1"
+	"github.com/cloudflare/cloudflared/config"
+	"github.com/cloudflare/cloudflared/connection"
 	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel/cloudflared"
 )
 
-// The engine's variables a run reads or sets: the spec a run resumes, the
-// hostname it saves beside it, the credential the engine reads on its own,
-// and the record a provider mints a hostname back by.
+// The lines of a run's cache file that are the tunnel's: the token a run
+// resumes it by, and the hostname it saves beside it.
 const (
-	SpecEnv     = ltv1.SpecEnv
-	HostnameEnv = ltv1.HostnameEnv
-	TokenEnv    = ltv1.TokenEnv
-	RecordIDEnv = ltv1.CloudflareRecordIDEnv
+	TokenEnv    = "TUNNELD_TOKEN"
+	HostnameEnv = "TUNNELD_HOSTNAME"
 )
 
-// Tunnel is one tunnel, from its mint, or the spec that resumes it, until it
-// ends. New starts it; Tunnel reads where it has got to.
+// Tunnel is one tunnel, from its create request until it ends. New starts
+// it; Tunnel reads where it has got to.
 type Tunnel interface {
 	// Ready closes once the tunnel is up, at its first edge connection, or
 	// once it has ended without coming up.
 	Ready() <-chan struct{}
-	// Done closes once the tunnel has ended and the requests in flight on it
-	// have finished. Err says why.
+	// Done closes once the tunnel has ended. Err says why.
 	Done() <-chan struct{}
-	// Err is nil until Done, then why the tunnel ended: a mint or edge
-	// failure, the edge disowning it, or the context's cause.
+	// Err is nil until Done, then why the tunnel ended: a create request or
+	// edge failure, the tunnel deleted, or the context's cause.
 	Err() error
-	// URL blocks until the tunnel is up and is its public address,
-	// https://<hostname>/, or nil when it ends first.
+	// URL blocks until the tunnel is up and is its public address, or nil
+	// when it ends first.
 	URL() *url.URL
-	// Messages are what the provider said with the mint.
-	Messages() []string
-	// Headers are the mint's response headers, the owner among them.
-	Headers() http.Header
-	// Secret is the tunnel's credential, nil until the mint answers.
+	// Secret is the tunnel's secret, its token's s: what the control path,
+	// the hooks and the sign-in cookies are checked against. Nil until there
+	// is a token.
 	Secret() []byte
-	// Spec resumes this tunnel on a later run, "" until the mint answers.
-	Spec() string
+	// Token is the tunnel's token, cloudflared's TunnelToken, which resumes
+	// it on a later run: the one New was given until the tunnel is up, then
+	// the provider's.
+	Token() string
 }
 
-// TunnelImpl is the default Tunnel, libtunnel's.
+// TunnelImpl is the default Tunnel.
 type TunnelImpl struct {
-	provider string
-	sent     http.Header
-	local    *url.URL
-	log      *slog.Logger
+	provider  string
+	userAgent string
+	local     *url.URL
+	log       *slog.Logger
 
-	tun   libtunnel.TunnelV1
-	ready chan struct{}
-	done  chan struct{}
+	ready, done chan struct{}
+
+	mu     sync.Mutex
+	token  string
+	public *url.URL
+	err    error
 }
 
 var _ Tunnel = (*TunnelImpl)(nil)
@@ -72,68 +72,80 @@ var _ Tunnel = (*TunnelImpl)(nil)
 // Option configures a TunnelImpl.
 type Option = v1.Option[*TunnelImpl]
 
-// WithProvider is the host minted against, https://<host>/tunnel, or the
-// endpoint itself when it carries a scheme. "" leaves the engine's default.
+// WithProvider is the host created against: https://<host>/cloudflared,
+// http on localhost. "" is v1.DefaultProvider.
 func WithProvider(host string) Option { return func(t *TunnelImpl) { t.provider = host } }
 
-// WithHeader adds a header to the mint request.
-func WithHeader(key, value string) Option {
-	return func(t *TunnelImpl) {
-		if t.sent == nil {
-			t.sent = http.Header{}
-		}
-		t.sent.Add(key, value)
-	}
-}
+// WithUserAgent is the product token the create request names tunneld by.
+func WithUserAgent(product string) Option { return func(t *TunnelImpl) { t.userAgent = product } }
 
 // WithLocalURL is where each request on the tunnel is sent.
 func WithLocalURL(u *url.URL) Option { return func(t *TunnelImpl) { t.local = u } }
 
-// WithLogger is where the tunnel's life is logged. Nil discards it.
+// WithLogger is where cloudflared's log goes. Nil discards it.
 func WithLogger(log *slog.Logger) Option { return func(t *TunnelImpl) { t.log = log } }
 
-// New mints a tunnel, or resumes the one spec names ("" mints fresh), and
-// serves the local URL on it until ctx ends. It returns at once.
-//
-// The engine takes its provider and its HTTP/2 path from the environment, so
-// they are set there. The path is HooksService's, whose two-way Exec stream
-// needs HTTP/2 to the local address; every other request stays HTTP/1.1. A tunnel is up at its first edge connection: the mint
-// waits for no DNS and no fetch from here (the provider's hostnames are its
-// own Worker's). The engine reports no network errors to the provider.
-func New(ctx context.Context, spec string, opts ...Option) *TunnelImpl {
-	t := v1.Apply(&TunnelImpl{log: slog.New(slog.DiscardHandler)}, opts...)
+// New creates a tunnel, or takes up the one token is for ("" for a new one),
+// and serves the local URL on it until ctx ends. It returns at once.
+func New(ctx context.Context, token string, opts ...Option) *TunnelImpl {
+	t := v1.Apply(&TunnelImpl{token: token, ready: make(chan struct{}), done: make(chan struct{})}, opts...)
 	if t.log == nil {
 		t.log = slog.New(slog.DiscardHandler)
 	}
-	if t.provider != "" {
-		_ = os.Setenv(ltv1.CloudflareProviderEnv, t.provider)
-	}
-	_ = os.Setenv(ltv1.CloudflareH2CPathEnv, v1.ControlPath+hooksv1connect.HooksServiceName+"/")
-	_ = os.Setenv(ltv1.CloudflareMintWaitEnv, "0")
-	_ = os.Setenv(ltv1.NoReportEnv, "1")
-
-	tun := libtunnel.From(spec)
-	for key, values := range t.sent {
-		for _, value := range values {
-			tun = tun.WithHeader(key, value)
+	go func() {
+		err := t.serve(ctx)
+		t.mu.Lock()
+		t.err = cmp.Or(err, context.Cause(ctx))
+		t.mu.Unlock()
+		// Ready before Done, so whoever sees Done sees Ready too. A URL woken
+		// by Ready alone answers nil: public is set only once the tunnel is up.
+		select {
+		case <-t.ready:
+		default:
+			close(t.ready)
 		}
-	}
-	tun = tun.WithLogger(t.log).WithContext(ctx)
-	if t.local != nil {
-		tun = tun.WithLocalURL(t.local)
-	}
-	t.tun = tun
-
-	t.ready, t.done = make(chan struct{}), make(chan struct{})
-	go func() {
-		<-tun.Ready()
-		close(t.ready)
-	}()
-	go func() {
-		<-tun.Done()
 		close(t.done)
 	}()
 	return t
+}
+
+// serve creates the tunnel and runs cloudflared on it until ctx ends or the
+// tunnel does.
+func (t *TunnelImpl) serve(ctx context.Context) error {
+	if t.local == nil {
+		return errors.New("tunnel: no local URL")
+	}
+	// The router's one loopback TLS listener, its certificate self-signed:
+	// HooksService over HTTP/2, everything else as cloudflared sends it.
+	origin := (&url.URL{Scheme: t.local.Scheme, Host: t.local.Host}).String()
+	yes := true
+	rules := []config.UnvalidatedIngressRule{
+		{Path: "^" + regexp.QuoteMeta(v1.ControlPath+hooksv1connect.HooksServiceName+"/"), Service: origin,
+			OriginRequest: config.OriginRequestConfig{Http2Origin: &yes, NoTLSVerify: &yes}},
+		{Service: origin, OriginRequest: config.OriginRequestConfig{NoTLSVerify: &yes}},
+	}
+	tunnel, err := cloudflared.NewTunnel(ctx, cmp.Or(t.provider, v1.DefaultProvider), rules, t.userAgent, t.token)
+	if err != nil {
+		return err
+	}
+	public, err := url.Parse(tunnel.URL())
+	if err != nil {
+		return err
+	}
+	supervisor, err := cloudflared.NewSupervisor(ctx, tunnel, zerologger(t.log))
+	if err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.token, t.public = tunnel.Token(), public
+	t.mu.Unlock()
+	close(t.ready)
+	select {
+	case <-ctx.Done():
+		return supervisor.Stop()
+	case <-supervisor.Done():
+		return cmp.Or(supervisor.Stop(), errors.New("tunnel: the tunnel is gone"))
+	}
 }
 
 // Ready implements Tunnel.
@@ -143,19 +155,42 @@ func (t *TunnelImpl) Ready() <-chan struct{} { return t.ready }
 func (t *TunnelImpl) Done() <-chan struct{} { return t.done }
 
 // Err implements Tunnel.
-func (t *TunnelImpl) Err() error { return t.tun.Err() }
+func (t *TunnelImpl) Err() error {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.err
+}
 
 // URL implements Tunnel.
-func (t *TunnelImpl) URL() *url.URL { return t.tun.URL() }
+func (t *TunnelImpl) URL() *url.URL {
+	<-t.ready
+	select {
+	case <-t.done:
+		return nil
+	default:
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.public
+}
 
-// Messages implements Tunnel.
-func (t *TunnelImpl) Messages() []string { return t.tun.Messages() }
+// Secret implements Tunnel: the token decoded as connection.TunnelToken
+// encodes it, standard base64 of its JSON.
+func (t *TunnelImpl) Secret() []byte {
+	raw, err := base64.StdEncoding.DecodeString(t.Token())
+	if err != nil {
+		return nil
+	}
+	var token connection.TunnelToken
+	if json.Unmarshal(raw, &token) != nil {
+		return nil
+	}
+	return token.TunnelSecret
+}
 
-// Headers implements Tunnel.
-func (t *TunnelImpl) Headers() http.Header { return t.tun.Headers() }
-
-// Secret implements Tunnel.
-func (t *TunnelImpl) Secret() []byte { return t.tun.Secret() }
-
-// Spec implements Tunnel.
-func (t *TunnelImpl) Spec() string { return t.tun.Serialize() }
+// Token implements Tunnel.
+func (t *TunnelImpl) Token() string {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.token
+}

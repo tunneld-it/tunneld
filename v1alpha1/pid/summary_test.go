@@ -25,7 +25,7 @@ func TestSummary(t *testing.T) {
 	}{
 		"one program": {
 			Run{Pid: 42, LogPath: "/home/me/.cache/tunneld/_3000_bash.log", Env: map[string]string{
-				"PWD": "/home/me/project", "LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/bash?arg=-l",
+				"PWD": "/home/me/project", "TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/bash?arg=-l",
 			}}, false,
 			[]string{
 				"",
@@ -45,7 +45,7 @@ func TestSummary(t *testing.T) {
 		},
 		"several, with the panel": {
 			Run{Pid: 42, Env: map[string]string{
-				"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_MULTIVIEW": "true",
+				"TUNNELD_HOSTNAME": "t.example", "TUNNELD_MULTIVIEW": "true",
 				"TUNNELD_ORIGINS": "http://localhost:3000,exec:///usr/bin/claude?arg=--resume",
 			}}, false,
 			[]string{
@@ -79,7 +79,7 @@ func TestSummary(t *testing.T) {
 			},
 		},
 		"already going": {
-			Run{Pid: 42, Env: map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}}, true,
+			Run{Pid: 42, Env: map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}}, true,
 			nil,
 		},
 	} {
@@ -102,7 +102,7 @@ func TestSummary(t *testing.T) {
 // TestSummaryNarrow pins the prose wrapped to a narrow terminal, a word never
 // split, and color only where asked.
 func TestSummaryNarrow(t *testing.T) {
-	run := Run{Pid: 42, Env: map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}}
+	run := Run{Pid: 42, Env: map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}}
 	var b strings.Builder
 	Summary(&b, run, false, Style{Columns: 30})
 	prose := 0
@@ -137,12 +137,12 @@ func TestAddresses(t *testing.T) {
 		env  map[string]string
 		want []string
 	}{
-		"one":              {map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}, []string{"https://t.example/"}},
-		"several":          {map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b"}, []string{"https://t.example/?0", "https://t.example/?1"}},
-		"the panel":        {map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/"}},
+		"one":              {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}, []string{"https://t.example/"}},
+		"several":          {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b"}, []string{"https://t.example/?0", "https://t.example/?1"}},
+		"the panel":        {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/"}},
 		"nothing":          {nil, nil},
-		"one, added":       {map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/sh", "TUNNELD_ADDED_ORIGINS": "b,c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/?0", "https://t.example/?1", "https://t.example/?2"}},
-		"the panel, added": {map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/", "https://t.example/?2"}},
+		"one, added":       {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/sh", "TUNNELD_ADDED_ORIGINS": "b,c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/?0", "https://t.example/?1", "https://t.example/?2"}},
+		"the panel, added": {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/", "https://t.example/?2"}},
 	} {
 		if got := Addresses(Run{Env: tc.env}); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: Addresses = %q, want %q", name, got, tc.want)
@@ -158,7 +158,7 @@ func TestList(t *testing.T) {
 	}
 	t.Setenv("HOME", "/home/me")
 	runs := []Run{
-		{Pid: 7, Key: "_3000_bash", Env: map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "PWD": "/home/me/project", "TUNNELD_ORIGINS": "exec:///bin/bash?arg=-l"}},
+		{Pid: 7, Key: "_3000_bash", Env: map[string]string{"TUNNELD_HOSTNAME": "t.example", "PWD": "/home/me/project", "TUNNELD_ORIGINS": "exec:///bin/bash?arg=-l"}},
 		{Pid: 12345, Key: "__no_cache__4000"},
 	}
 	var b strings.Builder
@@ -170,13 +170,13 @@ func TestList(t *testing.T) {
 
 // TestListJSON pins -l -s: one JSON array, [] for none, each run its pid and
 // key and what its settings and log give, origin_add's origins after its
-// own, never its spec.
+// own, never its token.
 func TestListJSON(t *testing.T) {
 	dir := t.TempDir()
 	env, log := filepath.Join(dir, "k.env"), filepath.Join(dir, "k.log")
 	runs := []Run{
 		{Pid: 7, Key: "k", EnvPath: env, LogPath: log, Env: map[string]string{
-			"LIBTUNNEL_SPEC": `{"secret":"s3cret"}`, "LIBTUNNEL_HOSTNAME": "t.example", "PWD": "/work",
+			"TUNNELD_TOKEN": `{"secret":"s3cret"}`, "TUNNELD_HOSTNAME": "t.example", "PWD": "/work",
 			"TUNNELD_ORIGINS": "http://localhost:3000,exec:///bin/bash?arg=-l", "TUNNELD_ADDED_ORIGINS": "http://localhost:8000",
 		}},
 		{Pid: 12345, Key: "__no_cache__4000"},
@@ -191,7 +191,7 @@ func TestListJSON(t *testing.T) {
 		t.Errorf("ListJSON =\n%s\nwant\n%s", b.String(), want)
 	}
 	if strings.Contains(b.String(), "s3cret") {
-		t.Errorf("ListJSON carries the spec: %s", b.String())
+		t.Errorf("ListJSON carries the token: %s", b.String())
 	}
 	b.Reset()
 	if err := ListJSON(&b, nil); err != nil || b.String() != "[]\n" {

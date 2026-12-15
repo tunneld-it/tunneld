@@ -26,10 +26,10 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
 
-// envelope is the shape a real spec has: a tagged JSON envelope, so it carries
+// envelope is the shape a real token has: a tagged JSON envelope, so it carries
 // double quotes, braces, commas, a slash and base64 padding. Every one of
 // those is a way a naively written file could fail to survive the round trip.
-const envelope = `{"backend":"cloudflare","spec":{"AccountTag":"a/b+c","TunnelSecret":"c2VjcmV0Cg==","TunnelID":"1c9c","hostname":"brave-otter.tunneld.domain"}}`
+const envelope = `{"backend":"cloudflare","token":{"AccountTag":"a/b+c","TunnelSecret":"c2VjcmV0Cg==","TunnelID":"1c9c","hostname":"brave-otter.tunneld.domain"}}`
 
 // ext is what the package names its files, spelled out here rather than
 // imported: it is part of the contract with whoever opens the directory, so a
@@ -78,76 +78,76 @@ func write(t *testing.T, dir string, o v1.Origins, body string) {
 
 // TestOptions pins that Load and Save apply their options to the cache
 // itself: what New was given is the start, and what a call sets stays — so a
-// later call naming no origins, the router's serving the run's spec, reads
+// later call naming no origins, the router's serving the run's token, reads
 // the file of the run the last call named.
 func TestOptions(t *testing.T) {
-	if c := cache.New(); c.Origins() != nil || len(c.Spec()) != 0 || c.Tracking() != nil {
-		t.Errorf("New() = origins %v, %d specs waiting, tracking %v; want none of them", c.Origins(), len(c.Spec()), c.Tracking())
+	if c := cache.New(); c.Origins() != nil || len(c.Token()) != 0 || c.Tracking() != nil {
+		t.Errorf("New() = origins %v, %d tokens waiting, tracking %v; want none of them", c.Origins(), len(c.Token()), c.Tracking())
 	}
-	// Spec hands on each spec set, the latest in place of one not yet read.
-	c := cache.New(cache.WithSpec("first"))
-	if got := <-c.Spec(); got != "first" {
-		t.Errorf("<-Spec() after New(WithSpec) = %q, want first", got)
+	// Token hands on each token set, the latest in place of one not yet read.
+	c := cache.New(cache.WithToken("first"))
+	if got := <-c.Token(); got != "first" {
+		t.Errorf("<-Token() after New(WithToken) = %q, want first", got)
 	}
-	cache.WithSpec("second")(c)
-	cache.WithSpec("third")(c)
-	if got := <-c.Spec(); got != "third" || len(c.Spec()) != 0 {
-		t.Errorf("<-Spec() after two unread = %q, %d more waiting; want third alone", got, len(c.Spec()))
+	cache.WithToken("second")(c)
+	cache.WithToken("third")(c)
+	if got := <-c.Token(); got != "third" || len(c.Token()) != 0 {
+		t.Errorf("<-Token() after two unread = %q, %d more waiting; want third alone", got, len(c.Token()))
 	}
 
-	// WithSavedSpec is the file's alone: a spec waiting on Spec stays.
-	c = cache.New(cache.WithSpec("patched"))
-	cache.WithSavedSpec(envelope)(c)
-	if got := <-c.Spec(); got != "patched" || len(c.Spec()) != 0 {
-		t.Errorf("<-Spec() after WithSavedSpec = %q, %d more; want the waiting one alone", got, len(c.Spec()))
+	// WithSavedToken is the file's alone: a token waiting on Token stays.
+	c = cache.New(cache.WithToken("patched"))
+	cache.WithSavedToken(envelope)(c)
+	if got := <-c.Token(); got != "patched" || len(c.Token()) != 0 {
+		t.Errorf("<-Token() after WithSavedToken = %q, %d more; want the waiting one alone", got, len(c.Token()))
 	}
 	if !strings.Contains(c.String(), envelope) {
-		t.Errorf("String() after WithSavedSpec = %q, want the saved spec in the file", c.String())
+		t.Errorf("String() after WithSavedToken = %q, want the saved token in the file", c.String())
 	}
 
 	dir := t.TempDir()
 	o, other := run(t, "http://localhost:3000"), run(t, "http://localhost:4000")
 	c = cache.New(cache.WithDir(dir), cache.WithOrigins(o), cache.WithLog(discard()))
 
-	c.Save(cache.WithSpec(envelope))
-	if got := <-c.Spec(); got != envelope {
-		t.Errorf("<-Spec() after Save(WithSpec) = %q, want the spec saved", got)
+	c.Save(cache.WithToken(envelope))
+	if got := <-c.Token(); got != envelope {
+		t.Errorf("<-Token() after Save(WithToken) = %q, want the token saved", got)
 	}
 	if got := c.Load(); got != envelope {
 		t.Errorf("Load() with New's origins = %q, want what Save wrote under them", got)
 	}
-	c.Save(cache.WithOrigins(other), cache.WithSpec("other-spec"))
+	c.Save(cache.WithOrigins(other), cache.WithToken("other-token"))
 	if c.Origins() != other {
 		t.Errorf("Origins() after a save under other origins = %v, want those kept", c.Origins())
 	}
-	if got := c.Load(); got != "other-spec" {
-		t.Errorf("Load() after a save under other origins = %q, want that run's spec", got)
+	if got := c.Load(); got != "other-token" {
+		t.Errorf("Load() after a save under other origins = %q, want that run's token", got)
 	}
 	if got := c.Load(cache.WithOrigins(o)); got != envelope {
-		t.Errorf("Load(WithOrigins(o)) = %q, want o's spec", got)
+		t.Errorf("Load(WithOrigins(o)) = %q, want o's token", got)
 	}
 	if got := c.Load(); got != envelope {
-		t.Errorf("Load() after one naming o = %q, want o's spec kept", got)
+		t.Errorf("Load() after one naming o = %q, want o's token kept", got)
 	}
 }
 
 // TestString pins that String is the file: what Save writes to disk is what
-// String renders for the same spec and tracking, byte for byte, so anything
-// showing a run's cache shows the same thing — and that no spec is no file.
+// String renders for the same token and tracking, byte for byte, so anything
+// showing a run's cache shows the same thing — and that no token is no file.
 func TestString(t *testing.T) {
 	c, o, path := fixed(t, "http://localhost:3000")
 	tracking := map[string]string{"TUNNELD_LOG": "debug", "PWD": "/work", "TUNNELD_EMPTY": ""}
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithTracking(tracking), cache.WithLog(discard()))
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithTracking(tracking), cache.WithLog(discard()))
 
 	body, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read: %v", err)
 	}
-	if got := cache.New(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithTracking(tracking)).String(); got != string(body) {
+	if got := cache.New(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithTracking(tracking)).String(); got != string(body) {
 		t.Errorf("String() =\n%s\nwant what Save wrote:\n%s", got, body)
 	}
 	if got := cache.New(cache.WithTracking(tracking)).String(); got != "" {
-		t.Errorf("String() with no spec = %q, want nothing", got)
+		t.Errorf("String() with no token = %q, want nothing", got)
 	}
 }
 
@@ -156,7 +156,7 @@ func TestString(t *testing.T) {
 // asked for fresh on every GET; a bare 404 before anything is saved; for
 // PATCH, a 400 naming the line for a body that does not parse, a 413 for one
 // too big, a 200 for one that does, the file GET answered included, handing
-// its LIBTUNNEL_SPEC on to Spec, and a 429
+// its TUNNELD_TOKEN on to Token, and a 429
 // with Retry-After for a second while the first is still being applied; a 405 naming GET for
 // any other method; and never stored on the way, any of them.
 func TestHandlers(t *testing.T) {
@@ -210,41 +210,41 @@ func TestHandlers(t *testing.T) {
 			t.Errorf("PATCH .env, %s = %d %q; want %d naming %q", tc.name, w.Code, w.Body, tc.want, tc.says)
 		}
 	}
-	// What a PATCH hands on is its LIBTUNNEL_SPEC alone, quotes off; a PATCH
+	// What a PATCH hands on is its TUNNELD_TOKEN alone, quotes off; a PATCH
 	// without one hands on nothing.
 	var logged strings.Builder
 	sent := cache.New(cache.WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
-	if w := askOf(sent, http.MethodPatch, "TUNNELD_LOG=debug\nLIBTUNNEL_SPEC='{\"v\":1}'\n"); w.Code != http.StatusOK {
-		t.Errorf("PATCH .env with a spec = %d %q, want 200", w.Code, w.Body)
+	if w := askOf(sent, http.MethodPatch, "TUNNELD_LOG=debug\nTUNNELD_TOKEN='{\"v\":1}'\n"); w.Code != http.StatusOK {
+		t.Errorf("PATCH .env with a token = %d %q, want 200", w.Code, w.Body)
 	}
-	// Said on the log, with what was ignored — and never the spec itself,
+	// Said on the log, with what was ignored — and never the token itself,
 	// which is the hostname's credential.
 	if got := logged.String(); !strings.Contains(got, "handing it to the run") || !strings.Contains(got, "TUNNELD_LOG") || strings.Contains(got, `"v":1`) || strings.Contains(got, `v\":1`) {
-		t.Errorf("log after a PATCH = %q, want it said and what was ignored named, the spec nowhere", got)
+		t.Errorf("log after a PATCH = %q, want it said and what was ignored named, the token nowhere", got)
 	}
 	select {
-	case got := <-sent.Spec():
+	case got := <-sent.Token():
 		if got != `{"v":1}` {
-			t.Errorf("<-Spec() after a PATCH = %q, want the spec with its quotes off", got)
+			t.Errorf("<-Token() after a PATCH = %q, want the token with its quotes off", got)
 		}
 	default:
-		t.Errorf("<-Spec() after a PATCH: nothing waiting, want the spec")
+		t.Errorf("<-Token() after a PATCH: nothing waiting, want the token")
 	}
-	if w := askOf(sent, http.MethodPatch, "TUNNELD_LOG=debug\n"); w.Code != http.StatusOK || len(sent.Spec()) != 0 {
-		t.Errorf("PATCH .env without a spec = %d, %d specs waiting; want 200 and none", w.Code, len(sent.Spec()))
+	if w := askOf(sent, http.MethodPatch, "TUNNELD_LOG=debug\n"); w.Code != http.StatusOK || len(sent.Token()) != 0 {
+		t.Errorf("PATCH .env without a token = %d, %d tokens waiting; want 200 and none", w.Code, len(sent.Token()))
 	}
 	waiting := cache.New()
-	if w := askOf(waiting, http.MethodPatch, "LIBTUNNEL_SPEC=first\n"); w.Code != http.StatusOK {
+	if w := askOf(waiting, http.MethodPatch, "TUNNELD_TOKEN=first\n"); w.Code != http.StatusOK {
 		t.Errorf("first PATCH .env = %d %q, want 200", w.Code, w.Body)
 	}
-	if w := askOf(waiting, http.MethodPatch, "LIBTUNNEL_SPEC=second\n"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+	if w := askOf(waiting, http.MethodPatch, "TUNNELD_TOKEN=second\n"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
 		t.Errorf("second PATCH .env, the first unapplied = %d %q, Retry-After %q; want 429, Retry-After 1", w.Code, w.Body, w.Header().Get("Retry-After"))
 	}
 	if w := get(); w.Code != http.StatusNotFound || w.Body.Len() != 0 {
 		t.Errorf("GET .env before a save = %d %q, want a bare 404", w.Code, w.Body)
 	}
-	for _, spec := range []string{envelope, "resaved"} {
-		c.Save(cache.WithOrigins(o), cache.WithSpec(spec), cache.WithTracking(map[string]string{"TUNNELD_LOG": "debug"}), cache.WithLog(discard()))
+	for _, token := range []string{envelope, "resaved"} {
+		c.Save(cache.WithOrigins(o), cache.WithToken(token), cache.WithTracking(map[string]string{"TUNNELD_LOG": "debug"}), cache.WithLog(discard()))
 		onDisk, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read: %v", err)
@@ -266,7 +266,7 @@ func TestSecret(t *testing.T) {
 	if c.Secret() != nil {
 		t.Errorf("Secret() before a save = %q, want nil", c.Secret())
 	}
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithSecret([]byte("s3cr3t")), cache.WithLog(discard()))
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithSecret([]byte("s3cr3t")), cache.WithLog(discard()))
 	if got := string(c.Secret()); got != "s3cr3t" {
 		t.Errorf("Secret() after a save = %q, want the one Save was given", got)
 	}
@@ -281,34 +281,6 @@ func TestSecret(t *testing.T) {
 	}
 }
 
-// TestOwner pins the tunnel's owner: what the latest save was given, which
-// the run takes from the mint's answer. The file says it as TUNNELD_OWNER,
-// for whoever opens it, and drops the line when a save names nobody: the
-// owner is whatever the provider last said, nothing kept from before.
-func TestOwner(t *testing.T) {
-	c, o, path := fixed(t, "http://localhost:3000")
-	if c.Owner() != "" {
-		t.Errorf("Owner() before a save = %q, want none", c.Owner())
-	}
-	line := v1.OwnerEnv + "='github:7'"
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithOwner("github:7"), cache.WithLog(discard()))
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if c.Owner() != "github:7" || !strings.Contains(string(body), line+"\n") || !strings.Contains(c.String(), line+"\n") {
-		t.Errorf("Owner() = %q, file:\n%s\nwant github:7 and %s", c.Owner(), body, line)
-	}
-	c.Save(cache.WithOwner(""))
-	body, err = os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if c.Owner() != "" || strings.Contains(string(body), v1.OwnerEnv) {
-		t.Errorf("after a save naming nobody, Owner() = %q, file:\n%s\nwant none, and no %s line", c.Owner(), body, v1.OwnerEnv)
-	}
-}
-
 // TestKey pins that Key is the key of the run the cache is for: nothing
 // before it has been given origins, then theirs, following the last call
 // that named some.
@@ -317,7 +289,7 @@ func TestKey(t *testing.T) {
 	if got := c.Key(); got != "" {
 		t.Errorf("Key() before any origins = %q, want nothing", got)
 	}
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 	if got := c.Key(); got != o.Key() {
 		t.Errorf("Key() after a save = %q, want the origins' (%q)", got, o.Key())
 	}
@@ -329,27 +301,27 @@ func TestKey(t *testing.T) {
 }
 
 // TestRoundTrip is the case the whole package exists for: what Save writes,
-// Load reads back byte for byte. The spec is a JSON envelope, so this is
+// Load reads back byte for byte. The token is a JSON envelope, so this is
 // what pins the quoting — a value mangled here is a tunnel that cannot be
 // resumed, and it would fail on the second run rather than the first.
 func TestRoundTrip(t *testing.T) {
 
 	c, o, _ := fixed(t, "http://localhost:3000")
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 
 	if got := c.Load(cache.WithOrigins(o), cache.WithLog(discard())); got != envelope {
 		t.Errorf("Load() = %q, want %q", got, envelope)
 	}
 }
 
-// TestTheFileIsNamedForTheRun pins #115: a run reads back its own spec and
+// TestTheFileIsNamedForTheRun pins #115: a run reads back its own token and
 // never another run's. Before this, one directory held one TUNNEL.env, so a
 // second run in a project replayed the first one's hostname while serving
 // something else entirely.
 func TestTheFileIsNamedForTheRun(t *testing.T) {
 
 	c, three, path := fixed(t, "http://localhost:3000")
-	c.Save(cache.WithOrigins(three), cache.WithSpec(envelope), cache.WithLog(discard()))
+	c.Save(cache.WithOrigins(three), cache.WithToken(envelope), cache.WithLog(discard()))
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("after Save, %s: %v", path, err)
 	}
@@ -363,21 +335,21 @@ func TestTheFileIsNamedForTheRun(t *testing.T) {
 	// The order they were typed is not what makes a tunnel, so the same two
 	// origins either way round find the same file.
 	c2, both, _ := fixed(t, "http://localhost:3000", "attach://dockerd/api")
-	c2.Save(cache.WithOrigins(both), cache.WithSpec(envelope), cache.WithLog(discard()))
+	c2.Save(cache.WithOrigins(both), cache.WithToken(envelope), cache.WithLog(discard()))
 	reversed := run(t, "attach://dockerd/api", "http://localhost:3000")
 	if got := c2.Load(cache.WithOrigins(reversed), cache.WithLog(discard())); got != envelope {
-		t.Errorf("Load(the same origins reversed) = %q, want the spec it saved", got)
+		t.Errorf("Load(the same origins reversed) = %q, want the token it saved", got)
 	}
 
 	// And the run that saved it finds its own.
 	if got := c.Load(cache.WithOrigins(three), cache.WithLog(discard())); got != envelope {
-		t.Errorf("Load(same origins) = %q, want the spec it saved", got)
+		t.Errorf("Load(same origins) = %q, want the token it saved", got)
 	}
 }
 
-// TestTheDefaultDirectoryIsUnderTheUsersCache pins where a spec lands when
+// TestTheDefaultDirectoryIsUnderTheUsersCache pins where a token lands when
 // nothing says otherwise: never the working directory, which is usually a
-// checkout, and a spec is credentials.
+// checkout, and a token is credentials.
 func TestTheDefaultDirectoryIsUnderTheUsersCache(t *testing.T) {
 	base := t.TempDir()
 	// The three variables os.UserCacheDir reads, one per platform: XDG on
@@ -393,33 +365,33 @@ func TestTheDefaultDirectoryIsUnderTheUsersCache(t *testing.T) {
 	}
 
 	o := run(t, "http://localhost:3000")
-	cache.New().Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+	cache.New().Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 
 	path := filepath.Join(want, "tunneld", o.Key()+ext)
 	if _, err := os.Stat(path); err != nil {
-		t.Fatalf("want the spec at %s: %v", path, err)
+		t.Fatalf("want the token at %s: %v", path, err)
 	}
 }
 
-// TestTheDirectoryFromTheEnvironment pins TUNNELD_CACHE_DIR: a spec lands
+// TestTheDirectoryFromTheEnvironment pins TUNNELD_CACHE_DIR: a token lands
 // directly in the directory it names, and WithDir still beats it.
 func TestTheDirectoryFromTheEnvironment(t *testing.T) {
 	moved := filepath.Join(t.TempDir(), "volume")
 	t.Setenv(v1.CacheDirEnv, moved)
 	o := run(t, "http://localhost:3000")
-	cache.New().Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+	cache.New().Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 	if _, err := os.Stat(filepath.Join(moved, o.Key()+ext)); err != nil {
-		t.Fatalf("want the spec in %s: %v", moved, err)
+		t.Fatalf("want the token in %s: %v", moved, err)
 	}
 
 	given := t.TempDir()
-	cache.New(cache.WithDir(given)).Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+	cache.New(cache.WithDir(given)).Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 	if _, err := os.Stat(filepath.Join(given, o.Key()+ext)); err != nil {
 		t.Fatalf("want WithDir's directory to beat the variable: %v", err)
 	}
 }
 
-// TestSave pins what the file holds, and that a spec is written as a
+// TestSave pins what the file holds, and that a token is written as a
 // credential rather than as ordinary data.
 func TestSave(t *testing.T) {
 	// The cache directory does not exist until the first save, so creating it
@@ -428,10 +400,10 @@ func TestSave(t *testing.T) {
 		dir := filepath.Join(t.TempDir(), "nested", "cache")
 		c, o := cache.New(cache.WithDir(dir)), run(t, "http://localhost:3000")
 
-		c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+		c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 
 		if got := c.Load(cache.WithOrigins(o), cache.WithLog(discard())); got != envelope {
-			t.Errorf("Load() = %q, want the spec written into a new directory", got)
+			t.Errorf("Load() = %q, want the token written into a new directory", got)
 		}
 	})
 
@@ -456,14 +428,14 @@ func TestSave(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chmod(unwritable, 0o700) })
 		c, o := cache.New(cache.WithDir(unwritable)), run(t, "http://localhost:3000")
 
-		c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+		c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 
 		if _, err := os.Stat(filepath.Join(unwritable, o.Key()+ext)); err == nil {
 			t.Error("wrote into a directory it could not write to")
 		}
 	})
 
-	t.Run("a spec is written as a credential", func(t *testing.T) {
+	t.Run("a token is written as a credential", func(t *testing.T) {
 		// Windows reports a fixed 0666 for every file it can write, so the
 		// mode says nothing about what was asked for.
 		if runtime.GOOS == "windows" {
@@ -471,7 +443,7 @@ func TestSave(t *testing.T) {
 		}
 		c, o, path := fixed(t, "http://localhost:3000")
 
-		c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+		c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 
 		info, err := os.Stat(path)
 		if err != nil {
@@ -484,10 +456,10 @@ func TestSave(t *testing.T) {
 
 	// Nothing to resume is not a file worth leaving behind — an empty one
 	// would read as a cache on the next run and explain nothing.
-	t.Run("no spec writes no file", func(t *testing.T) {
+	t.Run("no token writes no file", func(t *testing.T) {
 		c, o, path := fixed(t, "http://localhost:3000")
 
-		c.Save(cache.WithOrigins(o), cache.WithSpec(""), cache.WithLog(discard()))
+		c.Save(cache.WithOrigins(o), cache.WithToken(""), cache.WithLog(discard()))
 
 		if _, err := os.Stat(path); err == nil {
 			t.Error("wrote a file with nothing to put in it")
@@ -496,18 +468,18 @@ func TestSave(t *testing.T) {
 
 	// An operator's own configuration is not a cache. Capturing it would pin a
 	// choice made once into every run afterwards.
-	t.Run("only the spec and its hostname are saved", func(t *testing.T) {
+	t.Run("only the token and its hostname are saved", func(t *testing.T) {
 		t.Setenv("LIBTUNNEL_LOG", "debug")
 		c, o, path := fixed(t, "http://localhost:3000")
 
-		c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithLog(discard()))
+		c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithLog(discard()))
 
 		body, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read: %v", err)
 		}
 		if strings.Contains(string(body), "LIBTUNNEL_LOG") {
-			t.Errorf("file carries %s, want only the spec and hostname:\n%s", "LIBTUNNEL_LOG", body)
+			t.Errorf("file carries %s, want only the token and hostname:\n%s", "LIBTUNNEL_LOG", body)
 		}
 	})
 }
@@ -525,8 +497,8 @@ func TestLoad(t *testing.T) {
 		}
 	})
 
-	// A file naming no spec is not a cache, whatever else is in it.
-	t.Run("a file with no spec is nothing", func(t *testing.T) {
+	// A file naming no token is not a cache, whatever else is in it.
+	t.Run("a file with no token is nothing", func(t *testing.T) {
 		dir := t.TempDir()
 		o := run(t, "http://localhost:3000")
 		write(t, dir, o, tunnel.HostnameEnv+"='brave-otter.tunneld.domain'\n")
@@ -548,10 +520,10 @@ func TestLoad(t *testing.T) {
 }
 
 // TestSaveRecordsWhatTheRunWas pins the tracking half of the file: everything
-// the caller hands over is written beside the spec, so somebody opening a file
+// the caller hands over is written beside the token, so somebody opening a file
 // whose name is a hash can tell which run wrote it.
 //
-// Written, never read — TestLoad's cases prove Load takes the spec and nothing
+// Written, never read — TestLoad's cases prove Load takes the token and nothing
 // else, and this is what makes that safe to say: a cache that fed an
 // operator's configuration back into the next run would pin a choice made once
 // into every run afterwards.
@@ -560,8 +532,8 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 
 	// The hostname arrives the way every other tracking line does now — the
 	// run reads it off the tunnel and hands it in — so it sorts among them
-	// rather than leading with the spec.
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithTracking(map[string]string{
+	// rather than leading with the token.
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithTracking(map[string]string{
 		tunnel.HostnameEnv:           "brave-otter.tunneld.domain",
 		"PWD":                        "/work/project",
 		"TUNNELD_LOG":                "debug",
@@ -578,7 +550,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 	got := string(body)
 
 	for _, want := range []string{
-		tunnel.SpecEnv + "='" + envelope + "'",
+		tunnel.TokenEnv + "='" + envelope + "'",
 		tunnel.HostnameEnv + "='brave-otter.tunneld.domain'",
 		"PWD='/work/project'",
 		"TUNNELD_ORIGINS='http://localhost:3000'",
@@ -597,20 +569,20 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 		t.Errorf("cache file carries an unset knob:\n%s", got)
 	}
 
-	// The spec leads, because it is the only line that does anything. The rest
+	// The token leads, because it is the only line that does anything. The rest
 	// is sorted, so two files of the same run diff as the same file.
-	if !strings.HasPrefix(got, tunnel.SpecEnv+"=") {
-		t.Errorf("cache file does not open with the spec:\n%s", got)
+	if !strings.HasPrefix(got, tunnel.TokenEnv+"=") {
+		t.Errorf("cache file does not open with the token:\n%s", got)
 	}
 	tracking := strings.Split(strings.TrimSpace(got), "\n")[1:]
 	if !slices.IsSorted(tracking) {
 		t.Errorf("the tracking lines are not sorted:\n%s", strings.Join(tracking, "\n"))
 	}
 
-	// And none of it is load-bearing: the next run takes the spec and leaves
+	// And none of it is load-bearing: the next run takes the token and leaves
 	// everything else on the disk.
 	if got := c.Load(cache.WithOrigins(o), cache.WithLog(discard())); got != envelope {
-		t.Errorf("Load() = %q, want the spec and nothing else read back", got)
+		t.Errorf("Load() = %q, want the token and nothing else read back", got)
 	}
 }
 
@@ -620,7 +592,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 // key as it was.
 func TestSaveRecordsAddedOrigins(t *testing.T) {
 	c, o, path := fixed(t, "http://localhost:3000")
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithTracking(map[string]string{v1.OriginsEnv: "not what the run serves"}), cache.WithLog(discard()))
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithTracking(map[string]string{v1.OriginsEnv: "not what the run serves"}), cache.WithLog(discard()))
 	o.Append(run(t, "http://localhost:8000").All()[0])
 	c.Save()
 
@@ -636,33 +608,33 @@ func TestSaveRecordsAddedOrigins(t *testing.T) {
 }
 
 // TestSaveSurvivesAQuoteInAValue pins that a tracking line cannot cost the
-// spec. Every line is NAME='value', CMD carries whatever somebody typed, and
+// token. Every line is NAME='value', CMD carries whatever somebody typed, and
 // an argument may hold a single quote — which, unescaped, ends the value early
 // and leaves the rest of the line as garbage. viper fails the whole file on
 // that, so a malformed tracking line would take the one line that matters with
-// it and the next run would mint instead of resuming.
+// it and the next run would create instead of resuming.
 func TestSaveSurvivesAQuoteInAValue(t *testing.T) {
 	c, o, path := fixed(t, "http://localhost:3000")
 
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithTracking(map[string]string{
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithTracking(map[string]string{
 		"CMD": `tunneld http://localhost:3000/?q='x' --log-level debug`,
 	}), cache.WithLog(discard()))
 
 	if got := c.Load(cache.WithOrigins(o), cache.WithLog(discard())); got != envelope {
 		body, _ := os.ReadFile(path)
-		t.Errorf("Load() = %q, want the spec — a quoted tracking value broke the file:\n%s", got, body)
+		t.Errorf("Load() = %q, want the token — a quoted tracking value broke the file:\n%s", got, body)
 	}
 }
 
 const authValue = `Basic pw="$pbkdf2-sha256$i=600000$dHVubmVsLnBpenphL3YwMQ$UFtjhDQ2L2Fb/DQXWXQx19Nx2YTuaTLDIhGHp3Vdn24"`
 
-// mutableCache is a cache with a spec saved and the variable registered:
+// mutableCache is a cache with a token saved and the variable registered:
 // validate refuses "bad", apply records what it was given.
 func mutableCache(t *testing.T) (*cache.CacheImpl, *[]string) {
 	t.Helper()
 	c, o, _ := fixed(t, "http://localhost:3000")
 	var applied []string
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithSecret([]byte("s")),
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithSecret([]byte("s")),
 		cache.WithMutable(v1.WWWAuthenticateEnv,
 			func(v string) error {
 				if v == "bad" {
@@ -671,7 +643,7 @@ func mutableCache(t *testing.T) (*cache.CacheImpl, *[]string) {
 				return nil
 			},
 			func(v string) { applied = append(applied, v) }))
-	<-c.Spec() // the save's own spec, as the run would take it
+	<-c.Token() // the save's own token, as the run would take it
 	return c, &applied
 }
 
@@ -696,8 +668,8 @@ func granted(c *cache.CacheImpl, auth string) bool {
 	return ok && err == nil && sub == ""
 }
 
-// TestMutables pins the variable a PATCH may change beside the spec: checked
-// before anything is applied, kept apart from tracking so a respec's save
+// TestMutables pins the variable a PATCH may change beside the token: checked
+// before anything is applied, kept apart from tracking so a reopen's save
 // cannot drop it, and written as a bare line when cleared.
 func TestMutables(t *testing.T) {
 	c, applied := mutableCache(t)
@@ -713,10 +685,10 @@ func TestMutables(t *testing.T) {
 	if v, set := c.Mutable(v1.WWWAuthenticateEnv); !set || v != authValue {
 		t.Errorf("Mutable = %q, %v", v, set)
 	}
-	// A respec's save replaces tracking wholesale; the password stays.
+	// A reopen's save replaces tracking wholesale; the password stays.
 	c.Save(cache.WithTracking(map[string]string{"TUNNELD_VERSION": "x"}))
 	if !strings.Contains(c.String(), line) {
-		t.Errorf("a respec's save dropped the password:\n%s", c.String())
+		t.Errorf("a reopen's save dropped the password:\n%s", c.String())
 	}
 	if rec := call(c, "PATCH", "", v1.WWWAuthenticateEnv+"=bad"); rec.Code != 400 || len(*applied) != 1 {
 		t.Errorf("bad value = %d, applied %q; want 400 and nothing applied", rec.Code, *applied)
@@ -730,17 +702,17 @@ func TestMutables(t *testing.T) {
 	if v, set := c.Mutable(v1.WWWAuthenticateEnv); !set || v != "" {
 		t.Errorf("after clear Mutable = %q, %v; want set and empty", v, set)
 	}
-	// A spec plus the variable while the spec slot is full: 429, nothing applied.
-	c.Save(cache.WithSpec(envelope)) // fills the slot again
+	// A token plus the variable while the token slot is full: 429, nothing applied.
+	c.Save(cache.WithToken(envelope)) // fills the slot again
 	before := len(*applied)
-	if rec := call(c, "PATCH", "", "LIBTUNNEL_SPEC='"+envelope+"'\n"+line); rec.Code != 429 || len(*applied) != before {
+	if rec := call(c, "PATCH", "", "TUNNELD_TOKEN='"+envelope+"'\n"+line); rec.Code != 429 || len(*applied) != before {
 		t.Errorf("busy = %d, applied %d; want 429, none", rec.Code, len(*applied)-before)
 	}
 }
 
 func TestMutableUnregisteredIsRefused(t *testing.T) {
 	c, o, _ := fixed(t, "http://localhost:3000")
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithSecret([]byte("s")))
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithSecret([]byte("s")))
 	if rec := call(c, "PATCH", "", v1.WWWAuthenticateEnv+"='"+authValue+"'"); rec.Code != 400 {
 		t.Errorf("a variable nobody applies = %d, want 400 rather than a claim of protection", rec.Code)
 	}
@@ -759,7 +731,7 @@ func TestLoadReadsMutables(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			o := run(t, "http://localhost:3000")
-			write(t, dir, o, "LIBTUNNEL_SPEC='"+envelope+"'\n"+tc.line)
+			write(t, dir, o, "TUNNELD_TOKEN='"+envelope+"'\n"+tc.line)
 			c := cache.New(cache.WithDir(dir))
 			c.Load(cache.WithOrigins(o))
 			if v, set := c.Mutable(v1.WWWAuthenticateEnv); v != tc.want || set != tc.wantSet {
@@ -771,7 +743,7 @@ func TestLoadReadsMutables(t *testing.T) {
 
 // TestGrants pins the single-use grants a GET issues for the owner's browser:
 // looked up without being used, used up by an applied PATCH, never for the
-// spec, forgotten oldest-first past 32 and all at once on a new secret.
+// token, forgotten oldest-first past 32 and all at once on a new secret.
 func TestGrants(t *testing.T) {
 	c, _ := mutableCache(t)
 	line := v1.WWWAuthenticateEnv + "='" + authValue + "'"
@@ -787,8 +759,8 @@ func TestGrants(t *testing.T) {
 	if !granted(c, "bearer "+grant) || granted(c, "token "+grant) || granted(c, "Bearer") {
 		t.Error("the grant read under another spelling of the scheme")
 	}
-	if rec := call(c, "PATCH", "Bearer "+grant, "LIBTUNNEL_SPEC='x'"); rec.Code != 403 {
-		t.Errorf("a grant naming LIBTUNNEL_SPEC = %d, want 403", rec.Code)
+	if rec := call(c, "PATCH", "Bearer "+grant, "TUNNELD_TOKEN='x'"); rec.Code != 403 {
+		t.Errorf("a grant naming TUNNELD_TOKEN = %d, want 403", rec.Code)
 	}
 	if rec := call(c, "PATCH", "Bearer "+grant, v1.WWWAuthenticateEnv+"=bad"); rec.Code != 400 || !granted(c, "Bearer "+grant) {
 		t.Errorf("a refused value = %d, grant live %v; want 400 and the grant kept", rec.Code, granted(c, "Bearer "+grant))
@@ -864,10 +836,10 @@ func (refuser) Unauthorized(w http.ResponseWriter, _ *http.Request) {
 }
 
 // TestConcurrentPatches pins all-or-nothing under contention: two PATCHes
-// each carrying a spec and the variable leave one applied and one refused.
+// each carrying a token and the variable leave one applied and one refused.
 func TestConcurrentPatches(t *testing.T) {
 	c, applied := mutableCache(t)
-	body := "LIBTUNNEL_SPEC='" + envelope + "-2'\n" + v1.WWWAuthenticateEnv + "='" + authValue + "'"
+	body := "TUNNELD_TOKEN='" + envelope + "-2'\n" + v1.WWWAuthenticateEnv + "='" + authValue + "'"
 	var wg sync.WaitGroup
 	codes := make([]int, 2)
 	for i := range 2 {
@@ -881,40 +853,40 @@ func TestConcurrentPatches(t *testing.T) {
 	}
 }
 
-// TestASpecBeingAppliedRefusesAnother pins a spec PATCHed while the run is
-// still applying the last one: taken off Spec but not yet saved (a respec
-// minting it). It is refused with a 429 rather than answered 200 and then
-// replaced by the save's echo; the save that settles the spec, WithSpec or
-// WithSavedSpec, opens the way again. A PATCH without a spec still lands.
-func TestASpecBeingAppliedRefusesAnother(t *testing.T) {
+// TestATokenBeingAppliedRefusesAnother pins a token PATCHed while the run is
+// still applying the last one: taken off Token but not yet saved (a reopen
+// creating it). It is refused with a 429 rather than answered 200 and then
+// replaced by the save's echo; the save that settles the token, WithToken or
+// WithSavedToken, opens the way again. A PATCH without a token still lands.
+func TestATokenBeingAppliedRefusesAnother(t *testing.T) {
 	c, applied := mutableCache(t)
 	select {
-	case <-c.Spec(): // the save's own echo
+	case <-c.Token(): // the save's own echo
 	default:
 	}
-	spec := func(n string) int {
-		return call(c, "PATCH", "", "LIBTUNNEL_SPEC='"+envelope+"-"+n+"'").Code
+	token := func(n string) int {
+		return call(c, "PATCH", "", "TUNNELD_TOKEN='"+envelope+"-"+n+"'").Code
 	}
-	if code := spec("2"); code != 200 {
-		t.Fatalf("first spec PATCH = %d, want 200", code)
+	if code := token("2"); code != 200 {
+		t.Fatalf("first token PATCH = %d, want 200", code)
 	}
-	<-c.Spec() // the run takes it and starts a respec
-	rec := call(c, "PATCH", "", "LIBTUNNEL_SPEC='"+envelope+"-3'")
+	<-c.Token() // the run takes it and starts a reopen
+	rec := call(c, "PATCH", "", "TUNNELD_TOKEN='"+envelope+"-3'")
 	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
-		t.Errorf("a spec PATCH mid-respec = %d, Retry-After %q; want 429 with one", rec.Code, rec.Header().Get("Retry-After"))
+		t.Errorf("a token PATCH mid-reopen = %d, Retry-After %q; want 429 with one", rec.Code, rec.Header().Get("Retry-After"))
 	}
 	if rec := call(c, "PATCH", "", v1.WWWAuthenticateEnv+"='"+authValue+"'"); rec.Code != 200 || len(*applied) != 1 {
-		t.Errorf("a password PATCH mid-respec = %d, applied %d; want 200, one", rec.Code, len(*applied))
+		t.Errorf("a password PATCH mid-reopen = %d, applied %d; want 200, one", rec.Code, len(*applied))
 	}
-	c.Save(cache.WithSpec(envelope + "-2"))
-	<-c.Spec() // the echo
-	if code := spec("3"); code != 200 {
-		t.Errorf("a spec PATCH after the respec saved = %d, want 200", code)
+	c.Save(cache.WithToken(envelope + "-2"))
+	<-c.Token() // the echo
+	if code := token("3"); code != 200 {
+		t.Errorf("a token PATCH after the reopen saved = %d, want 200", code)
 	}
-	<-c.Spec() // taken as messages-only
-	c.Save(cache.WithSavedSpec(envelope + "-3"))
-	if code := spec("4"); code != 200 {
-		t.Errorf("a spec PATCH after a messages-only save = %d, want 200", code)
+	<-c.Token() // taken as messages-only
+	c.Save(cache.WithSavedToken(envelope + "-3"))
+	if code := token("4"); code != 200 {
+		t.Errorf("a token PATCH after a messages-only save = %d, want 200", code)
 	}
 }
 
@@ -923,7 +895,7 @@ func TestASpecBeingAppliedRefusesAnother(t *testing.T) {
 func TestInMemoryCache(t *testing.T) {
 	c := cache.New(cache.WithDir(""))
 	o := run(t, "http://localhost:3000")
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithSecret([]byte("s")),
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithSecret([]byte("s")),
 		cache.WithMutable(v1.WWWAuthenticateEnv, func(string) error { return nil }, func(string) {}))
 	if rec := call(c, "PATCH", "", v1.WWWAuthenticateEnv+"='"+authValue+"'"); rec.Code != 200 {
 		t.Errorf("in-memory PATCH = %d", rec.Code)
@@ -938,7 +910,7 @@ func TestInMemoryCache(t *testing.T) {
 
 // TestETag pins the read-then-write guard a provider's sync relies on: GET
 // names the file, a PATCH naming another one is a 412 that applies nothing,
-// so a sync that lost a race with a respec cannot send the old credential
+// so a sync that lost a race with a reopen cannot send the old credential
 // back.
 func TestETag(t *testing.T) {
 	c, applied := mutableCache(t)
@@ -1005,9 +977,9 @@ func TestIfMatchForms(t *testing.T) {
 // edge would weaken the ETag).
 func TestServedFileHidesThePassword(t *testing.T) {
 	c, o, path := fixed(t, "http://localhost:3000")
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithSecret([]byte("s")),
+	c.Save(cache.WithOrigins(o), cache.WithToken(envelope), cache.WithSecret([]byte("s")),
 		cache.WithMutable(v1.WWWAuthenticateEnv, func(string) error { return nil }, func(string) {}))
-	<-c.Spec()
+	<-c.Token()
 	line := v1.WWWAuthenticateEnv + "='" + authValue + "'"
 	patch := call(c, "PATCH", "", line)
 	if patch.Code != 200 || strings.Contains(patch.Body.String(), "UFtjhDQ2") {

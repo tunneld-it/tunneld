@@ -56,7 +56,7 @@ func (*TargetsImpl) Provider() v1.Provider { return v1.DockerProvider }
 // it.
 //
 // Everything that can fail about a container origin fails here, before the
-// tunnel is minted. A public hostname that answers only errors is a far worse
+// tunnel is created. A public hostname that answers only errors is a far worse
 // way to learn that a name is misspelled, and by the time the tunnel is up the
 // operator has already been handed a URL to share.
 //

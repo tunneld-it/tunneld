@@ -333,20 +333,6 @@ func TestCallback(t *testing.T) {
 			t.Errorf("assertion iss %q sub %q aud %v; want the client twice and the issuer", c.Issuer, c.Subject, c.Audience)
 		}
 	})
-	t.Run("the owner, though not listed, signs in", func(t *testing.T) {
-		o := fakeOidc()
-		o.sub, o.username = "github:9", "owner"
-		a := owned(ssoAuth(t, o), "github:9")
-		_, f, cookie := started(t, a, "/_tunneld/login?next=/app")
-		o.verifier, o.nonce = f.Verifier, f.Nonce
-		req := at("GET", "/_tunneld/callback?"+url.Values{"code": {"c0de"}, "state": {f.State}, "iss": {fakeIssuer}}.Encode())
-		req.AddCookie(cookie)
-		rec := httptest.NewRecorder()
-		muxOf(a).ServeHTTP(rec, req)
-		if rec.Code != 303 || rec.Header().Get("Location") != "/app" || authCookie(rec) == nil {
-			t.Errorf("%d to %q, cookie %v; want 303 /app with the auth cookie", rec.Code, rec.Header().Get("Location"), authCookie(rec))
-		}
-	})
 	t.Run("not listed: a 403 naming who", func(t *testing.T) {
 		o := fakeOidc()
 		o.sub, o.username = "github:9", "mallory"

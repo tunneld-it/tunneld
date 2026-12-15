@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,21 +119,13 @@ func TestHookEnviron(t *testing.T) {
 		t.Errorf("a program tunneld starts sees %s, want it kept from it", v1.HooksAddrEnv)
 	}
 
-	// The record a run payload set, hidden from every other program, reaches
-	// a script; another payload name stays hidden from it too.
-	t.Setenv("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "rec-1")
-	t.Setenv("LIBTUNNEL__TEST_OTHER", "x")
-	envutil.Hide("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "LIBTUNNEL__TEST_OTHER")
+	// A name a run payload set, hidden from every other program, stays
+	// hidden from a script too.
+	t.Setenv("TUNNELD_TEST_OTHER", "x")
+	envutil.Hide("TUNNELD_TEST_OTHER")
 	env, _ = hookEnviron("run", nil)
-	script := strings.Join(env, "\n")
-	if !strings.Contains(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID=rec-1") || strings.Contains(script, "LIBTUNNEL__TEST_OTHER=") {
-		t.Errorf("a script's environment = %q, want the record and not the other payload name", script)
-	}
-	if strings.Count(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID=") != 1 {
-		t.Errorf("the record appears %d times, want once", strings.Count(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID="))
-	}
-	if strings.Contains(strings.Join(envutil.Environ(), "\n"), "LIBTUNNEL__CLOUDFLARE_RECORD_ID=") {
-		t.Error("a program tunneld starts sees the record, want it kept from it")
+	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TUNNELD_TEST_OTHER=") }) {
+		t.Error("a script's environment carries TUNNELD_TEST_OTHER, want it hidden")
 	}
 }
 
@@ -735,8 +728,8 @@ func TestRunEnv(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"microvmId": "mvm-1", "runHookPayload": payload})
 		return string(b)
 	}
-	const payload = `{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc","TUNNELD_X":"t","APP":"x"},"secrets":{"TOKEN":"s"}}`
-	want := map[string]string{"LIBTUNNEL__CLOUDFLARE_RECORD_ID": "abc", "TUNNELD_X": "t", "APP": "x"}
+	const payload = `{"env":{"LIBTUNNEL__TEST_PAYLOAD":"abc","TUNNELD_X":"t","APP":"x"},"secrets":{"TOKEN":"s"}}`
+	want := map[string]string{"LIBTUNNEL__TEST_PAYLOAD": "abc", "TUNNELD_X": "t", "APP": "x"}
 	for name, tc := range map[string]struct {
 		body string
 		want map[string]string
@@ -783,7 +776,7 @@ func TestRunEnv(t *testing.T) {
 	// and run still answers 200; a usable one says nothing.
 	var logged lockedBuffer
 	s = serve(t, WithHooksDir(t.TempDir()), WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
-	if code, _ := post(t, s, "run", envelope(`{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"SENTINEL-VALUE"}}`)); code != 200 {
+	if code, _ := post(t, s, "run", envelope(`{"env":{"LIBTUNNEL__TEST_PAYLOAD":"SENTINEL-VALUE"}}`)); code != 200 {
 		t.Errorf("run with an unusable payload = %d, want 200", code)
 	}
 	if got := logged.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "runHookPayload is not base64") || strings.Contains(got, "SENTINEL") {

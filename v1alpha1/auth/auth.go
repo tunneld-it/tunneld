@@ -139,7 +139,6 @@ type state struct {
 // a tunnel serves.
 type AuthImpl struct {
 	secret func() []byte
-	owner  func() string
 	server func() string
 	log    v1.Logger
 	now    func() time.Time
@@ -152,7 +151,6 @@ type AuthImpl struct {
 func New(opts ...Option) *AuthImpl {
 	a := &AuthImpl{
 		secret: func() []byte { return nil },
-		owner:  func() string { return "" },
 		server: func() string { return "https://" + v1.DefaultProvider + "/" },
 		log:    slog.New(slog.DiscardHandler),
 		now:    time.Now,
@@ -195,24 +193,11 @@ func WithOidc(o oidc.Oidc) Option {
 }
 
 // WithSecret is where the tunnel secret is read from, on every request: it
-// exists only once the tunnel is up and changes on every respec.
+// exists only once the tunnel is up and changes on every reopen.
 func WithSecret(secret func() []byte) Option {
 	return func(a *AuthImpl) {
 		if secret != nil {
 			a.secret = secret
-		}
-	}
-}
-
-// WithOwner is where the tunnel's owner is read from, on every request: who
-// its mint named ("github:<id>"), "" for nobody, which changes with every
-// new tunnel. The owner counts as listed: their token opens the MCP server
-// on any tunnel, and the gate on one set to Single Sign-On. Nil keeps the
-// one it has.
-func WithOwner(owner func() string) Option {
-	return func(a *AuthImpl) {
-		if owner != nil {
-			a.owner = owner
 		}
 	}
 }
@@ -263,7 +248,7 @@ func (a *AuthImpl) Set(value string) error {
 // Value is the challenge as last Set, private params and all.
 func (a *AuthImpl) Value() string { return a.state.Load().value }
 
-// Header is the gate as a mint request and the control path carry it:
+// Header is the gate as a create request and the control path carry it:
 // X-Tunneld-Authenticate, each challenge in public form, its realm as stored,
 // comma-joined as one field value (RFC 9110 §11.6.1); empty when public.
 // Never the value as stored: that is Value's.
@@ -289,8 +274,7 @@ func (s *state) verifyAny(password string) bool {
 // Handler stands in front of next, which is everything a visitor reaches
 // (the router keeps its control path outside it). A visitor's own
 // X-Tunneld-Sub is removed first, always. Then, in order: nothing set
-// passes; the RFC 9728 metadata passes; a valid cookie passes; a token this
-// tunnel minted for its owner passes, whatever the protection; with a Bearer
+// passes; the RFC 9728 metadata passes; a valid cookie passes; with a Bearer
 // challenge, a Bearer credential is judged and passes or is refused by what
 // went wrong; with a Basic one, Basic that verifies passes and gets the
 // cookie; anything else is a 303 to the login page for a browser page load,
@@ -319,32 +303,7 @@ func (a *AuthImpl) Handler(next http.Handler) http.Handler {
 			// origin; an origin's own Basic or Bearer credential still does.
 			_, pw, basic := r.BasicAuth()
 			consumed := basic && s.basic && a.guard.matches(r.Context(), key, s.value, pw, s.verifyAny)
-			_, own := a.ownToken(r)
-			a.pass(w, r, next, consumed || own, sub)
-			return
-		}
-		// The tunnel's own tokens, on any protected tunnel:
-		// checked with the key the secret derives, so a reset ends them.
-		if token, sent := bearerToken(r); sent && selfIssued(token, r.Host) {
-			// No secret yet is no key yet: the run is starting, so a retry.
-			if len(a.secret()) == 0 {
-				refuse(w, http.StatusServiceUnavailable, "Retry-After", "2")
-				return
-			}
-			if access, ok := a.ownToken(r); ok {
-				if !access.opens() {
-					InsufficientScope(w, r, Scope(v1.HttpScheme))
-					return
-				}
-				// X-Tunneld-Sub is Single Sign-On's alone.
-				sub := ""
-				if s.bearer {
-					sub = a.owner()
-				}
-				a.pass(w, r.WithContext(WithAccess(r.Context(), access)), next, true, sub)
-				return
-			}
-			unauthorized(w, s.challenge(r.Host, "invalid_token"))
+			a.pass(w, r, next, consumed, sub)
 			return
 		}
 		if _, sent := bearerToken(r); sent && s.bearer {
@@ -440,10 +399,9 @@ func bearerToken(r *http.Request) (string, bool) {
 }
 
 // Bearer is the subject behind r's access token when the value holds a
-// Bearer challenge, the mint named an owner, or the tunnel is unowned and
-// asks nothing of visitors; the provider says the token is its own for
-// resource (RFC 9068 §4); and its sub is listed or the owner, which an
-// unowned public tunnel does not ask: anyone with its hostname reaches its
+// Bearer challenge, or the tunnel is unowned and asks nothing of visitors;
+// the provider says the token is its own for resource (RFC 9068 §4); and its
+// sub is listed, which an unowned public tunnel does not ask: anyone with its hostname reaches its
 // terminals in a browser already. ok
 // is false otherwise: with err nil when there was no token to ask about
 // (neither, or no Bearer credential), and ErrInvalidToken, ErrNotListed (sub
@@ -466,21 +424,15 @@ func (a *AuthImpl) Bearer(r *http.Request, resource string) (access Access, ok b
 }
 
 // byToken is whether a provider token can open anything here: the value
-// holds a Bearer challenge, the mint named an owner, or the tunnel is
-// unowned and public.
-func (a *AuthImpl) byToken(s *state) bool { return s.bearer || a.owner() != "" || a.unowned(s) }
+// holds a Bearer challenge, or the tunnel is unowned and public.
+func (a *AuthImpl) byToken(s *state) bool { return s.bearer || a.unowned(s) }
 
-// unowned is a tunnel no mint named an owner for that asks nothing of
-// visitors: anyone signed in at the provider may use its MCP server.
-func (a *AuthImpl) unowned(s *state) bool { return len(s.challenges) == 0 && a.owner() == "" }
+// unowned is a tunnel that asks nothing of visitors: anyone signed in at the
+// provider may use its MCP server.
+func (a *AuthImpl) unowned(s *state) bool { return len(s.challenges) == 0 }
 
-// listed is who may sign in: the value's sub, and the owner the mint named.
-func (a *AuthImpl) listed(s *state) []string {
-	if owner := a.owner(); owner != "" {
-		return append(slices.Clip(s.subs), owner)
-	}
-	return s.subs
-}
+// listed is who may sign in: the value's sub.
+func (a *AuthImpl) listed(s *state) []string { return s.subs }
 
 // maxAuthCookies is how many auth cookies a request gets tried: each is an
 // HMAC, and a request may carry thousands.
@@ -506,8 +458,8 @@ func (a *AuthImpl) cookied(r *http.Request, key []byte, s *state) (sub string, o
 // auth's credential is what let it through, and naming sub, when Single
 // Sign-On let it in: the origin never sees the password or the token, and
 // Chrome sends cached Basic to sibling paths unprompted. The edge is told not
-// to keep what it passes: its cache key ignores cookies, so an asset the
-// owner loaded would otherwise be a HIT for a visitor who never logged in.
+// to keep what it passes: its cache key ignores cookies, so an asset one
+// visitor loaded would otherwise be a HIT for a visitor who never logged in.
 func (a *AuthImpl) pass(w http.ResponseWriter, r *http.Request, next http.Handler, consumed bool, sub string) {
 	r = r.Clone(r.Context())
 	var kept []string
@@ -571,8 +523,8 @@ const MCPMetadataPath = MetadataPath + v1.ControlPath + "mcp"
 // ControlPath's and a lost grant's: RFC 9110 has every 401 carry a challenge,
 // and this one is RFC 9728's, a Bearer naming this tunnel's resource
 // metadata (the MCP server's own, for it, where a token can open it: a
-// tunnel set to Single Sign-On, or one whose mint named an owner), which
-// names the provider as the
+// tunnel set to Single Sign-On, or one with no protection), which names the
+// provider as the
 // authorization server; with error="invalid_token" when a Bearer credential
 // was sent (RFC 6750 §3.1). Password or not: the password opens the origins,
 // never the ControlPath.
@@ -704,15 +656,14 @@ func safeNext(next string) string {
 	return (&url.URL{Path: clean, RawQuery: u.RawQuery}).String()
 }
 
-// Handlers is the login page, logout, the sign-in's client document and
-// callback, and the token exchange, under the router's control path.
+// Handlers is the login page, logout, and the sign-in's client document and
+// callback, under the router's control path.
 func (a *AuthImpl) Handlers(path string) map[string]func(http.ResponseWriter, *http.Request) {
 	return map[string]func(http.ResponseWriter, *http.Request){
 		path + "login":       a.login,
 		path + "logout":      a.logout,
 		path + "client.json": a.client,
 		path + "callback":    a.callback,
-		path + "token":       a.token,
 	}
 }
 

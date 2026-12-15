@@ -8,7 +8,7 @@
 // or the edge disowning the hostname, all of which are logged and all of which
 // explain what they are looking at.
 //
-// The file keeps the whole run, <key>.log beside its cached spec, from the
+// The file keeps the whole run, <key>.log beside its cached token, from the
 // moment the run knows its key — and what came before that too, held in a
 // buffer until then. Appended to, one separator line per run, so a restart
 // keeps the tail of the run it replaced. It is this package's alone: the npm

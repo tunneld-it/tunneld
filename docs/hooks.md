@@ -35,17 +35,17 @@ nothing is opened.
 > [!WARNING]
 > **Set, the tunnel waits for the provider's `run` hook.** No `run` hook, no
 > tunnel. A microVM image is built from a snapshot of the running process, so
-> whatever tunneld had minted by then, every microVM run from the image would
+> whatever tunneld had created by then, every microVM run from the image would
 > share. With `TUNNELD_HOOKS_ADDR` set:
 > - **At once:** the origins are attached, the router and MCP are served,
 >   and then the hooks listener opens, so `ready` and `validate` are
 >   answered while the image builds, with everything but the tunnel up.
-> - **On `run`:** the tunnel is minted, once per microVM.
+> - **On `run`:** the tunnel is created, once per microVM.
 >
-> A run stopped before `run` comes ends quietly, having minted nothing.
+> A run stopped before `run` comes ends quietly, having created nothing.
 >
 > **Don't build an image with a populated `TUNNELD_CACHE_DIR`.** The cached
-> spec is read while the image builds, so every microVM from it would resume
+> token is read while the image builds, so every microVM from it would resume
 > the same hostname and secret. A fresh image has no cache, and each microVM
 > saves its own once its tunnel is up.
 
@@ -133,13 +133,13 @@ working directory.
 
 The router's listener, the one the tunnel reaches, serves `HooksService` at
 the same `/_tunneld/tunneld.hooks.v1.HooksService/<Method>`, for the provider
-holding the tunnel's spec. It needs `Authorization: token <secret>`, the
+holding the tunnel's token. It needs `Authorization: token <secret>`, the
 tunnel's secret base64-encoded, the same token `/_tunneld/mcp` takes; a
 request without it is refused with a 401, Connect's `unauthenticated`. The
 lifecycle hooks are never on it.
 
-The tunnel sends this path to the router over HTTP/2 without TLS, and every
-other request over HTTP/1.1, so `Exec`'s two-way stream crosses it, for a
+The tunnel sends this path to the router's loopback TLS listener over HTTP/2,
+and every other request over HTTP/1.1, so `Exec`'s two-way stream crosses it, for a
 caller whose client streams both ways over HTTP/2. A caller that can't stream
 its request, fetch for one, runs a command with `Run`; `Output`, `ReadFile`,
 `WriteFile` and `MkDir` are one request each:
@@ -190,7 +190,7 @@ the executables in `/etc/tunneld/hooks.d/`, in name order, each as
 `<file> <hook>`. What a hook does is the image's to say: flush an app before
 a snapshot, drain it before termination, check that it's up while the image
 builds. tunneld's own part is the `run` hook, which starts its tunnel (see
-above) before that hook's scripts run, so the mint and the scripts go on
+above) before that hook's scripts run, so the create request and the scripts go on
 together. On every other hook it runs the scripts and answers for them.
 
 **`run` starts the tunnel, then runs its scripts,** and answers once they're
@@ -217,14 +217,12 @@ And:
 **The `run` payload can hand tunneld environment.** The string a microVM is
 run with (`run-microvm --run-hook-payload`) arrives in `run`'s body. tunneld
 reads it as the base64 of JSON with an `env` object of names to string
-values, and sets each name in its own environment before the first mint. The
-mint reads them, so a value known only once a microVM runs
-(`LIBTUNNEL__CLOUDFLARE_RECORD_ID`, the record its hostname is resumed by) is
-in the first mint rather than in a second that replaces it, and the image
-never changes:
+values, and sets each name in its own environment before the first create
+request, so a value known only once a microVM runs reaches tunneld and the
+hook's scripts, and the image never changes:
 
 ```sh
-payload=$(printf '%s' '{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc123"}}' | base64)
+payload=$(printf '%s' '{"env":{"APP_MODE":"demo"}}' | base64)
 aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payload"
 ```
 
@@ -236,19 +234,14 @@ aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payl
 - **Every name in `env`** is set, as it is, before the `run` hook's scripts
   start, so they see it. Other keys in the JSON are left alone.
 - **Names starting `LIBTUNNEL_` or `TUNNELD_`** are tunneld's own: they're
-  kept from the programs it starts (origins, `Exec`, hooks.d scripts), but for
-  `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, which hooks.d scripts see. Any other name
-  in `env` reaches them.
-- **`TUNNELD_RECORD_ID` in `env`** short-circuits as it does at startup
-  ([reference](./reference.md#environment)): the first mint is by that
-  record (`LIBTUNNEL__CLOUDFLARE_RECORD_ID`), with no cached spec as a hint
-  and no wait for DNS, and the tunnel is up at its first edge connection.
+  kept from the programs it starts (origins, `Exec`, hooks.d scripts). Any
+  other name in `env` reaches them.
 - **Only the first `run` counts.** A second one's `env` is ignored, since the
   tunnel already exists.
 - **A payload that won't decode, isn't such JSON, or has no `env`,** sets
   nothing, and `run` answers as it would without one. Plain JSON, not
   base64, sets nothing either. tunneld's log warns which it was (never what
-  the payload held), since the first mint then goes without it. An empty
+  the payload held), since the first create request then goes without it. An empty
   body warns of nothing.
 - **hooks.d scripts get the whole payload** as `TUNNELD_HOOK_RUN_HOOK_PAYLOAD`
   (still base64, as sent) and in the body on stdin.
@@ -328,26 +321,19 @@ its `#!` line says what runs it. Each script gets:
     `run-microvm --run-hook-payload`. A field that isn't a string sets
     nothing, and one over 64 KiB arrives on stdin only, since Linux takes no
     longer string in an environment; tunneld's log warns which;
-  - `TUNNELD_HOOKS_ADDR`, so a script can reach the hooks' listener, and
-    `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, the tunnel's record, the `run`
-    payload's included. No other program tunneld starts sees either. The
-    record ID finds the tunnel: whoever holds it can resume it, so a script
-    shouldn't log it where others can read it.
+  - `TUNNELD_HOOKS_ADDR`, so a script can reach the hooks' listener. No
+    other program tunneld starts sees it.
 
   What else it has:
-  - **Kept from it:** the tunnel's password (`TUNNELD_WWW_AUTHENTICATE`), the
-    mint credential (`LIBTUNNEL_TOKEN`) and the tunnel's spec
-    (`LIBTUNNEL_SPEC`), and any other `LIBTUNNEL_` or `TUNNELD_` name the
-    `run` payload set.
+  - **Kept from it:** the tunnel's password (`TUNNELD_WWW_AUTHENTICATE`) and
+    the tunnel's token (`TUNNELD_TOKEN`), and any other `LIBTUNNEL_` or
+    `TUNNELD_` name the `run` payload set.
   - **The image's environment** as it is, `TUNNELD_*` and `LIBTUNNEL_*`
     included, and the `run` payload's other names, from `run`'s scripts on.
-  - **Set by tunneld:** `LIBTUNNEL__CLOUDFLARE_PROVIDER` (`TUNNELD_PROVIDER`'s
-    value) and `TUNNELD_ENV` (the run's spec file, when it keeps one) from the
-    start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, or a
-    `run` payload's, from `run`'s scripts on) and `LIBTUNNEL_HOSTNAME` (the
-    hostname). `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING`, which tunneld's
-    tunnel sets for itself, reaches a script only when tunneld was started
-    with it.
+  - **Set by tunneld:** `TUNNELD_ENV` (the run's cache file, when it keeps
+    one) from the start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, or a
+    `run` payload's, from `run`'s scripts on) and `TUNNELD_HOSTNAME` (the
+    hostname).
 - **`/` as its working directory.**
 - **the body on stdin,** whole, a copy for each script: `run`'s JSON, empty
   for the hooks that have none. A body over 1 MiB is a 413, and one still

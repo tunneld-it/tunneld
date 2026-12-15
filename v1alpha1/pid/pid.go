@@ -1,6 +1,6 @@
 // Package pid is how a run is found and handed back from outside it.
 //
-// Two things. A run registers itself as <key>.pid beside its cached spec, a
+// Two things. A run registers itself as <key>.pid beside its cached token, a
 // file it holds open and locked for as long as it runs, which is what -l and
 // -k (Runs, Stop) find every run by. And a run -d detached tells it, once its
 // addresses are out, that it can hand the console back: it moves its stdout and stderr off the caller's — to the run's log
@@ -159,7 +159,7 @@ func (p *PidImpl) file(origins v1.Origins, ext string) string {
 // same directory, origins and arguments, so the same key — finds the lock
 // taken and is refused with an ExitError of v1.RunningCode wrapping
 // v1.ErrRunning, naming the pid it read, before it
-// mints anything: two of them would answer on one hostname, and one could end
+// creates anything: two of them would answer on one hostname, and one could end
 // and take the registration of the other with it. The lock is released by the
 // kernel as the file is closed, however that happens, so a run that died
 // leaves nothing to refuse the next. The file is opened without truncating and

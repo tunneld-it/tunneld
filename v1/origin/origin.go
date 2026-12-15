@@ -36,7 +36,7 @@ const (
 	// ExecScheme is also what a bare argument becomes when this machine can
 	// run it. A word that names a command on $PATH is rewritten while origins
 	// are settled, so `tunneld htop` says what somebody meant rather than
-	// becoming http://htop — a hostname that resolves nowhere, minted and
+	// becoming http://htop — a hostname that resolves nowhere, created and
 	// published before anyone finds out. The check is the host's own PATH
 	// lookup, so the same argument is a program on one machine and a hostname
 	// on another; that is the cost of the shorthand, and the reason an
@@ -132,7 +132,7 @@ func (o Origin) URL() *url.URL {
 // The arguments ride the origin as a query because that is how they travel —
 // argv, the environment and a seed all spell them the same way — but a query
 // is a carrier, not a label. What the map says a tunnel reaches is the
-// program; how it was started is in the cache file beside the spec, and in
+// program; how it was started is in the cache file beside the token, and in
 // the key that names the file. An http origin's query is part of its address
 // and stays.
 func (o Origin) Label() string {

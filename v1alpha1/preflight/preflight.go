@@ -1,14 +1,13 @@
 // Package preflight checks every network path a tunnel depends on, all at
-// once, and reports which route a run would take and the first thing in its
-// way. It mints nothing and opens no tunnel: every check is a lookup, a
-// request that changes nothing, or a handshake closed as soon as it
-// completes.
+// once, and reports whether a run gets through and the first thing in its
+// way. It creates nothing and opens no tunnel: every check is a lookup, or a
+// request the provider refuses or answers without changing anything.
 package preflight
 
 import (
-	"bufio"
 	"cmp"
 	"context"
+	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/base64"
@@ -22,22 +21,17 @@ import (
 	"os"
 	"regexp"
 	"runtime"
-	"slices"
 	"strings"
 	"time"
 
-	"github.com/cloudflare/cloudflared/connection"
-	"github.com/cnuss/libtunnel/v1alpha1/cloudflare/probe"
-	"github.com/cnuss/libtunnel/v1alpha1/cloudflare/trust"
+	"github.com/tunnel-pizza/tunneld/v1alpha1/util/trustutil"
 	"golang.org/x/net/http/httpproxy"
-	"golang.org/x/net/websocket"
 )
 
 // Route is how a run would reach the edge.
 type Route string
 
 const (
-	RouteHTTP2 Route = "direct HTTP/2"
 	RouteRelay Route = "relay"
 	RouteNone  Route = "none"
 )
@@ -71,18 +65,18 @@ type Report struct {
 	Checks     []Check `json:"checks"`
 }
 
-// mintSteps are the checks a run's mint stands on, in the order it takes
+// createSteps are the checks a run's create stands on, in the order it takes
 // them: the first of them failing is what is in its way.
-var mintSteps = []string{"GET", "POST", "address check"}
+var createSteps = []string{"GET", "POST", "sign-in"}
 
 // Failed names what stops a run when the route is RouteNone, or is empty
-// when a route works: the mint's first step in the way, otherwise every
-// route to the edge, since a run tries each.
+// when it works: the create request's first step in the way, otherwise the
+// relay.
 func (r Report) Failed() []string {
 	if r.Route != RouteNone {
 		return nil
 	}
-	for _, step := range mintSteps {
+	for _, step := range createSteps {
 		for _, c := range r.Checks {
 			if c.Name == step && !c.OK {
 				return []string{phrase(c)}
@@ -91,32 +85,20 @@ func (r Report) Failed() []string {
 	}
 	var routes []string
 	for _, c := range r.Checks {
-		if !c.OK && (c.Name == "HTTP/2" || c.Name == "relay") {
+		if !c.OK && c.Name == "relay" {
 			routes = append(routes, phrase(c))
 		}
 	}
 	return routes
 }
 
-// edgeName is the name every edge region's address is found under; the SRV
-// record names the same hosts.
-const edgeName = "region1.v2.argotunnel.com"
-
-// edgeRanges are the addresses the edge answers on, for a hint naming what a
-// firewall has to let through.
-const edgeRanges = "198.41.192.0/24 and 198.41.200.0/24"
-
 // Preflight is the checks for one provider. Every network call is a field, so
 // a test can point it at local servers.
 type Preflight struct {
 	provider string
-	bridges  []string
 	rootCAs  *x509.CertPool
-	http2    *tls.Config
 
 	lookupHost   func(ctx context.Context, host string) ([]string, error)
-	lookupSRV    func(ctx context.Context) ([]*net.SRV, error)
-	doh          func(ctx context.Context, host string) ([]string, error)
 	proxy        func(scheme, target string) *url.URL
 	getenv       func(string) string
 	portalProbes []portalProbe
@@ -134,26 +116,16 @@ type Preflight struct {
 	npmPackage  string
 }
 
-// New is the checks a run against provider depends on, with the trust set,
-// edge TLS and bridges a run uses. version names the release the download
-// checks ask for: one that is not a release tag asks for the latest.
+// New is the checks a run against provider depends on, with the trust set a
+// run uses. version names the release the download checks ask for: one that
+// is not a release tag asks for the latest.
 func New(provider, version string) *Preflight {
-	prober := probe.New()
-	configs := prober.TLSConfigs()
-	bridges := []string{"wss://" + provider + probe.BridgePath}
 	return &Preflight{
 		provider: provider,
-		bridges:  bridges,
-		rootCAs:  trust.Pool(),
-		http2:    configs[connection.HTTP2],
+		rootCAs:  trustutil.Pool(),
 		lookupHost: func(ctx context.Context, host string) ([]string, error) {
 			return net.DefaultResolver.LookupHost(ctx, host)
 		},
-		lookupSRV: func(ctx context.Context) ([]*net.SRV, error) {
-			_, srvs, err := net.DefaultResolver.LookupSRV(ctx, "v2-origintunneld", "tcp", "argotunnel.com")
-			return srvs, err
-		},
-		doh:          prober.LookupAddrs,
 		proxy:        proxyFor,
 		getenv:       os.Getenv,
 		private:      bogon,
@@ -230,7 +202,6 @@ func (p *Preflight) Run(ctx context.Context, w io.Writer) Report {
 		direct = spawn(ctx, p.timeout, only(p.withoutProxy))
 	}
 	portal := spawn(ctx, p.timeout, only(p.captivePortal))
-	access := spawn(ctx, p.timeout, func(ctx context.Context) (Check, string) { return p.edgeAccessibility(ctx, host) })
 	resolved := spawn(ctx, p.timeout, func(ctx context.Context) (Check, []string) { return p.dnsProvider(ctx, host) })
 	intercepted := spawn(ctx, p.timeout, only(func(ctx context.Context) Check {
 		if !resolved.await(ctx) {
@@ -239,22 +210,15 @@ func (p *Preflight) Run(ctx context.Context, w io.Writer) Report {
 		return p.interception(ctx, host, resolved.value, proxy != nil)
 	}))
 	madeUp := spawn(ctx, p.timeout, only(p.madeUpName))
-	srv := spawn(ctx, p.timeout, p.dnsSRV)
-	doh := spawn(ctx, p.timeout, p.dnsDoH)
-	var dialed *task[struct{}]
-	if proxy == nil {
-		dialed = spawn(ctx, p.timeout, only(func(ctx context.Context) Check { return p.addressDial(ctx, host, access) }))
-	}
 	get := spawn(ctx, p.timeout, func(ctx context.Context) (Check, int) { return p.pingGET(ctx, host) })
 	post := spawn(ctx, p.timeout, only(func(ctx context.Context) Check { return p.pingPOST(ctx, host, get) }))
-	http2 := spawn(ctx, p.timeout, only(func(ctx context.Context) Check { return p.http2Over(ctx, srv, doh) }))
+	signIn := spawn(ctx, p.timeout, only(p.signIn))
 	relay := spawn(ctx, p.timeout, only(p.relay))
 	release := spawn(ctx, p.timeout, only(p.downloadRelease))
 	npm := spawn(ctx, p.timeout, only(p.downloadNPM))
 
 	got := map[string]Check{}
-	// getLine is the GET with the hint the lines above it point to; the
-	// address check, printed before it, is settled from it too.
+	// getLine is the GET with the hint the lines above it point to.
 	getLine := func() Check {
 		c := get.result()
 		switch {
@@ -277,15 +241,9 @@ func (p *Preflight) Run(ctx context.Context, w io.Writer) Report {
 		{"DNS", host, false, resolved.result},
 		{"DNS", "interception", false, intercepted.result},
 		{"DNS", "made-up name", false, madeUp.result},
-		{"DNS", "edge SRV", false, srv.result},
-		{"DNS", "DoH", false, doh.result},
-		{"DNS", "address check", true, func() Check {
-			return p.addressCheck(proxy, getLine(), dialed.result())
-		}},
-		{"Edge", host + pingLine, false, access.result},
 		{"Edge", "GET", true, getLine},
 		{"Edge", "POST", true, post.result},
-		{"Edge", "HTTP/2", true, http2.result},
+		{"Edge", "sign-in", true, signIn.result},
 		{"Edge", "relay", true, relay.result},
 		{"Install", "release", false, release.result},
 		{"Install", "npm", false, npm.result},
@@ -305,17 +263,11 @@ func (p *Preflight) Run(ctx context.Context, w io.Writer) Report {
 		out.end(c)
 	}
 
-	switch {
-	case !got["GET"].OK || !got["POST"].OK || !got["address check"].OK:
-		r.Route = RouteNone
-	case got["HTTP/2"].OK:
-		r.Route = RouteHTTP2
-	case got["relay"].OK:
+	r.Route = RouteNone
+	if got["GET"].OK && got["POST"].OK && got["sign-in"].OK && got["relay"].OK {
 		r.Route = RouteRelay
-	default:
-		r.Route = RouteNone
 	}
-	r.Assessment = p.assess(r, proxy, got["address check"])
+	r.Assessment = p.assess(r, proxy)
 	return r
 }
 
@@ -384,172 +336,29 @@ func (t *task[T]) await(ctx context.Context) bool {
 	}
 }
 
-// http2Over dials the edge from both sources of its address at once, the
-// SRV targets and the DNS-over-HTTPS answer on 7844, each as soon as it
-// resolves, and takes the first handshake that completes.
-func (p *Preflight) http2Over(ctx context.Context, srv *task[[]string], doh *task[string]) Check {
-	dialed := make(chan Check, 2)
-	go func() {
-		if !srv.await(ctx) || len(srv.value) == 0 {
-			dialed <- Check{}
-			return
-		}
-		dialed <- p.edgeHTTP2(ctx, srv.value)
-	}()
-	go func() {
-		if !doh.await(ctx) || doh.value == "" {
-			dialed <- Check{}
-			return
-		}
-		dialed <- p.edgeHTTP2(ctx, []string{net.JoinHostPort(doh.value, "7844")})
-	}()
-	var failed Check
-	for range 2 {
-		c := <-dialed
-		if c.OK {
-			return c
-		}
-		if c.Detail != "" {
-			failed = c
-		}
-	}
-	if failed.Detail == "" {
-		return p.edgeHTTP2(ctx, nil)
-	}
-	return failed
-}
-
 // Close prints the route and the assessment after a report Run printed as it
 // went, and returns an error naming what failed when no route works.
 func (r Report) Close(w io.Writer) error {
 	return newPrinter(w, r.Provider).close(r)
 }
 
-// addressCheck is the step after the mint: a run asks for its new address
-// from here, and prints it only once that comes back through the tunnel. It
-// takes the proxy when one applies, which resolves the name; otherwise it is
-// dialed, the provider standing in for the tunnel's name, which does not
-// exist yet.
-func (p *Preflight) addressCheck(proxy *url.URL, get, dialed Check) Check {
-	c := Check{Name: "address check"}
-	switch {
-	case !get.OK:
-		c.Detail = "HTTPS does not get out, so a run cannot confirm its address"
-		c.Hint = get.Hint
-	case proxy != nil:
-		c.OK = true
-		c.Detail = "through the proxy, which resolves the tunnel's name"
-	default:
-		return dialed
-	}
-	return c
-}
-
-// addressDial makes the address check as a run does, at the name the ping
-// gave in the zone mints go to, standing in for the tunnel's own name there,
-// or at host when it gave none: its addresses over DNS-over-HTTPS, or from
-// the system resolver when DoH cannot be reached, dialed in that order, IPv4
-// first, with a handshake for that name, each but the last for at most
-// dialEach. An address that failed before another answered is a warning: a
-// run spends that long on it every time it checks.
-func (p *Preflight) addressDial(ctx context.Context, host string, ping *task[string]) Check {
-	c := Check{Name: "address check"}
-	// The ping's answer is waited for no longer than one dial, so a slow
-	// ping leaves this check its own budget, at the provider instead.
-	waited, cancel := context.WithTimeout(ctx, dialEach)
-	if ping.await(waited) && ping.value != "" {
-		host = ping.value
-	}
-	cancel()
-	via := host + " over DNS-over-HTTPS"
-	addrs, err := p.doh(ctx, host)
-	var dnsErr *net.DNSError
-	switch {
-	case errors.As(err, &dnsErr) && dnsErr.IsNotFound:
-		c.Detail = "DNS-over-HTTPS says " + host + " does not exist: " + err.Error()
-		return c
-	case err != nil || len(addrs) == 0:
-		via = host + " from the system resolver (DNS-over-HTTPS is blocked)"
-		addrs, _ = p.lookupHost(ctx, host)
-	}
-	if len(addrs) == 0 {
-		c.Detail = "neither DNS-over-HTTPS nor the system resolver answers, and there is no proxy to resolve for it"
-		c.Hint = "a run cannot confirm its address without one of them: allow DNS, DNS-over-HTTPS to cloudflare-dns.com and dns.google, or set HTTPS_PROXY to a proxy"
-		return c
-	}
-	port := portOf(p.provider, "443")
-	var failed []string
-	for i, a := range addrs {
-		attempt, cancel := ctx, context.CancelFunc(func() {})
-		if i < len(addrs)-1 {
-			attempt, cancel = context.WithTimeout(ctx, dialEach)
-		}
-		dialer := &tls.Dialer{Config: &tls.Config{ServerName: host, RootCAs: p.rootCAs}}
-		conn, err := dialer.DialContext(attempt, "tcp", net.JoinHostPort(a, port))
-		cancel()
-		if err != nil {
-			failed = append(failed, a+": "+err.Error())
-			continue
-		}
-		conn.Close()
-		c.OK = true
-		c.Detail = via + ", then HTTPS 443 directly: " + a + " answered"
-		if len(failed) > 0 {
-			c.Warn = true
-			c.Hint = "first " + strings.Join(failed, "; ") + "; a run spends up to " + dialEach.String() + " on each before the next"
-		}
-		return c
-	}
-	c.Detail = via + ", then HTTPS 443 directly: no address answered: " + strings.Join(failed, "; ")
-	c.Hint = "allow HTTPS 443 to " + host + "'s addresses"
-	return c
-}
-
-// dialEach is how long a run gives each address of several before the next.
-const dialEach = 2 * time.Second
-
 // assess is the report's last line: whether tunneld will work here, and
 // how, in the order a run goes.
-func (p *Preflight) assess(r Report, proxy *url.URL, address Check) string {
+func (p *Preflight) assess(r Report, proxy *url.URL) string {
 	if r.Route == RouteNone {
 		failed := r.Failed()
-		if len(failed) == 1 {
-			for _, c := range r.Checks {
-				if slices.Contains(mintSteps, c.Name) && phrase(c) == failed[0] {
-					return "tunneld will not work here: " + phrase(c) + " failed (" + c.Detail + "). " + capitalize(c.Hint) + "."
-				}
+		for _, c := range r.Checks {
+			if len(failed) == 1 && c.Decides && phrase(c) == failed[0] {
+				return "tunneld will not work here: " + phrase(c) + " failed (" + c.Detail + "). " + capitalize(c.Hint) + "."
 			}
 		}
-		return "tunneld will not work here: direct HTTP/2 and the relay both failed to reach the edge. Ask for " +
-			askFor(r) + "."
+		return "tunneld will not work here."
 	}
-
-	mint := "a direct HTTPS mint to " + p.provider
-	names := "DNS-over-HTTPS"
-	check := "an address check on HTTPS 443"
+	create := "a direct HTTPS create request to " + p.provider
 	if proxy != nil {
-		mint = "an HTTPS mint through the proxy at " + proxy.Host
-		names = "the proxy's resolver"
-		check = "an address check through the proxy"
-	} else if strings.Contains(address.Detail, "system resolver") {
-		names = "the system resolver"
+		create = "an HTTPS create request through the proxy at " + proxy.Host
 	}
-	over := map[Route]string{
-		RouteHTTP2: "direct HTTP/2 (TCP 7844)",
-		RouteRelay: "the relay (a WebSocket on HTTPS 443)",
-	}[r.Route]
-	return "tunneld will work here using " + mint + ", " + names + ", and " + check + ", over " + over + "."
-}
-
-// askFor is the hint of the route a run would try last: the relay's, since
-// it needs the least of a network.
-func askFor(r Report) string {
-	for _, c := range r.Checks {
-		if c.Name == "relay" && c.Hint != "" {
-			return c.Hint + ", or TCP 7844 to the Cloudflare edge (" + edgeRanges + ")"
-		}
-	}
-	return "TCP 7844 to the Cloudflare edge (" + edgeRanges + ")"
+	return "tunneld will work here using " + create + ", over the relay (a WebSocket on HTTPS 443)."
 }
 
 func capitalize(s string) string {
@@ -574,54 +383,6 @@ func (p *Preflight) dnsProvider(ctx context.Context, host string) (Check, []stri
 	return c, addrs
 }
 
-// dnsSRV is the edge's SRV record, and the IPv4 addresses its targets
-// resolve to, as host:port.
-func (p *Preflight) dnsSRV(ctx context.Context) (Check, []string) {
-	c := Check{Name: "edge SRV"}
-	ctx, cancel := context.WithTimeout(ctx, p.timeout)
-	defer cancel()
-	srvs, err := p.lookupSRV(ctx)
-	if err != nil || len(srvs) == 0 {
-		c.Detail = cmp.Or(err, errors.New("no records")).Error()
-		c.Hint = "SRV lookups are refused here; a run falls back to DNS-over-HTTPS"
-		return c, nil
-	}
-	var targets, edges []string
-	for _, srv := range srvs {
-		name := strings.TrimSuffix(srv.Target, ".")
-		port := fmt.Sprint(srv.Port)
-		targets = append(targets, net.JoinHostPort(name, port))
-		addrs, err := p.lookupHost(ctx, name)
-		if err != nil {
-			continue
-		}
-		for _, a := range addrs {
-			if ip := net.ParseIP(a); ip != nil && ip.To4() != nil {
-				edges = append(edges, net.JoinHostPort(a, port))
-				break
-			}
-		}
-	}
-	c.OK = true
-	c.Detail = strings.Join(targets, ", ")
-	return c, edges
-}
-
-func (p *Preflight) dnsDoH(ctx context.Context) (Check, string) {
-	c := Check{Name: "DoH"}
-	ctx, cancel := context.WithTimeout(ctx, p.timeout)
-	defer cancel()
-	addrs, err := p.doh(ctx, edgeName)
-	if err != nil || len(addrs) == 0 {
-		c.Detail = cmp.Or(err, errors.New("no addresses")).Error()
-		c.Hint = "DNS-over-HTTPS to cloudflare-dns.com (1.1.1.1) and dns.google (8.8.8.8) is blocked"
-		return c, ""
-	}
-	c.OK = true
-	c.Detail = addrs[0]
-	return c, addrs[0]
-}
-
 // pingClient asks the provider through the proxy a run would use, with the
 // trust set a run uses, and follows no redirect.
 func (p *Preflight) pingClient() *http.Client {
@@ -638,11 +399,12 @@ func (p *Preflight) pingClient() *http.Client {
 }
 
 // askPing sends method to the provider's ping and reads what little of the
-// answer it needs. Neither method mints: the mint is POST /tunnel.
+// answer it needs. Neither method creates: the create request is POST
+// /cloudflared.
 func (p *Preflight) askPing(ctx context.Context, method string) (*http.Response, error) {
 	client := p.pingClient()
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+p.provider+pingPath, nil)
+	req, err := http.NewRequestWithContext(ctx, method, p.origin()+pingPath, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -679,7 +441,7 @@ func (p *Preflight) pingGET(ctx context.Context, host string) (Check, int) {
 	return c, g.StatusCode
 }
 
-// pingPOST asks the provider's ping with a POST, the mint's method, at the
+// pingPOST asks the provider's ping with a POST, the create request's method, at the
 // same time as get asks with a GET, then weighs its answer against the GET's:
 // a POST turned away where the GET got through is a method limit.
 func (p *Preflight) pingPOST(ctx context.Context, host string, get *task[int]) Check {
@@ -696,7 +458,7 @@ func (p *Preflight) pingPOST(ctx context.Context, host string, get *task[int]) C
 	}
 	if err != nil {
 		c.Detail = err.Error()
-		c.Hint = "allow POST to " + host + "; the mint is a POST"
+		c.Hint = "allow POST to " + host + "; the create request is a POST"
 		return c
 	}
 	c.Detail = ps.Status
@@ -704,85 +466,17 @@ func (p *Preflight) pingPOST(ctx context.Context, host string, get *task[int]) C
 		if reason := ps.Header.Get("X-Proxy-Error"); reason != "" {
 			c.Detail += ", x-proxy-error: " + reason
 		}
-		c.Hint = "allow POST to " + host + "; the mint is a POST"
+		c.Hint = "allow POST to " + host + "; the create request is a POST"
 		return c
 	}
 	c.OK = true
 	return c
 }
 
-// pingLine names the ping's line, after the provider's host.
-const pingLine = " ping"
-
-// pingPath is what the ping and its GET and POST ask: the provider's edge
-// answers there ahead of every gate, never from its origin, so a cold origin
-// cannot time them out, and its HEAD carries x-ip, the address it saw, and
-// x-dnsbl, whether the mint's blocklist lists it. A provider without it still
-// shows whether HTTPS and a POST get there.
-const pingPath = "/ping"
-
-// edgeAccessibility is the ping: a HEAD asking the provider's edge, through
-// the proxy a run uses, which address it sees this machine at and whether a
-// mint from there gets past its blocklist: a listed one is held and refused.
-// Its value is x-tunnel-host, a name always there in the zone mints go to,
-// for the address check to dial.
-// Early signal only: the route stays the GET's, the POST's and the routes'.
-func (p *Preflight) edgeAccessibility(ctx context.Context, host string) (Check, string) {
-	var c Check
-	client := &http.Client{
-		Timeout: p.timeout,
-		Transport: &http.Transport{
-			Proxy: func(r *http.Request) (*url.URL, error) {
-				return p.proxy(r.URL.Scheme, canonicalHost(r.URL)), nil
-			},
-			TLSClientConfig: &tls.Config{RootCAs: p.rootCAs},
-		},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
-	}
-	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodHead, "https://"+p.provider+pingPath, nil)
-	if err != nil {
-		c.Detail = err.Error()
-		return c, ""
-	}
-	resp, err := client.Do(req)
-	if err != nil {
-		var u *url.Error
-		if errors.As(err, &u) {
-			err = u.Err
-		}
-		c.Detail = "no answer: " + err.Error()
-		c.Hint = "allow HTTPS to " + host
-		return c, ""
-	}
-	resp.Body.Close()
-	tunnelHost := resp.Header.Get("X-Tunnel-Host")
-	// The address the provider's edge saw this machine at, which a proxy or
-	// NAT makes different from any address it has itself.
-	address := "this address"
-	if ip := resp.Header.Get("X-Ip"); ip != "" && ip != "unknown" {
-		address = ip
-	}
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		c.Detail = "not offered by " + host
-		c.Hint = "nothing to read here; the mint's own checks below still apply"
-	case resp.StatusCode != http.StatusOK:
-		c.Detail = "answered " + resp.Status
-		c.Hint = "allow HTTPS to " + host
-	case resp.Header.Get("X-Dnsbl") == "true":
-		c.OK, c.Warn = true, true
-		c.Detail = address + " is on a blocklist " + host + " enforces at the mint"
-		c.Hint = "a mint from here is held about 30 s and refused unless it carries a token " + host + " signed: create_tunnel's LIBTUNNEL_TOKEN"
-	case resp.Header.Get("X-Dnsbl") == "false":
-		c.OK = true
-		c.Detail = "reachable, " + address + " not on a blocklist"
-	default:
-		c.Detail = "reachable, but " + host + " gave no blocklist verdict"
-		c.Hint = "whether a mint from here is held is not known; the mint's own checks below still apply"
-	}
-	return c, tunnelHost
-}
+// pingPath is what the GET and POST ask: the create request's own path,
+// which the provider answers without a token at its edge, ahead of its
+// origin, so a cold origin cannot time them out.
+const pingPath = "/cloudflared"
 
 // refused is whether a POST was turned away where the GET, answering
 // getStatus, got through: a method limit, or a proxy saying why.
@@ -797,159 +491,140 @@ func refused(getStatus int, post *http.Response) bool {
 	return false
 }
 
-func (p *Preflight) edgeHTTP2(ctx context.Context, edges []string) Check {
-	c := Check{Name: "HTTP/2"}
-	if len(edges) == 0 {
-		c.Detail = "no edge address: DNS found none"
-		c.Hint = "allow DNS lookups of " + edgeName
+// signIn follows the provider's sign-in as a run does, short of the token: a
+// POST to /cloudflared without one is answered with a challenge naming the
+// resource's metadata (RFC 6750), which names the authorization server (RFC
+// 9728), whose metadata names its token endpoint (RFC 8414).
+func (p *Preflight) signIn(ctx context.Context) Check {
+	c := Check{Name: "sign-in"}
+	client := p.pingClient()
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.origin()+"/cloudflared", strings.NewReader("{}"))
+	if err != nil {
+		c.Detail = err.Error()
 		return c
 	}
-	var last error
-	for _, edge := range edges {
-		// Judged on the handshake: some networks accept the TCP connect and
-		// drop what follows.
-		dialer := &tls.Dialer{NetDialer: &net.Dialer{Timeout: p.timeout}, Config: p.http2.Clone()}
-		ctx, cancel := context.WithTimeout(ctx, p.timeout)
-		conn, err := dialer.DialContext(ctx, "tcp", edge)
-		cancel()
-		if err == nil {
-			conn.Close()
-			c.OK = true
-			c.Detail = edge + ", handshake as " + p.http2.ServerName
-			return c
-		}
-		last = err
+	resp, err := client.Do(req)
+	if err != nil {
+		c.Detail = err.Error()
+		c.Hint = "allow HTTPS to " + hostOf(p.provider)
+		return c
 	}
-	c.Detail = last.Error()
-	c.Hint = "allow TCP 7844 to the Cloudflare edge (" + edgeRanges + "), server name " + p.http2.ServerName
+	resp.Body.Close()
+	challenge := regexp.MustCompile(`resource_metadata="([^"]*)"`).FindStringSubmatch(resp.Header.Get("WWW-Authenticate"))
+	if resp.StatusCode != http.StatusUnauthorized || challenge == nil {
+		c.Detail = "POST /cloudflared without a token answered " + resp.Status + ", not a WWW-Authenticate challenge"
+		c.Hint = "something between here and " + hostOf(p.provider) + " answers in its place"
+		return c
+	}
+	var resource struct {
+		AuthorizationServers []string `json:"authorization_servers"`
+	}
+	if err := p.getJSON(ctx, client, challenge[1], &resource); err != nil {
+		c.Detail = err.Error()
+		return c
+	}
+	if len(resource.AuthorizationServers) == 0 {
+		c.Detail = challenge[1] + " names no authorization server"
+		return c
+	}
+	var server struct {
+		TokenEndpoint string `json:"token_endpoint"`
+	}
+	metadata := strings.TrimSuffix(resource.AuthorizationServers[0], "/") + "/.well-known/oauth-authorization-server"
+	if err := p.getJSON(ctx, client, metadata, &server); err != nil {
+		c.Detail = err.Error()
+		return c
+	}
+	if server.TokenEndpoint == "" {
+		c.Detail = metadata + " names no token endpoint"
+		return c
+	}
+	c.OK = true
+	c.Detail = "challenged, token endpoint " + server.TokenEndpoint
 	return c
 }
 
-// relay upgrades each bridge in turn and completes the edge's TLS inside it,
-// as a run does when the edge's own addresses do not answer.
-func (p *Preflight) relay(ctx context.Context) Check {
-	c := Check{Name: "relay"}
-	var last error
-	for _, bridge := range p.bridges {
-		ctx, cancel := context.WithTimeout(ctx, p.timeout)
-		err := p.relayOne(ctx, bridge)
-		cancel()
-		if err == nil {
-			c.OK = true
-			c.Detail = bridge + ", edge handshake inside as " + p.http2.ServerName
-			return c
-		}
-		last = fmt.Errorf("%s: %w", bridge, err)
-	}
-	c.Detail = fmt.Sprint(last)
-	c.Hint = "allow WebSocket upgrades to " + p.bridges[0]
-	var unknown x509.UnknownAuthorityError
-	if errors.As(last, &unknown) {
-		c.Hint = "something on this network is answering TLS for the relay with a certificate issued by " +
-			issuer(unknown.Cert) + "; put that CA in the system store or SSL_CERT_FILE"
-	}
-	return c
-}
-
-func (p *Preflight) relayOne(ctx context.Context, bridge string) error {
-	u, err := url.Parse(bridge)
+// getJSON decodes what a GET of target answers into v, or says why not.
+func (p *Preflight) getJSON(ctx context.Context, client *http.Client, target string, v any) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return err
 	}
-	secure := u.Scheme == "wss"
-	scheme := "http"
-	if secure {
-		scheme = "https"
-	}
-	target := net.JoinHostPort(u.Hostname(), cmp.Or(u.Port(), defaultPort(scheme)))
-
-	var raw net.Conn
-	if proxy := p.proxy(scheme, target); proxy != nil {
-		raw, err = dialViaProxy(ctx, proxy, target, p.timeout)
-	} else {
-		raw, err = (&net.Dialer{Timeout: p.timeout}).DialContext(ctx, "tcp", target)
-	}
+	resp, err := client.Do(req)
 	if err != nil {
 		return err
 	}
-	defer raw.Close()
-	if deadline, ok := ctx.Deadline(); ok {
-		_ = raw.SetDeadline(deadline)
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("GET %s: %s", target, resp.Status)
 	}
-
-	stream := raw
-	if secure {
-		conn := tls.Client(raw, &tls.Config{ServerName: u.Hostname(), RootCAs: p.rootCAs})
-		if err := conn.HandshakeContext(ctx); err != nil {
-			return fmt.Errorf("TLS to %s: %w", target, err)
-		}
-		stream = conn
-	}
-	config, err := websocket.NewConfig(bridge, scheme+"://"+u.Host+"/")
-	if err != nil {
-		return err
-	}
-	ws, err := websocket.NewClient(config, stream)
-	if err != nil {
-		return fmt.Errorf("upgrade: %w", err)
-	}
-	defer ws.Close()
-	ws.PayloadType = websocket.BinaryFrame
-
-	edge := tls.Client(ws, p.http2.Clone())
-	if err := edge.HandshakeContext(ctx); err != nil {
-		return fmt.Errorf("edge TLS inside the relay: %w", err)
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 1<<16)).Decode(v); err != nil {
+		return fmt.Errorf("GET %s: %w", target, err)
 	}
 	return nil
 }
 
-// dialViaProxy opens a CONNECT tunnel to target through proxy, as a run does
-// for the relay.
-func dialViaProxy(ctx context.Context, proxy *url.URL, target string, timeout time.Duration) (net.Conn, error) {
-	address := proxy.Host
-	if proxy.Port() == "" {
-		address = net.JoinHostPort(address, defaultPort(proxy.Scheme))
-	}
-	conn, err := (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", address)
+// relay asks for the provider's relay as a run does, a WebSocket upgrade of
+// GET /cloudflared through the proxy a run uses, for no tunnel and without a
+// token. The provider refusing it is the answer wanted: the upgrade got
+// there. An answer that is not the provider's is something in the way.
+func (p *Preflight) relay(ctx context.Context) Check {
+	c := Check{Name: "relay"}
+	target := strings.Replace(p.origin(), "http", "ws", 1) + "/cloudflared"
+	client := p.pingClient()
+	defer client.CloseIdleConnections()
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.origin()+"/cloudflared?tunnel=preflight", nil)
 	if err != nil {
-		return nil, fmt.Errorf("dial proxy %s: %w", address, err)
+		c.Detail = err.Error()
+		return c
 	}
-	_ = conn.SetDeadline(time.Now().Add(timeout))
-	req := &http.Request{Method: http.MethodConnect, URL: &url.URL{Opaque: target}, Host: target, Header: http.Header{}}
-	if user := proxy.User; user != nil {
-		password, _ := user.Password()
-		req.Header.Set("Proxy-Authorization", "Basic "+base64.StdEncoding.EncodeToString([]byte(user.Username()+":"+password)))
-	}
-	if err := req.Write(conn); err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("CONNECT to %s: %w", target, err)
-	}
-	reader := bufio.NewReader(conn)
-	resp, err := http.ReadResponse(reader, req)
+	key := make([]byte, 16)
+	_, _ = rand.Read(key)
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	req.Header.Set("Sec-WebSocket-Version", "13")
+	req.Header.Set("Sec-WebSocket-Key", base64.StdEncoding.EncodeToString(key))
+	resp, err := client.Do(req)
 	if err != nil {
-		conn.Close()
-		return nil, fmt.Errorf("CONNECT to %s: %w", target, err)
-	}
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		conn.Close()
-		reason := resp.Status
-		if why := resp.Header.Get("X-Proxy-Error"); why != "" {
-			reason += ", x-proxy-error: " + why
+		c.Detail = target + ": " + err.Error()
+		c.Hint = "allow WebSocket upgrades to " + target
+		var unknown x509.UnknownAuthorityError
+		if errors.As(err, &unknown) {
+			c.Hint = "something on this network is answering TLS for the relay with a certificate issued by " +
+				issuer(unknown.Cert) + "; put that CA in the system store or SSL_CERT_FILE"
 		}
-		return nil, fmt.Errorf("proxy %s refused CONNECT to %s: %s", address, target, reason)
+		return c
 	}
-	_ = conn.SetDeadline(time.Time{})
-	return conn, nil
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<16))
+	resp.Body.Close()
+	// The provider's own refusal: a challenge, or RFC 6749's error shape.
+	var refusal struct {
+		Error string `json:"error"`
+	}
+	_ = json.Unmarshal(body, &refusal)
+	switch {
+	case resp.StatusCode == http.StatusSwitchingProtocols:
+		c.OK = true
+		c.Detail = target + ": upgraded"
+	case resp.Header.Get("X-Proxy-Error") != "":
+		c.Detail = target + ": " + resp.Status + ", x-proxy-error: " + resp.Header.Get("X-Proxy-Error")
+		c.Hint = "allow WebSocket upgrades to " + target
+	case resp.Header.Get("WWW-Authenticate") != "" || refusal.Error != "":
+		c.OK = true
+		c.Detail = target + ": the provider answered the upgrade (" + resp.Status + ")"
+	default:
+		c.Detail = target + ": " + resp.Status + ", not the provider's answer"
+		c.Hint = "allow WebSocket upgrades to " + target
+	}
+	return c
 }
 
 // phrase names a check in a sentence.
 func phrase(c Check) string {
 	switch c.Name {
 	case "GET", "POST":
-		return "the mint's " + c.Name
-	case "HTTP/2":
-		return "direct " + c.Name
+		return "the create request's " + c.Name
 	}
 	return "the " + c.Name
 }
@@ -963,6 +638,15 @@ func issuer(cert *x509.Certificate) string {
 		name += " (" + cert.Issuer.Organization[0] + ")"
 	}
 	return fmt.Sprintf("%q", strings.TrimSpace(name))
+}
+
+// origin is the provider as a run asks it, scheme and host: https, but http
+// on localhost, any port, as the create request has it.
+func (p *Preflight) origin() string {
+	if hostOf(p.provider) == "localhost" {
+		return "http://" + p.provider
+	}
+	return "https://" + p.provider
 }
 
 func hostOf(hostport string) string {
