@@ -58,7 +58,7 @@ func TestVersionDevelBeatsUnknown(t *testing.T) {
 // changed when it should not have, and the key is the whole answer.
 // TestUserAgentIsTunneldAndItsVersion pins the product token the create request sees:
 // tunneld, a slash, and the release this build is — nothing else, since
-// libtunnel appends its own comment after it.
+// the create request appends the platform comment after it.
 func TestUserAgentIsTunneldAndItsVersion(t *testing.T) {
 	if got, want := UserAgent(), "tunneld/"+Version(); got != want {
 		t.Errorf("UserAgent() = %q, want %q", got, want)

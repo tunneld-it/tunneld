@@ -185,11 +185,6 @@ func (e ExitError) Unwrap() error { return e.Err }
 // namespaces the implementation, so two implementations can each expose a
 // TIMEOUT knob (TUNNELD__FOO_TIMEOUT, TUNNELD__BAR_TIMEOUT) without colliding
 // with each other or with a core TUNNELD_TIMEOUT.
-//
-// tunneld's tunnel engine is github.com/cnuss/libtunnel, which carries its own
-// LIBTUNNEL_* environment surface for everything this one does not expose —
-// origin TLS, spec replay, edge pinning, the cache directory. Those pass
-// straight through; they are documented in that library, not mirrored here.
 const (
 	// LogEnv names the level (debug|info|warn|error) of the tunnel's logger:
 	// set, it writes to stderr at that level; unset, it is silent. It is the

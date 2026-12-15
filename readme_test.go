@@ -14,7 +14,7 @@ import (
 // day a dependency lands without it.
 
 // modulePath matches a Go module path in a code span: a dotted host, then any
-// path elements — `github.com/cnuss/libtunnel`, `rsc.io/qr`, and a module that
+// path elements — `github.com/cloudflare/cloudflared`, `rsc.io/qr`, and a module that
 // is its host alone, `src.elv.sh`.
 var modulePath = regexp.MustCompile("`([a-z0-9][a-z0-9.-]*\\.[a-z]{2,}(?:/[A-Za-z0-9._~-]+)*)`")
 

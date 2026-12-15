@@ -252,9 +252,9 @@ origins, `'claude "next dev"'` for one. See [The npm launcher](./docs/reference.
 ## How it works
 
 tunneld is the command-line client for [tunneld.it](https://tunneld.it). It
-asks tunneld.to for a tunnel and a hostname, then runs the tunnel in-process
-through [libtunnel](https://github.com/cnuss/libtunnel), so there is nothing
-else to install. Your machine holds a WebSocket open to tunneld.it's relay, on
+asks tunneld.to for a tunnel and a hostname, then runs it in-process on
+[cloudflared](https://github.com/cloudflare/cloudflared)'s own supervisor, so
+there is nothing else to install. Your machine holds a WebSocket open to tunneld.it's relay, on
 HTTPS port 443. The relay answers HTTPS for your hostname and sends each
 request down that WebSocket to your machine, so it sees the requests it
 carries.
@@ -293,8 +293,6 @@ The options, `Run` for a tunnel without a CLI, and runnable examples are in
 
 tunneld is a thin layer over other people's work. Thank you to:
 
-- **[libtunnel](https://github.com/cnuss/libtunnel)** (`github.com/cnuss/libtunnel`):
-  the edge probes `--preflight` runs.
 - **[rootcerts](https://github.com/breml/rootcerts)** (`github.com/breml/rootcerts`):
   Mozilla's root certificates compiled in, so tunneld verifies the provider on
   an image with no CA store of its own.

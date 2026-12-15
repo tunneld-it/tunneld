@@ -432,7 +432,7 @@ func dialPath(t *testing.T, s *Server, path string) *websocket.Conn {
 // non-browser client, and breaking curl buys nothing.
 //
 // The rows carrying a Host are the shape a request arrives in through the
-// tunnel, where the page was served from the public hostname and libtunnel
+// tunnel, where the page was served from the public hostname and cloudflared
 // forwards the inbound Host rather than rewriting it to the origin's. It is
 // also the multiview shape: a tile's document is served from that same
 // hostname, so its socket's Origin is the same string again.

@@ -124,7 +124,7 @@ func TestApplyRecordID(t *testing.T) {
 }
 
 // TestHideUnlessSet pins a name hidden unless this process had it when asked:
-// set later, as libtunnel sets QuicWarningEnv, it stays out of Environ; set
+// set later, as a library may set QuicWarningEnv, it stays out of Environ; set
 // already, by whoever started tunneld, it passes on.
 func TestHideUnlessSet(t *testing.T) {
 	t.Setenv("TUNNELD_TEST_LATE", "")

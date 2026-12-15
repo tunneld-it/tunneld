@@ -37,9 +37,9 @@ func TestProxyEnv(t *testing.T) {
 		{"lower case alone",
 			map[string]string{"https_proxy": "http://b.internal:3128"},
 			false, "goes through http://b.internal:3128", "", ""},
-		{"a SOCKS proxy carries the create request but not the relay",
+		{"a SOCKS proxy carries the create request and the relay",
 			map[string]string{"HTTPS_PROXY": "socks5://proxy.internal:1080"},
-			true, "goes through socks5://proxy.internal:1080", "HTTP CONNECT only", ""},
+			false, "goes through socks5://proxy.internal:1080", "", ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -81,7 +81,7 @@ func TestCaptivePortal(t *testing.T) {
 	android := portalProbe{"Android", network.URL + "/generate_204", http.StatusNoContent, ""}
 	gone := portalProbe{"Windows", "http://127.0.0.1:1/connecttest.txt", http.StatusOK, "Microsoft Connect Test"}
 
-	p := local(t, provider(t, ok), 0)
+	p := local(t, provider(t, ok))
 	for _, tc := range []struct {
 		name   string
 		probes []portalProbe
@@ -116,7 +116,7 @@ func TestCaptivePortal(t *testing.T) {
 func TestInterception(t *testing.T) {
 	server := provider(t, ok)
 	_, port, _ := net.SplitHostPort(server.Listener.Addr().String())
-	p := local(t, server, 0)
+	p := local(t, server)
 	p.provider = "example.com:" + port
 	p.private = func(string) bool { return false }
 
@@ -153,7 +153,7 @@ func TestInterception(t *testing.T) {
 }
 
 func TestMadeUpName(t *testing.T) {
-	p := local(t, provider(t, ok), 0)
+	p := local(t, provider(t, ok))
 	if c := p.madeUpName(context.Background()); !c.Warn {
 		t.Errorf("a resolver answering every name: warn=%v %q", c.Warn, c.Detail)
 	}
@@ -185,7 +185,7 @@ func TestBogon(t *testing.T) {
 
 func TestWithoutProxy(t *testing.T) {
 	server := provider(t, ok)
-	p := local(t, server, 0)
+	p := local(t, server)
 	if c := p.withoutProxy(context.Background()); !c.Direct {
 		t.Errorf("a provider reachable directly: %q", c.Detail)
 	}

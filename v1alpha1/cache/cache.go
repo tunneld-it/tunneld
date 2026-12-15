@@ -1,15 +1,13 @@
 // Package cache carries a tunnel's identity between runs.
 //
-// libtunnel creates a fresh hostname on every start unless it is told which
+// A tunnel gets a fresh hostname on every start unless it is told which
 // tunnel this is, and what it takes is the spec of one it already had. So
 // persisting one is all a cache has to be: a file of variables, written when a
 // tunnel comes up and read back on the next start.
 //
-// The library used to keep this file itself and no longer does
-// (cnuss/libtunnel#167). Where it lands is the user's cache directory, and
-// what it is called is the run it belongs to: two runs from one project
-// serving different things are two tunnels, and before the name carried that
-// they shared one file and replayed each other's hostname.
+// Where it lands is the user's cache directory, and what it is called is the
+// run it belongs to: two runs from one project serving different things are
+// two tunnels, each with its own file and its own hostname.
 package cache
 
 import (
@@ -470,12 +468,8 @@ func (c *CacheImpl) path(origins v1.Origins) string {
 // a run whose origins name no file here has never had a tunnel, whatever other
 // runs in the same directory have.
 //
-// It returns the envelope rather than setting TUNNELD_TOKEN, which is what
-// this used to do. Both reach libtunnel's one credential chain, where a spec is
-// a hint that rides the create request, but the variable outranks a spec handed
-// to From — so writing it here would put a cached tunnel above the live parent
-// of a handoff, which is the one case where the caller knows better than the
-// cache does.
+// It returns the envelope rather than setting TUNNELD_TOKEN: the caller hands
+// it to the tunnel, and decides whether it does.
 //
 // opts are applied to the cache itself, as Display's Open applies its own:
 // what they set stays for the next call.
@@ -539,11 +533,9 @@ func (c *CacheImpl) Load(opts ...Option) string {
 // whatever hostname was created in its place — a new name, no error, and a
 // stored spec that now points at nothing.
 //
-// It is the one line that is read back. The file's key for it is the name
-// libtunnel gives the same value in an environment, so a file is a thing an
-// operator can source as well as a thing Load parses — but this package no
-// longer reads that environment itself: what a run has is the tunnel, and the
-// tunnel is asked.
+// It is the one line that is read back. The file is a thing an operator can
+// source as well as a thing Load parses, but this package reads no
+// environment itself: what a run has is the tunnel, and the tunnel is asked.
 //
 // opts are applied to the cache itself, as Load's are.
 //

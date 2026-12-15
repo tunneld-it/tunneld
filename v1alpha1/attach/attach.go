@@ -259,7 +259,7 @@ type Servable interface {
 // Option configures an AttacherImpl at construction.
 type Option = v1.Option[*AttacherImpl]
 
-// AttacherImpl serves the origins the operator typed that libtunnel cannot
+// AttacherImpl serves the origins the operator typed that the router cannot
 // proxy to itself.
 //
 // An http or https origin passes through untouched; an origin whose scheme a
@@ -925,7 +925,7 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 		//
 		// Host is what to compare against because it is the address the page was
 		// served from, in all three shapes this origin is reached in: the public
-		// hostname through the tunnel (libtunnel forwards the inbound Host rather
+		// hostname through the tunnel (cloudflared forwards the inbound Host rather
 		// than rewriting it to the origin's), 127.0.0.1:port on a direct visit,
 		// and the public hostname again inside a multiview frame, whose document
 		// is served from it.

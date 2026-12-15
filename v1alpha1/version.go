@@ -73,10 +73,8 @@ func Version() string {
 }
 
 // UserAgent is the product token a run's create request carries: tunneld and
-// the release this build is, as Version names it. libtunnel puts its own
-// comment after it — the library's version and the platform — so the create request
-// provider sees which tunneld is asking and what it is built on, where it
-// otherwise sees only libtunnel.
+// the release this build is, as Version names it. The create request puts the
+// platform comment after it (GOOS/GOARCH; go version).
 func UserAgent() string {
 	return modulePath[strings.LastIndex(modulePath, "/")+1:] + "/" + Version()
 }

@@ -13,9 +13,8 @@ import (
 
 // Environ is tunneld's environment for a program it starts, without the
 // tunnel's password, which a viewer at the program could try passwords
-// against offline, the create request's credential, which creates in its owner's name, the
-// spec libtunnel exports, which holds the tunnel's secret, or a record id,
-// tunneld's or libtunnel's, which creates that secret back; nor the hooks'
+// against offline, the tunnel's spec, which holds its secret and its
+// identity's token, or a record id; nor the hooks'
 // address, which a tunneld it starts would try to bind again. Matched
 // without case, as Windows reads names. A program running as the same user
 // can still read tunneld's own from /proc/<pid>/environ.
@@ -25,7 +24,7 @@ func Environ() []string {
 
 // TerminalEnviron is Environ for a terminal tunneld serves, an exec:// one
 // and the program in it, which anyone reaching the page can read: without
-// any of tunneld's own TUNNELD_ or libtunnel's LIBTUNNEL_ names either, but
+// any of tunneld's own TUNNELD_ or LIBTUNNEL_ names either, but
 // TUNNELD_ENV, which names the run's spec file for the program.
 func TerminalEnviron() []string {
 	return without(hidesFromTerminal)
@@ -91,8 +90,8 @@ func ApplyRecordID() {
 var hidden sync.Map
 
 // QuicWarningEnv is what quic-go reads to keep quiet about its receive
-// buffer. libtunnel sets it in this process when unset; one it set stays out
-// of Environ, and one this process was started with passes on.
+// buffer. One set in this process after it started stays out of Environ, and
+// one this process was started with passes on.
 const QuicWarningEnv = "QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING"
 
 func init() { hideUnlessSet(QuicWarningEnv) }

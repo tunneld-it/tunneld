@@ -421,8 +421,9 @@ to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
 // applyEnv is idempotent, so doing it again here costs nothing and a direct
 // caller is not the one path where env stops beating code.
 //
-// The engine is github.com/cnuss/libtunnel driving Cloudflare's edge in
-// process — no cloudflared binary, no account, no DNS to configure.
+// The engine is cloudflared's supervisor, in process, on a tunnel the
+// provider's /cloudflared creates — no cloudflared binary, no account, no DNS
+// to configure.
 func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	cmd := b.Command()
 	if err := b.applyEnv(cmd); err != nil {
