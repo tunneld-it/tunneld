@@ -81,8 +81,9 @@ func New(opts ...Option) *TargetsImpl {
 func (*TargetsImpl) Scheme() v1.Scheme     { return v1.ExecScheme }
 func (*TargetsImpl) Provider() v1.Provider { return "" }
 
-// Open resolves ref — a command name, or a path to an executable — against
-// this machine, and asks whether the machine can give it a terminal.
+// Open resolves origin's Ref — a command name, or a path to an executable —
+// against this machine, and asks whether the machine can give it a terminal.
+// The program runs with origin's Args, in its Dir, with its Env.
 //
 // Nothing is run here. What the resolution buys is the same thing docker's
 // inspect buys: everything that can fail about the origin fails before the
@@ -95,13 +96,14 @@ func (*TargetsImpl) Provider() v1.Provider { return "" }
 // there is nothing to ask short of trying. A machine that has none — Windows,
 // a sandbox with a minimal /dev — is not refused: the program is served over
 // pipes instead, and the warning says what that costs.
-func (t *TargetsImpl) Open(_ context.Context, ref string, args []string, log v1.Logger) (attach.Target, error) {
+func (t *TargetsImpl) Open(_ context.Context, origin v1.Origin, log v1.Logger) (attach.Target, error) {
+	ref, args := origin.Ref, origin.Args
 	path, err := exec.LookPath(ref)
 	if err != nil {
 		return nil, fmt.Errorf("%w: %q names no program this machine can run: %w", v1.ErrInvalidOrigin, ref, err)
 	}
 
-	target := &TargetImpl{ref: ref, path: path, args: args, log: log, open: t.open}
+	target := &TargetImpl{ref: ref, path: path, args: args, workdir: origin.Dir, env: origin.Env, log: log, open: t.open}
 	if master, slave, err := t.open(); err != nil {
 		why := "no shim was asked about"
 		if t.shimless != nil {
@@ -141,7 +143,13 @@ type TargetImpl struct {
 	// args is what the program is run with, in the order the origin carried
 	// them — the words after it on the command line.
 	args []string
-	log  *slog.Logger
+	// workdir is where the program runs, "" for tunneld's own directory, and
+	// env is what it has beyond what every program here has, ahead of what
+	// tunneld sets to run it (a shell's marks, the shim's preload), which
+	// it cannot override: the origin's Dir and Env.
+	workdir string
+	env     []string
+	log     *slog.Logger
 	// open opens its terminal, and pipes is there being none to open: the
 	// program is then run over pipes, with tunneld as its line discipline.
 	open  opener
@@ -363,9 +371,9 @@ func (a *TargetImpl) AttachContainer(ctx context.Context, _, _, _ string, in io.
 	// TERM is what makes a full-screen program willing to draw. The value is
 	// the one the page's terminal emulator implements, and the same one the
 	// frame announces to a container.
-	args, env := a.marked(append(envutil.TerminalEnviron(), "TERM=xterm-256color"))
+	args, env := a.marked(append(append(envutil.TerminalEnviron(), "TERM=xterm-256color"), a.env...))
 	cmd := exec.CommandContext(ctx, a.path, args...)
-	cmd.Env = env
+	cmd.Env, cmd.Dir = env, a.workdir
 
 	term, slave, err := a.open()
 	if err != nil {

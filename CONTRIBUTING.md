@@ -336,8 +336,10 @@ Easy to get wrong from the diff alone:
   the router's loopback address, a lone origin's run included — and every
   rule that picks an origin lives in
   [`v1alpha1/router`](./v1alpha1/router), with the panel in front of it
-  (#176). A WebSocket handshake that names no origin goes to the first, and
-  that is documented as the limit rather than guessed around. The router
+  (#176). A request or WebSocket handshake that names no origin goes to the
+  default, `v1.DefaultOrigin`: the first port, else the first origin, worked
+  out per request; for a socket that is documented as the limit rather than
+  guessed around. The router
   lives until the tunnel's `Done`, not the run's
   context: the tunnel drains what the edge sent it for a grace period, and
   each of those requests comes through the router. `/_tunneld/` is tunneld's
@@ -386,7 +388,7 @@ Easy to get wrong from the diff alone:
   bumping the version, or the page silently loses its stylesheet.
 - **The default origin is its `?<id>`, not a bare URL, whenever there is more
   than one.** Routing falls back to the referring page and then to a sticky
-  cookie, so a plain address stops reaching the first origin once a browser
+  cookie, so a plain address stops reaching the default origin once a browser
   has visited another. Only an explicit ID clears a previous choice. A lone origin has nothing to
   route between and keeps the plain URL — which is why `publicURL` takes the
   origin count.
@@ -488,13 +490,15 @@ Two things there will bite if you change them without knowing why:
 
 - **The page builds its socket URL as `"/attach" + location.search`.** A
   websocket handshake carries no `Referer`, so the router cannot route it as a
-  subresource, and one that names no origin goes to the first. Drop the
-  suffix and every container tile's socket reaches the first origin.
+  subresource, and one that names no origin goes to the default origin. Drop
+  the suffix and every container tile's socket reaches that.
 - **`attach.AttacherImpl.Attach` serves an origin in place.** It records the
-  loopback address on the origins with `Serve`, so `Dialable()` stays the same
-  length and order as `All()`: place *n* in one is place *n* in the other for
-  the router, `publicURL`, the reported map and the multiview tiles, and the origin keeps
-  its scheme, which a token's scope is held against.
+  loopback address on the origins with `Serve`, by the origin's `Index`, so
+  `Dial(origin)` answers that address in place of its URI, and the origin
+  keeps its scheme, which a token's scope is held against. Nothing pairs two
+  lists by position: an origin `share` added can be removed by `unshare`, and
+  the rest keep their `Index`, their ID and their address. `Index` only
+  grows, a removed one's never reused.
 - **One attach per `Server`, not per page.** `attach.session` opens the target
   once, so a refresh is not an event the container can see. Every byte goes
   through a terminal emulator, and a viewer arriving late renders the screen —

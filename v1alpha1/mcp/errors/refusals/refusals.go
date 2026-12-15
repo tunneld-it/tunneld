@@ -41,6 +41,7 @@ type Detail struct {
 	Scheme        string         `json:"scheme,omitempty" jsonschema:"the origin's scheme, or the scheme the call passed"`
 	Scope         string         `json:"scope,omitempty" jsonschema:"the scope the call needs"`
 	Header        string         `json:"header,omitempty" jsonschema:"the header's name"`
+	Argument      string         `json:"argument,omitempty" jsonschema:"the argument refused"`
 	Reason        string         `json:"reason,omitempty" jsonschema:"what went wrong, as tunneld found it"`
 }
 
@@ -183,6 +184,26 @@ func ServesBySignIn(origin v1.Origin) error {
 func Unserved(origin v1.Origin, err error) error {
 	return refusal(Detail{Code: "unserved", Origin: origin.Label(), Reason: err.Error()}, "nothing was added; check the program is on this machine, or the container is running, and try again",
 		fmt.Errorf("Could not serve %s: %w", origin.Label(), err))
+}
+
+// BadArgument is the refusal for a call's argument, err saying why.
+func BadArgument(argument string, err error) error {
+	return refusal(Detail{Code: "bad_argument", Argument: argument, Reason: err.Error()}, "",
+		fmt.Errorf("%s: %w", argument, err))
+}
+
+// NotShared is the refusal for unsharing origin, one the run was started
+// with rather than one share added.
+func NotShared(origin v1.Origin) error {
+	return refusal(Detail{Code: "not_shared", Origin: origin.Label(), ID: origin.ID()}, "only what share added can be unshared",
+		fmt.Errorf("%s is one this run started with", origin.ID()))
+}
+
+// PortsOnly is the refusal for tool asked by a sign-in about origin, a
+// program: a sign-in shares and unshares ports only.
+func PortsOnly(tool string, origin v1.Origin) error {
+	return refusal(Detail{Code: "ports_only", Origin: origin.Label(), Scheme: string(origin.Scheme)}, "a sign-in shares and unshares ports; the client that started this tunneld, over stdio, or the tunnel's secret, programs",
+		fmt.Errorf("This sign-in can't %s %s: it is a program", tool, origin.Label()))
 }
 
 // BadHeader is the refusal for header name, err saying why.

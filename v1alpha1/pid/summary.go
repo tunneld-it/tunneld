@@ -39,24 +39,27 @@ func (s Style) dim(text string) string  { return s.paint("2", text) }
 func (s Style) cyan(text string) string { return s.paint("36", text) }
 
 // served is every origin run serves, in index order: those it was started
-// with, then those origin_add added; started is how many it was started
-// with, which are all the multiview panel frames.
-// address is the i-th origin's address under base, raw as the run recorded
-// it: base with the origin's ID, as the run computed it, as a bare parameter.
-func address(base string, i int, raw string) string {
-	u, err := url.Parse(raw)
-	if err != nil {
-		return base
+// with, then those origin_add or share added, with each one's ID; started is
+// how many it was started with, which are all the multiview panel frames.
+// The IDs are the run's own, TUNNELD_ORIGIN_IDS; a file with none, or not one
+// for each origin, is from a run that removed none, whose IDs are worked out
+// from each origin's place.
+func served(run Run) (raws, ids []string, started int) {
+	raws = split(run.Env["TUNNELD_ORIGINS"])
+	started = len(raws)
+	raws = append(raws, split(run.Env["TUNNELD_ADDED_ORIGINS"])...)
+	if ids = split(run.Env["TUNNELD_ORIGIN_IDS"]); len(ids) == len(raws) {
+		return raws, ids, started
 	}
-	o := origins.NewOrigin(u)
-	o.Index = i
-	return base + "?" + o.ID()
-}
-
-func served(run Run) (origins []string, started int) {
-	origins = split(run.Env["TUNNELD_ORIGINS"])
-	started = len(origins)
-	return append(origins, split(run.Env["TUNNELD_ADDED_ORIGINS"])...), started
+	ids = make([]string, len(raws))
+	for i, raw := range raws {
+		if u, err := url.Parse(raw); err == nil {
+			o := origins.NewOrigin(u)
+			o.Index = i
+			ids[i] = o.ID()
+		}
+	}
+	return raws, ids, started
 }
 
 // Addresses is what run is printed on stdout, one per line, the way a run
@@ -69,7 +72,7 @@ func Addresses(run Run) []string {
 		return nil
 	}
 	base := "https://" + host + "/"
-	origins, started := served(run)
+	origins, ids, started := served(run)
 	if len(origins) <= 1 {
 		return []string{base}
 	}
@@ -79,7 +82,7 @@ func Addresses(run Run) []string {
 		out, first = []string{base}, started
 	}
 	for i := first; i < len(origins); i++ {
-		out = append(out, address(base, i, origins[i]))
+		out = append(out, base+"?"+ids[i])
 	}
 	return out
 }
@@ -108,7 +111,7 @@ func Summary(w io.Writer, run Run, already bool, s Style) {
 		lines = append(lines, "  Your application is now available at the address above.", "")
 	} else {
 		base := "https://" + host + "/"
-		origins, started := served(run)
+		origins, ids, started := served(run)
 		columns := s.Columns
 		if columns <= 0 || columns > 78 {
 			columns = 78
@@ -124,14 +127,14 @@ func Summary(w io.Writer, run Run, already bool, s Style) {
 			lines = append(lines, "  "+s.cyan(base)+"  "+arrow+" "+label(first))
 		} else {
 			width := 0
-			for i, o := range origins {
-				width = max(width, len(address(base, i, o)))
+			for _, id := range ids {
+				width = max(width, len(base+"?"+id))
 			}
 			if run.Env["TUNNELD_MULTIVIEW"] == "true" && started > 1 {
 				lines = append(lines, "  "+s.cyan(pad(base, width))+"  "+arrow+" multiview")
 			}
 			for i, o := range origins {
-				lines = append(lines, "  "+s.cyan(pad(address(base, i, o), width))+"  "+arrow+" "+label(o))
+				lines = append(lines, "  "+s.cyan(pad(base+"?"+ids[i], width))+"  "+arrow+" "+label(o))
 			}
 		}
 		lines = append(lines, "")
@@ -155,7 +158,7 @@ func List(w io.Writer, runs []Run) {
 				fields = append(fields, home(pwd))
 			}
 			var labels []string
-			origins, _ := served(r)
+			origins, _, _ := served(r)
 			for _, o := range origins {
 				labels = append(labels, label(o))
 			}
@@ -191,7 +194,7 @@ type listed struct {
 func ListJSON(w io.Writer, runs []Run) error {
 	out := make([]listed, 0, len(runs))
 	for _, r := range runs {
-		origins, _ := served(r)
+		origins, _, _ := served(r)
 		l := listed{Pid: r.Pid, Key: r.Key, Cwd: r.Env["PWD"], Origins: origins, Env: absolute(r.EnvPath), Log: absolute(r.LogPath)}
 		if host := r.Env[tunnel.HostnameEnv]; host != "" {
 			l.Address = "https://" + host + "/"

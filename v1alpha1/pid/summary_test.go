@@ -6,13 +6,14 @@ package pid
 import (
 	"encoding/json"
 	"net/url"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
 
-	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
@@ -247,20 +248,38 @@ func TestListJSONPathsAreAbsolute(t *testing.T) {
 	}
 }
 
-// TestAddressIsTheRunsID pins that -l, in another process, names each origin
-// by the ID the run gave it: from the URL the run recorded and its place.
-func TestAddressIsTheRunsID(t *testing.T) {
-	var listed []v1.Origin
-	for _, raw := range []string{"http://localhost:3000", "exec:///usr/bin/claude?arg=--resume", "exec:///usr/bin/claude", "attach://dockerd/web"} {
-		u, err := url.Parse(raw)
-		if err != nil {
-			t.Fatal(err)
-		}
-		listed = append(listed, origins.NewOrigin(u))
+// TestAddressesAreTheRunsIDs pins that -l, in another process, names each
+// origin by the ID the run gave it, from the run's file: after an origin
+// shared before others is unshared, the ones after it keep the IDs the run
+// gave them, which their place no longer says.
+func TestAddressesAreTheRunsIDs(t *testing.T) {
+	list := origins.New(origins.WithOrigins(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:3000"})))
+	gone := list.Append(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:4000"}))
+	list.Append(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:5000"}))
+	if _, err := list.Remove(gone.ID()); err != nil {
+		t.Fatal(err)
 	}
-	for i, o := range origins.New(origins.WithOrigins(listed...)).All() {
-		if got, want := address("https://t.example/", i, o.URL().String()), "https://t.example/?"+o.ID(); got != want {
-			t.Errorf("address of %s = %q, want the run's %q", o.URL(), got, want)
-		}
+	list.Append(origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:6000"}))
+	saved := cache.New(cache.WithDir(t.TempDir()), cache.WithOrigins(list), cache.WithToken(`{"token":{}}`), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "t.example"}))
+	saved.Save()
+	file, err := os.ReadFile(saved.Path(list))
+	if err != nil {
+		t.Fatal(err)
 	}
+	var want []string
+	for _, o := range list.All() {
+		want = append(want, "https://t.example/?"+o.ID())
+	}
+	if got := Addresses(Run{Env: envFile(string(file))}); !slices.Equal(got, want) {
+		t.Errorf("Addresses = %q, want the run's own %q", got, want)
+	}
+}
+
+// address is origin i's address under base, its ID worked out from its place,
+// as -l does for a file with no TUNNELD_ORIGIN_IDS.
+func address(base string, i int, raw string) string {
+	u, _ := url.Parse(raw)
+	o := origins.NewOrigin(u)
+	o.Index = i
+	return base + "?" + o.ID()
 }

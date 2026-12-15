@@ -464,7 +464,11 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 		}
 		fmt.Fprintln(w, line)
 	}
-	addr := cmp.Or(view, publicURL(public, all, 0))
+	addr := public.String()
+	if def := v1.DefaultOrigin(all); def >= 0 {
+		addr = publicURL(public, all, def)
+	}
+	addr = cmp.Or(view, addr)
 	if !r.silent && r.screen == nil {
 		switch {
 		case view != "":
@@ -503,7 +507,8 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	// this function's: it is handed the attached origins and this command's own
 	// streams and says nil when there is nothing to draw or nowhere to draw
 	// it. One page, never a fan of tabs — the panel when there is one, since
-	// it reaches every origin, and otherwise the default origin itself.
+	// it reaches every origin, and otherwise the default origin itself: the
+	// first port, else the first origin.
 	//
 	// Reported after the addresses, so what a person came for is on the
 	// screen before a frame takes it, and left behind when that frame ends: a

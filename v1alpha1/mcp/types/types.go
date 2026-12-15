@@ -56,6 +56,27 @@ type Origin struct {
 	Refusal *refusals.Detail `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
 }
 
+// Shared is what share, shared and unshare answer: the machine, and the
+// origins shared, listed or unshared, as sessions.
+type Shared struct {
+	Machine  v1types.Machine   `json:"machine"`
+	Sessions []v1types.Session `json:"sessions"`
+	Refusal  *refusals.Detail  `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
+}
+
+// Attributes is what a share, shared or unshare span says of s: how many,
+// and their ids, never a program's arguments.
+func (s Shared) Attributes() []attribute.KeyValue {
+	ids := make([]string, len(s.Sessions))
+	for i, session := range s.Sessions {
+		ids[i] = session.ID
+	}
+	return append([]attribute.KeyValue{
+		attribute.Int("tunneld.shared.count", len(s.Sessions)),
+		attribute.StringSlice("tunneld.shared.id", ids),
+	}, refusal(s.Refusal)...)
+}
+
 // Sessions is what terminal_sessions answers.
 type Sessions struct {
 	Machine  v1types.Machine   `json:"machine"`

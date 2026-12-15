@@ -143,6 +143,26 @@ func (c Context) Terminal(ctx context.Context, tool, url string, start time.Time
 	return term, nil
 }
 
+// Changed is what a tool does once it has changed the run's origins: the
+// run's file saved, for -l, every served origin told its address again, since
+// the first goes from the bare address to its ?<id> once there are two and
+// back once there is one, and the machine answered.
+func (c Context) Changed() v1types.Machine {
+	if c.Cache != nil {
+		c.Cache.Save()
+	}
+	machine := c.Machine()
+	if c.Attached != nil && machine.Tunnel != "" && c.Origins != nil {
+		all := c.Origins.All()
+		public := make([]string, len(all))
+		for i, o := range all {
+			public[i] = Address(machine.Tunnel, o, len(all))
+		}
+		c.Attached.Announce(public)
+	}
+	return machine
+}
+
 // ChangesOrigins is nil when the caller may change the run's origins, else
 // why not, logged: the client that started this tunneld, over stdio, the
 // tunnel's secret, which opens every tool, or a token holding

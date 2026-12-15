@@ -117,6 +117,14 @@ type Origin struct {
 	// place of any a visitor sent under those names. Never encoded: they
 	// can be credentials.
 	Headers http.Header `json:"-"`
+	// Dir is the directory an exec origin's program runs in, "" for the one
+	// tunneld runs in. Not in its URI, its ID or anything recorded.
+	Dir string `json:"-"`
+	// Env is what an exec origin's program has in its environment beyond
+	// what every program tunneld runs has, as NAME=value, a later one
+	// winning. Never in its URI, its ID or anything recorded: a value can be
+	// a credential.
+	Env []string `json:"-"`
 	// Added is whether it joined while the run lasted rather than being
 	// settled at its start: it never counts toward the run's key, and on a
 	// public name it is dialed only at a public address.

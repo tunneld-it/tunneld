@@ -27,6 +27,7 @@ import (
 	"unicode"
 
 	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/shellutil"
 )
 
 // keyWidth is how much of the digest a key carries. Sixteen hex characters is
@@ -46,14 +47,18 @@ type Option = v1.Option[*OriginsImpl]
 // OriginsImpl is the default Origins: a list, the directory it was settled
 // in, and where each served origin is dialed. The directory is fixed once
 // New returns; the list grows by Add while it is settled and by Append while
-// the run lasts, and never shrinks. Safe for concurrent use.
+// the run lasts, and loses only what Append added, by Remove. Safe for
+// concurrent use.
 type OriginsImpl struct {
 	mu sync.RWMutex
 	// dir is the working directory this run's identity is scoped to, so two
 	// projects serving :3000 are two tunnels rather than one.
 	dir     string
 	origins []v1.Origin
-	// served is where Serve said each served origin answers, by index.
+	// next is the Index the next origin gets: one more than any so far,
+	// so a removed origin's is never another's.
+	next int
+	// served is where each served origin answers, by its Index.
 	served map[int]url.URL
 }
 
@@ -120,7 +125,8 @@ func (o *OriginsImpl) Add(origins ...v1.Origin) {
 	defer o.mu.Unlock()
 	for _, origin := range origins {
 		origin = clone(origin)
-		origin.Index = len(o.origins)
+		origin.Index = o.next
+		o.next++
 		o.origins = append(o.origins, origin)
 	}
 }
@@ -130,9 +136,29 @@ func (o *OriginsImpl) Append(origin v1.Origin) v1.Origin {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	origin = clone(origin)
-	origin.Index, origin.Added = len(o.origins), true
+	origin.Index, origin.Added = o.next, true
+	o.next++
 	o.origins = append(o.origins, origin)
 	return clone(origin)
+}
+
+// Remove implements v1.Origins: an origin Append or AppendServed added, by
+// its ID, and where it was served with it.
+func (o *OriginsImpl) Remove(id string) (v1.Origin, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	for i, origin := range o.origins {
+		if origin.ID() != id {
+			continue
+		}
+		if !origin.Added {
+			return v1.Origin{}, fmt.Errorf("%w: %s was not added while the run lasts", v1.ErrInvalidOrigin, id)
+		}
+		o.origins = slices.Delete(o.origins, i, i+1)
+		delete(o.served, origin.Index)
+		return clone(origin), nil
+	}
+	return v1.Origin{}, fmt.Errorf("%w: %s names no origin of this run", v1.ErrInvalidOrigin, id)
 }
 
 // AppendServed is Append for an origin already served at at: the address
@@ -142,7 +168,8 @@ func (o *OriginsImpl) AppendServed(origin v1.Origin, at *url.URL) v1.Origin {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	origin = clone(origin)
-	origin.Index, origin.Added = len(o.origins), true
+	origin.Index, origin.Added = o.next, true
+	o.next++
 	o.origins = append(o.origins, origin)
 	if at != nil {
 		if o.served == nil {
@@ -206,16 +233,17 @@ func (o *OriginsImpl) From(raw string) (v1.Origin, error) {
 		}
 		return v1.Origin{}, fmt.Errorf("%w: %q names no origin of this run", v1.ErrInvalidOrigin, raw)
 	}
-	return clone(o.origins[0]), nil
+	return clone(o.origins[v1.DefaultOrigin(o.origins)]), nil
 }
 
-// clone is origin with nothing shared: its Args, its Headers and its URI's
-// credentials are its own.
+// clone is origin with nothing shared: its Args, its Headers, its Env and its
+// URI's credentials are its own.
 func clone(origin v1.Origin) v1.Origin {
 	origin.Args = slices.Clone(origin.Args)
 	if origin.Headers != nil {
 		origin.Headers = origin.Headers.Clone()
 	}
+	origin.Env = slices.Clone(origin.Env)
 	origin.URI = *origin.URL()
 	return origin
 }
@@ -233,22 +261,17 @@ func (o *OriginsImpl) Serve(i int, at *url.URL) {
 	if o.served == nil {
 		o.served = map[int]url.URL{}
 	}
-	o.served[i] = *at
+	o.served[o.origins[i].Index] = *at
 }
 
-// Dialable implements v1.Origins.
-func (o *OriginsImpl) Dialable() []*url.URL {
+// Dial implements v1.Origins.
+func (o *OriginsImpl) Dial(origin v1.Origin) *url.URL {
 	o.mu.RLock()
 	defer o.mu.RUnlock()
-	out := make([]*url.URL, len(o.origins))
-	for i, origin := range o.origins {
-		if at, ok := o.served[i]; ok {
-			out[i] = &at
-			continue
-		}
-		out[i] = origin.URL()
+	if at, ok := o.served[origin.Index]; ok {
+		return &at
 	}
-	return out
+	return origin.URL()
 }
 
 // Key implements v1.Origins: the directory, each of sessionEnv that is set, and
@@ -424,62 +447,6 @@ func split(word string, words []string) (args, rest []string) {
 	return words, nil
 }
 
-// fields splits one word into the words a shell would have made of it had the
-// outer quotes not been there: whitespace separates, single quotes keep
-// everything literal, double quotes keep everything but a backslash escape,
-// and a backslash outside quotes keeps the next character. An unclosed quote
-// runs to the end rather than failing — the word already reached us, and
-// what it meant is clearer kept than dropped.
-func fields(word string) []string {
-	var (
-		out   []string
-		cur   strings.Builder
-		open  bool // something has gone into cur, even if empty ("")
-		quote rune // 0, '\'', or '"'
-	)
-	flush := func() {
-		if open {
-			out = append(out, cur.String())
-			cur.Reset()
-			open = false
-		}
-	}
-	rs := []rune(word)
-	for i := 0; i < len(rs); i++ {
-		r := rs[i]
-		switch {
-		case quote == '\'':
-			if r == '\'' {
-				quote = 0
-			} else {
-				cur.WriteRune(r)
-			}
-		case quote == '"':
-			if r == '"' {
-				quote = 0
-			} else if r == '\\' && i+1 < len(rs) && strings.ContainsRune("\"\\$`", rs[i+1]) {
-				i++
-				cur.WriteRune(rs[i])
-			} else {
-				cur.WriteRune(r)
-			}
-		case r == '\'' || r == '"':
-			quote, open = r, true
-		case r == '\\' && i+1 < len(rs):
-			i++
-			cur.WriteRune(rs[i])
-			open = true
-		case unicode.IsSpace(r):
-			flush()
-		default:
-			cur.WriteRune(r)
-			open = true
-		}
-	}
-	flush()
-	return out
-}
-
 // isOrigin reports whether a word can only be an origin: a port shorthand
 // (":8000") or a URL with a scheme ("http://…", "attach://…"). Anything else
 // after a program is the program's.
@@ -559,13 +526,20 @@ func Parse(log v1.Logger, settled []string) *OriginsImpl {
 		// so the words after it on the line are origins again and a bare
 		// `bash` after `'next dev'` is a second terminal, not next's third
 		// argument. Quoting is also how a program with arguments reads inside
-		// a comma-separated TUNNELD_ORIGINS.
-		if fs := fields(s); len(fs) > 1 {
-			if path, ok := Resolve(fs[0]); ok {
-				add(word, program(&url.URL{Scheme: string(v1.ExecScheme), Path: path}, fs[1:]))
+		// a comma-separated TUNNELD_ORIGINS. Read by shellutil.Argv, as every
+		// program written as a line is: no shell runs it, so a line carrying
+		// what one would act on is refused rather than passed on as words.
+		if strings.ContainsFunc(s, unicode.IsSpace) {
+			argv, err := shellutil.Argv(s)
+			if err != nil {
+				log.Warn("dropping an origin", "origin", s, "reason", "not one program and its arguments: "+err.Error())
 				continue
 			}
-			log.Warn("dropping an origin", "origin", s, "reason", "has spaces but "+fs[0]+" names no program that can be run")
+			if path, ok := Resolve(argv[0]); ok {
+				add(word, program(&url.URL{Scheme: string(v1.ExecScheme), Path: path}, argv[1:]))
+				continue
+			}
+			log.Warn("dropping an origin", "origin", s, "reason", "has spaces but "+argv[0]+" names no program that can be run")
 			continue
 		}
 		if !strings.Contains(s, "://") {

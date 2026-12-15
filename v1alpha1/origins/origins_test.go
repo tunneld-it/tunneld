@@ -4,12 +4,12 @@
 package origins
 
 import (
+	"errors"
 	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
 	"runtime"
-	"slices"
 	"testing"
 
 	v1 "github.com/tunneld-it/tunneld/v1"
@@ -331,7 +331,7 @@ func TestAppend(t *testing.T) {
 	if got := o.AppendServed(shell, at); got.Index != 2 || !got.Added {
 		t.Errorf("AppendServed = %+v, want index 2, added", got)
 	}
-	if dialed := o.Dialable(); len(dialed) != 3 || dialed[1].String() != "https://api.example.com" || dialed[2].String() != at.String() {
+	if dialed := dialable(o); len(dialed) != 3 || dialed[1].String() != "https://api.example.com" || dialed[2].String() != at.String() {
 		t.Errorf("Dialable() = %v, want the address as given, then the program where it is served", dialed)
 	}
 	if o.Key() != key {
@@ -406,23 +406,57 @@ func write(t *testing.T, dir, name string, mode os.FileMode) string {
 	return path
 }
 
-func TestFieldsSplitLikeAShell(t *testing.T) {
-	for _, tc := range []struct {
-		in   string
-		want []string
-	}{
-		{"python3 -m http.server 8000", []string{"python3", "-m", "http.server", "8000"}},
-		{"  spaced   out  ", []string{"spaced", "out"}},
-		{`bash -c 'echo hi there'`, []string{"bash", "-c", "echo hi there"}},
-		{`bash -c "echo \"quoted\" $x"`, []string{"bash", "-c", `echo "quoted" $x`}},
-		{`printf a\ b`, []string{"printf", "a b"}},
-		{`echo ''`, []string{"echo", ""}},
-		{`echo 'unclosed`, []string{"echo", "unclosed"}},
-		{"single", []string{"single"}},
-		{"", nil},
-	} {
-		if got := fields(tc.in); !slices.Equal(got, tc.want) {
-			t.Errorf("fields(%q) = %q, want %q", tc.in, got, tc.want)
-		}
+// dialable is where each of list's origins is dialed, in order.
+func dialable(list v1.Origins) []*url.URL {
+	all := list.All()
+	out := make([]*url.URL, len(all))
+	for i, o := range all {
+		out[i] = list.Dial(o)
+	}
+	return out
+}
+
+// TestRemove pins Remove: an added origin leaves the run and where it was
+// served with it; one the run was started with, or an ID of none, is refused;
+// the rest keep their Index and ID; and the next origin never gets a removed
+// one's Index.
+func TestRemove(t *testing.T) {
+	o := New(WithOrigins(NewOrigin(must(t, "http://localhost:3000"))))
+	api := o.Append(NewOrigin(must(t, "https://api.example.com")))
+	shell := o.AppendServed(NewOrigin(must(t, "exec:///bin/sh")), must(t, "http://127.0.0.1:5000"))
+
+	if _, err := o.Remove(o.At(0).ID()); !errors.Is(err, v1.ErrInvalidOrigin) {
+		t.Errorf("Remove(the run's own) = %v, want it refused", err)
+	}
+	if _, err := o.Remove("00000000"); !errors.Is(err, v1.ErrInvalidOrigin) {
+		t.Errorf("Remove(no origin's) = %v, want it refused", err)
+	}
+	got, err := o.Remove(api.ID())
+	if err != nil || got.ID() != api.ID() {
+		t.Fatalf("Remove(api) = %+v, %v; want api", got, err)
+	}
+	if o.Len() != 2 || o.At(1).ID() != shell.ID() || o.At(1).Index != shell.Index {
+		t.Errorf("after Remove: %+v, want the first and the shell, the shell's Index and ID unchanged", o.All())
+	}
+	if _, err := o.Remove(api.ID()); !errors.Is(err, v1.ErrInvalidOrigin) {
+		t.Errorf("Remove(api) again = %v, want it refused", err)
+	}
+	if next := o.Append(NewOrigin(must(t, "http://localhost:4000"))); next.Index == api.Index || next.Index <= shell.Index {
+		t.Errorf("the next origin's Index = %d, want past %d, never %d again", next.Index, shell.Index, api.Index)
+	}
+	if _, err := o.Remove(shell.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if at := o.Dial(shell); at.String() != "exec:///bin/sh" {
+		t.Errorf("Dial(a removed served origin) = %s, want its URI, the server forgotten", at)
+	}
+}
+
+// TestFromTheBareAddress pins From reading an address with no ?<id> as the
+// router does: the default origin, the first port over a program before it.
+func TestFromTheBareAddress(t *testing.T) {
+	list := New(WithOrigins(NewOrigin(must(t, "exec:///bin/sh")), NewOrigin(must(t, "http://localhost:3000"))))
+	if got, err := list.From("https://0tabc.tunneld.domain/"); err != nil || got.Ref != "localhost:3000" {
+		t.Errorf("From(the bare address) = %+v, %v; want the first port", got, err)
 	}
 }

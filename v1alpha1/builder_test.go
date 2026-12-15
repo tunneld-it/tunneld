@@ -2154,7 +2154,7 @@ func TestParseOriginsAccepts(t *testing.T) {
 			if err := h.run(t, ctx); err != nil {
 				t.Fatalf("run(%q) = %v, want ok", tc.in, err)
 			}
-			got := h.router.origins.Dialable()
+			got := dialable(h.router.origins)
 			if len(got) != len(tc.want) {
 				t.Fatalf("run(%q) routed %d origins, want %d", tc.in, len(got), len(tc.want))
 			}
@@ -2342,6 +2342,7 @@ func TestOriginsDropsTheUnusable(t *testing.T) {
 			[]string{"http://localhost:3000", "http://localhost:4000"},
 			"ftp://localhost:21",
 		},
+		{"a quoted group a shell would act on", []string{"go run . 2>&1"}, nil, "not one program and its arguments: a redirection (>&)"},
 		{"a websockets marker is no scheme", []string{"http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000"}, "http+ws"},
 		{"the marker on a container", []string{"attach+ws://dockerd/api"}, nil, "attach+ws"},
 		{"a container with no provider or name", []string{"attach://"}, nil, "names no container"},
@@ -3053,7 +3054,7 @@ func TestReportNamesAProgramWithoutItsArguments(t *testing.T) {
 	}
 	// The router in front of the tunnel was still handed the origin whole;
 	// the arguments are the attacher's to read off it.
-	if got := h.router.origins.Dialable(); len(got) != 1 || got[0].Query().Get(v1.ArgKey) != "-d" {
+	if got := dialable(h.router.origins); len(got) != 1 || got[0].Query().Get(v1.ArgKey) != "-d" {
 		t.Errorf("router was given %v, want the origin with its arguments", got)
 	}
 }
@@ -4587,4 +4588,14 @@ func TestPayloadOriginWins(t *testing.T) {
 // idAt is the ID a run settled from words gives its origin i.
 func idAt(i int, words ...string) string {
 	return origins.Parse(slog.New(slog.DiscardHandler), words).At(i).ID()
+}
+
+// dialable is where each of list's origins is dialed, in order.
+func dialable(list v1.Origins) []*url.URL {
+	all := list.All()
+	out := make([]*url.URL, len(all))
+	for i, o := range all {
+		out[i] = list.Dial(o)
+	}
+	return out
 }

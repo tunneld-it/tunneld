@@ -1069,9 +1069,10 @@ func (s *stubTargets) Provider() v1.Provider {
 	return cmp.Or(s.provider, v1.DockerProvider)
 }
 
-func (s *stubTargets) Open(_ context.Context, ref string, args []string, _ *slog.Logger) (Target, error) {
+func (s *stubTargets) Open(_ context.Context, origin v1.Origin, _ *slog.Logger) (Target, error) {
+	ref := origin.Ref
 	s.asked = append(s.asked, ref)
-	s.args = append(s.args, args)
+	s.args = append(s.args, origin.Args)
 	if s.failOn > 0 && len(s.asked) == s.failOn {
 		return nil, errors.New("no such container")
 	}
@@ -1090,7 +1091,8 @@ type exitTargets struct {
 
 func (e *exitTargets) Scheme() v1.Scheme     { return v1.ExecScheme }
 func (e *exitTargets) Provider() v1.Provider { return "" }
-func (e *exitTargets) Open(_ context.Context, ref string, _ []string, _ *slog.Logger) (Target, error) {
+func (e *exitTargets) Open(_ context.Context, origin v1.Origin, _ *slog.Logger) (Target, error) {
+	ref := origin.Ref
 	return &exitTarget{stubTarget: &stubTarget{name: ref}, code: e.codes[ref], end: e.end[ref]}, nil
 }
 
@@ -1150,7 +1152,7 @@ type oneTarget struct{ target Target }
 
 func (o oneTarget) Scheme() v1.Scheme     { return v1.ExecScheme }
 func (o oneTarget) Provider() v1.Provider { return "" }
-func (o oneTarget) Open(context.Context, string, []string, *slog.Logger) (Target, error) {
+func (o oneTarget) Open(context.Context, v1.Origin, *slog.Logger) (Target, error) {
 	return o.target, nil
 }
 
@@ -1223,12 +1225,12 @@ func TestAttachPicksTheProviderByScheme(t *testing.T) {
 	}
 	// The http origin passes through as itself; the other two were replaced by
 	// the loopback servers standing in for them, at their own indexes.
-	if got := display.Dialable()[0].String(); got != "http://localhost:3000" {
+	if got := dialable(display)[0].String(); got != "http://localhost:3000" {
 		t.Errorf("origin 0 = %q, want the address untouched", got)
 	}
 	for _, at := range []int{1, 2} {
-		if got := display.Dialable()[at].Hostname(); got != "127.0.0.1" {
-			t.Errorf("origin %d = %q, want a loopback server", at, display.Dialable()[at])
+		if got := dialable(display)[at].Hostname(); got != "127.0.0.1" {
+			t.Errorf("origin %d = %q, want a loopback server", at, dialable(display)[at])
 		}
 	}
 }
@@ -1645,18 +1647,18 @@ func TestAttachKeepsOrder(t *testing.T) {
 	}
 	defer closer.Close()
 
-	if got := len(display.Dialable()); got != display.Len() {
-		t.Fatalf("Dialable() has %d entries, want %d", got, display.Len())
+	if got := len(dialable(display)); got != display.Len() {
+		t.Fatalf("dialable() has %d entries, want %d", got, display.Len())
 	}
-	if got := display.Dialable()[0].String(); got != "http://localhost:3000" {
-		t.Errorf("Dialable()[0] = %q, want the http origin unchanged", got)
+	if got := dialable(display)[0].String(); got != "http://localhost:3000" {
+		t.Errorf("dialable()[0] = %q, want the http origin unchanged", got)
 	}
-	if got := display.Dialable()[2].String(); got != "http://localhost:4000" {
-		t.Errorf("Dialable()[2] = %q, want the http origin unchanged", got)
+	if got := dialable(display)[2].String(); got != "http://localhost:4000" {
+		t.Errorf("dialable()[2] = %q, want the http origin unchanged", got)
 	}
 	for _, i := range []int{1, 3} {
-		if !strings.HasPrefix(display.Dialable()[i].Host, "127.0.0.1:") {
-			t.Errorf("Dialable()[%d] = %q, want a loopback origin", i, display.Dialable()[i])
+		if !strings.HasPrefix(dialable(display)[i].Host, "127.0.0.1:") {
+			t.Errorf("dialable()[%d] = %q, want a loopback origin", i, dialable(display)[i])
 		}
 	}
 	if want := []string{"api", "db"}; !slices.Equal(targets.asked, want) {
@@ -1686,8 +1688,8 @@ func TestAttachKeepsWhatEachOriginIs(t *testing.T) {
 				want.Index, want.Scheme, want.Provider, want.Ref, want.URL())
 		}
 	}
-	if got := display.Dialable()[1]; !strings.HasPrefix(got.Host, "127.0.0.1:") {
-		t.Errorf("Dialable()[1] = %q, want the loopback address it is served at", got)
+	if got := dialable(display)[1]; !strings.HasPrefix(got.Host, "127.0.0.1:") {
+		t.Errorf("dialable()[1] = %q, want the loopback address it is served at", got)
 	}
 }
 
@@ -1767,7 +1769,7 @@ func TestAttachedAdd(t *testing.T) {
 	if added.Index != 1 || !added.Added || list.Len() != 2 || !slices.Equal(targets.asked, []string{"web"}) {
 		t.Fatalf("Add = %+v, origins %d, opened %q; want web at index 1, added, opened once", added, list.Len(), targets.asked)
 	}
-	if at := list.Dialable()[1]; at.Scheme != "http" || !strings.HasPrefix(at.Host, "127.0.0.1:") {
+	if at := dialable(list)[1]; at.Scheme != "http" || !strings.HasPrefix(at.Host, "127.0.0.1:") {
 		t.Errorf("origin 1 is dialed at %v, want its loopback server", at)
 	}
 	if _, ok := servers.Terminal(1); !ok {
@@ -1784,6 +1786,21 @@ func TestAttachedAdd(t *testing.T) {
 	targets.failOn = 2
 	if _, err := servers.Add(mustOrigins(t, "attach://dockerd/gone")[0]); err == nil || list.Len() != 2 {
 		t.Errorf("Add of a target that will not open = %v, %d origins; want an error and nothing added", err, list.Len())
+	}
+
+	// Removed, the added origin's server closes its target, and its terminal
+	// is gone; an origin it never served is nothing to remove.
+	if err := servers.Remove(added); err != nil {
+		t.Fatalf("Remove: %v", err)
+	}
+	if !targets.opened[0].closed.Load() {
+		t.Error("Remove left the added target open")
+	}
+	if _, ok := servers.Terminal(added.Index); ok {
+		t.Error("a terminal at the removed origin's index")
+	}
+	if err := servers.Remove(list.At(0)); err != nil {
+		t.Errorf("Remove of an origin it does not serve = %v, want nothing", err)
 	}
 }
 
@@ -1802,9 +1819,9 @@ func TestAttachWithoutContainers(t *testing.T) {
 	if len(targets.asked) != 0 {
 		t.Errorf("opened %q, want nothing", targets.asked)
 	}
-	for i, u := range display.Dialable() {
+	for i, u := range dialable(display) {
 		if u.String() != display.At(i).URL().String() {
-			t.Errorf("Dialable()[%d] = %q, want the original origin", i, u)
+			t.Errorf("dialable()[%d] = %q, want the original origin", i, u)
 		}
 	}
 }
@@ -1826,8 +1843,8 @@ func TestAttachUnwindsOnFailure(t *testing.T) {
 	if !targets.opened[0].closed.Load() {
 		t.Error("the first container's target was left open")
 	}
-	if got := display.Dialable()[0].String(); got != "attach://dockerd/api" {
-		t.Errorf("Dialable()[0] = %q after a failed Attach, want the origin, not a closed server", got)
+	if got := dialable(display)[0].String(); got != "attach://dockerd/api" {
+		t.Errorf("dialable()[0] = %q after a failed Attach, want the origin, not a closed server", got)
 	}
 }
 
@@ -1853,8 +1870,8 @@ func TestAttachHasRoomForASecondVerb(t *testing.T) {
 	if want := []string{"api"}; !slices.Equal(execInto.asked, want) {
 		t.Errorf("the provider was asked for %v, want %v", execInto.asked, want)
 	}
-	if d := display.Dialable(); len(d) != 1 || d[0].Scheme != "http" || display.At(0).Scheme != v1.ExecScheme {
-		t.Errorf("Dialable() = %v, want the loopback server standing in for the exec origin", d)
+	if d := dialable(display); len(d) != 1 || d[0].Scheme != "http" || display.At(0).Scheme != v1.ExecScheme {
+		t.Errorf("dialable() = %v, want the loopback server standing in for the exec origin", d)
 	}
 	if got := execInto.opened[0].Origin(); got != "exec://dockerd/api" {
 		t.Errorf("the target's origin = %q, want it spelled back whole", got)
@@ -1951,4 +1968,14 @@ func TestRestartIsNothingForAContainer(t *testing.T) {
 		t.Error("restart ended a container's run")
 	default:
 	}
+}
+
+// dialable is where each of list's origins is dialed, in order.
+func dialable(list v1.Origins) []*url.URL {
+	all := list.All()
+	out := make([]*url.URL, len(all))
+	for i, o := range all {
+		out[i] = list.Dial(o)
+	}
+	return out
 }

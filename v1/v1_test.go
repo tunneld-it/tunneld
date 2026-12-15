@@ -103,3 +103,25 @@ func TestExitError(t *testing.T) {
 		t.Errorf("ExitError without one = %q", got)
 	}
 }
+
+// TestDefaultOrigin pins the origin a request naming none reaches: the first
+// port, an address the tunnel dials, wherever it is listed; else the first
+// origin; none in an empty list.
+func TestDefaultOrigin(t *testing.T) {
+	program, web := v1.Origin{Scheme: v1.ExecScheme, Ref: "/bin/sh"}, v1.Origin{Scheme: v1.HttpScheme, Ref: "localhost:3000"}
+	container := v1.Origin{Scheme: v1.AttachScheme, Provider: v1.DockerProvider, Ref: "web"}
+	for name, tc := range map[string]struct {
+		list []v1.Origin
+		want int
+	}{
+		"none":                  {nil, -1},
+		"a port alone":          {[]v1.Origin{web}, 0},
+		"a program then a port": {[]v1.Origin{program, web}, 1},
+		"after a container":     {[]v1.Origin{program, container, web, web}, 2},
+		"no port":               {[]v1.Origin{container, program}, 0},
+	} {
+		if got := v1.DefaultOrigin(tc.list); got != tc.want {
+			t.Errorf("%s: DefaultOrigin = %d, want %d", name, got, tc.want)
+		}
+	}
+}

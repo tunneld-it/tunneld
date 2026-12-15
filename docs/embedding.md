@@ -140,8 +140,9 @@ type Origins interface {
     All() []Origin
     From(url string) (Origin, error) // https://<host>/?<id>, routed as a visit is
     Key() string
-    Dialable() []*url.URL            // where each origin is dialed, in order
+    Dial(origin Origin) *url.URL     // where origin is dialed: its served loopback address, or its URI
     Append(origin Origin) Origin     // added while the run lasts, at the next index, never in Key
+    Remove(id string) (Origin, error) // an added origin taken out; the rest keep their Index and ID
 }
 
 // Origin is one origin, worked out once from the URL it was settled as.
@@ -153,6 +154,8 @@ type Origin struct {
     Provider Provider // "" for this machine and for an address; DockerProvider
     Ref      string   // /bin/zsh, web, localhost:3000
     Args     []string // an exec origin's arguments
+    Dir      string   // an exec origin's working directory, "" for tunneld's
+    Env      []string // an exec origin's extra environment, NAME=value; never recorded
 }
 func (o Origin) ID() string    // its ?<id>: CRC-32 of index, scheme, provider, ref and args, in hex
 func (o Origin) URL() *url.URL // a copy of URI, credentials included, the caller's to change

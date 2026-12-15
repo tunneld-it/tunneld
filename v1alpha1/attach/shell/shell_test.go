@@ -92,7 +92,7 @@ func TestOpenResolves(t *testing.T) {
 
 	t.Run("a name that is not there", func(t *testing.T) {
 		t.Setenv("PATH", t.TempDir())
-		_, err := New().Open(t.Context(), "tunneld-absent-fixture", nil, log)
+		_, err := New().Open(t.Context(), v1.Origin{Ref: "tunneld-absent-fixture"}, log)
 		if !errors.Is(err, v1.ErrInvalidOrigin) {
 			t.Fatalf("Open() = %v, want ErrInvalidOrigin", err)
 		}
@@ -107,7 +107,7 @@ func TestOpenResolves(t *testing.T) {
 		write(t, dir, runnable("tunneld-fixture"), 0o755)
 		t.Setenv("PATH", dir)
 
-		target, err := New().Open(t.Context(), runnable("tunneld-fixture"), nil, log)
+		target, err := New().Open(t.Context(), v1.Origin{Ref: runnable("tunneld-fixture")}, log)
 		if err != nil {
 			t.Fatalf("Open() = %v", err)
 		}
@@ -134,7 +134,7 @@ func TestAttachRunsTheProgram(t *testing.T) {
 	dir := t.TempDir()
 	path := write(t, dir, runnable("tunneld-fixture"), 0o755)
 
-	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -165,7 +165,7 @@ func TestAttachLeavesOutTheQuicWarning(t *testing.T) {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'quic=%s' \"${"+envutil.QuicWarningEnv+"-unset}\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -192,7 +192,7 @@ func TestAttachLeavesOutTunneldsNames(t *testing.T) {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'prov=%s token=%s' \"${"+v1.ProviderEnv+"-unset}\" \"${"+v1.CacheFileEnv+"-unset}\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -217,7 +217,7 @@ func TestAttachStartsAtTheFirstSize(t *testing.T) {
 	if err := os.WriteFile(path, []byte("#!/bin/sh\nprintf 'size=%s' \"$(stty size)\"\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -253,7 +253,7 @@ func TestResizeStopsWithTheAttach(t *testing.T) {
 	dir := t.TempDir()
 	path := write(t, dir, runnable("tunneld-fixture"), 0o755)
 
-	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -282,7 +282,7 @@ func TestCloseToleratesASecondCall(t *testing.T) {
 	dir := t.TempDir()
 	path := write(t, dir, runnable("tunneld-fixture"), 0o755)
 
-	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -302,7 +302,7 @@ func TestAttachAfterCloseStartsNothing(t *testing.T) {
 	dir := t.TempDir()
 	path := write(t, dir, runnable("tunneld-fixture"), 0o755)
 
-	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -334,7 +334,7 @@ func TestAttachPassesTheArguments(t *testing.T) {
 		t.Fatalf("writing the fixture: %v", err)
 	}
 
-	target, err := New().Open(t.Context(), path, []string{"--resume", "two words", "-d"}, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path, Args: []string{"--resume", "two words", "-d"}}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -357,6 +357,41 @@ func TestAttachPassesTheArguments(t *testing.T) {
 	}
 }
 
+// TestAttachRunsInTheOriginsDirWithItsEnv pins that an origin's Dir is where
+// the program runs and its Env is in the program's environment, a variable
+// it names replacing the one tunneld's own environment has.
+func TestAttachRunsInTheOriginsDirWithItsEnv(t *testing.T) {
+	needsPTY(t)
+
+	dir := t.TempDir()
+	path := filepath.Join(dir, "tunneld-env-fixture")
+	script := "#!/bin/sh\nprintf 'AT:%s|%s|%s\\n' \"$(pwd -P)\" \"$TUNNELD_FIXTURE\" \"$TERM\"\n"
+	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
+		t.Fatalf("writing the fixture: %v", err)
+	}
+	work, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	origin := v1.Origin{Ref: path, Dir: work, Env: []string{"TUNNELD_FIXTURE=given", "TERM=vt100"}}
+	target, err := New().Open(t.Context(), origin, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Open() = %v", err)
+	}
+	defer func() { _ = target.Close() }()
+
+	out := &sink{}
+	resize := make(chan remotecommand.TerminalSize)
+	close(resize)
+	if err := target.AttachContainer(t.Context(), "", "", "", strings.NewReader(""), out, &sink{}, true, resize); err != nil {
+		t.Fatalf("AttachContainer() = %v", err)
+	}
+	if got, want := out.String(), "AT:"+work+"|given|vt100"; !strings.Contains(got, want) {
+		t.Errorf("attach wrote %q, want %q: the origin's directory and environment", got, want)
+	}
+}
+
 // TestEndStopsTheProgramAndWhatItStarted pins End against the case that made
 // it necessary: a program with a child of its own, a dev server and its
 // worker. Ending the program alone would leave the child holding the port;
@@ -375,7 +410,7 @@ func TestEndStopsTheProgramAndWhatItStarted(t *testing.T) {
 		t.Fatalf("writing the fixture: %v", err)
 	}
 
-	target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatalf("Open() = %v", err)
 	}
@@ -434,7 +469,7 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 			if !pipes {
 				needsPTY(t)
 			}
-			target, err := New().Open(t.Context(), path, nil, slog.New(slog.DiscardHandler))
+			target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
 			if err != nil {
 				t.Fatalf("Open() = %v", err)
 			}

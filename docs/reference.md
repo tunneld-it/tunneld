@@ -40,8 +40,9 @@ id, or a Compose service name. See [Containers](#containers). An
 `exec:///<path>` origin is served the same way,
 by running the program on a pseudo-terminal — and a bare argument this machine
 can run is that origin written short, so `tunneld htop` exposes htop rather
-than a hostname that resolves nowhere. See [Programs](#programs). A WebSocket
-handshake that names no origin goes to the first: see [WebSockets](#websockets).
+than a hostname that resolves nowhere. See [Programs](#programs). A request,
+or a WebSocket handshake, that names no origin goes to the first port: see
+[WebSockets](#websockets).
 
 ### Remote origins
 
@@ -112,8 +113,13 @@ its own `Cache-Control` keeps exactly what it set.
 
 ## Several origins on one address
 
-Pass one argument per local service. They share one public hostname: the first
-is the default, and each one answers on a **bare `?<id>`** parameter, its ID:
+Pass one argument per local service. They share one public hostname. The
+default, what a request naming no origin reaches, is **the first port**, an
+address the tunnel dials, wherever it is listed, else the first origin: in
+`tunneld 'npm run dev' :3000 claude :4000` it is `:3000`, and in
+`tunneld bash` it is `bash`. It is worked out as each request arrives, so with
+`:3000` unshared, `:4000` takes it. Each origin answers on a **bare
+`?<id>`** parameter, its ID:
 eight hex characters, the CRC-32 of its place among the run's origins, its
 scheme, its provider, its reference and its arguments.
 
@@ -161,17 +167,19 @@ single origin has nothing to route between and prints the plain URL.
 
 ### WebSockets
 
-**Every WebSocket handshake that names no origin goes to the first.** A
+**Every WebSocket handshake that names no origin goes to the default, the
+first port.** A
 handshake carries nothing else that says which origin it belongs to: it has no
 `Referer` — that header is not part of the handshake — so the routing that
 works for ordinary subresources cannot work for a socket, and the sticky
 cookie is a per-browser guess a socket is not routed by.
 
-So list an app whose own sockets matter first — a dev server's hot reload, a
-Streamlit or Jupyter page:
+So list an app whose own sockets matter as the first port — a dev server's
+hot reload, a Streamlit or Jupyter page — a program before it changing
+nothing:
 
 ```sh
-tunneld :5173 :4000
+tunneld 'npm run dev' :5173 :4000
 ```
 
 An app you control can carry the ID itself, by building the socket URL from the
@@ -292,6 +300,9 @@ It offers these tools so far:
 | `origin_add` | `tunnel:origins`, for a web address only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may add a program or a container; a token an unowned public tunnel let in is refused | adds an origin to the running tunnel, after the rest, answering `{machine, session}`, the session's `address` its `?<id>`. `origin` is as the command line takes one: a web address (`:3000`, `https://api.example.com`), a program (`sh`, `exec:///bin/bash`), which starts at once, or a container (`attach://dockerd/web`). `headers` (optional, a web address only) is an object of header names to values, set on every request forwarded to it in place of any a visitor sent under those names, never logged or answered back; `Host` and the connection's own headers are refused. Every served origin is told its address again, since the first goes from the bare address to its `?<id>` once there are two. An added origin does not change the hostname or the cache key, is listed by `-l` with the run's own, lasts as long as the run, does not count toward the run ending when its programs have, and is not drawn in the multiview panel. |
 | `origin_list` | none beyond opening the server; refused to a token an unowned public tunnel let in, as `terminal_sessions` is | every origin of the run, of every scheme, in the order they joined, `{machine, origins: [{id, scheme, provider, ref, address}]}`: each as `terminal_sessions` gives a session, `address` its public address (the bare address for a single origin, else its `?<id>`). All of them in one answer, with no paging. Never an origin's arguments or its URI |
 | `origin_remove` | `tunnel:origins`, as for `origin_add` | not implemented yet: a tool error saying so, as `origin_add` does. It is to remove an origin, `origin` its ID or public address, answering `{machine, session}` |
+| `share` | `tunnel:origins`, for a port only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may start a program; a token an unowned public tunnel let in is refused | shares what `tunneld 'npm run dev' :3000` would, answering `{machine, sessions}`, each session's `address` its `?<id>`. `exec` is one program and its arguments as typed in a terminal (`npm run dev --port 3000`); no shell runs it, so a line one would act on (`;`, `|`, `&&`, `2>&1`, `$VAR`, `$(…)`, a glob) is refused, and `bash -c '…'` asks for a shell. `port` is a port on this machine, a number or its text, shared as `http://localhost:<port>`. Give either or both; both share the program, then its port. With `exec` only, `workdir` is the absolute directory the program runs in and `env` names to values added to its environment; neither is in an address, an ID, the run's file or `-l`. A refusal shares nothing |
+| `shared` | as `terminal_sessions` | everything the tunnel shares, `{machine, sessions}`, each session as `terminal_sessions` gives one |
+| `unshare` | `tunnel:origins`, for a port only, as for `share` | stops sharing what `share` (or `origin_add`) shared, by `id`, or by its address: it leaves the run, a program ends, and every served origin is told its address again; the others keep theirs. Answers `{machine, sessions}`, the session unshared. What tunneld was started with is refused (`not_shared`) |
 
 **Commands, and how they exit.** The shell tunneld starts marks its commands
 (OSC 133): a prompt, a command starting, and a command ending with its
@@ -404,6 +415,9 @@ tunneld failing, not refusing.
 | `not_an_origin` | `origin` | `origin` reads as no origin |
 | `serves_by_sign_in` | `origin`, `scheme` | a sign-in adds web addresses only |
 | `unserved` | `origin`, `reason` | the program or container could not be stood up |
+| `bad_argument` | `argument`, `reason` | `share` was given an argument that is not what it says: `exec` naming no program or carrying shell, `port` no port, `workdir` no absolute directory, `env` no variable name, `workdir` or `env` without `exec`, or neither `exec` nor `port` |
+| `not_shared` | `origin`, `id` | `unshare` of an origin tunneld was started with |
+| `ports_only` | `origin`, `scheme` | a sign-in may `share` and `unshare` a port, never a program |
 | `bad_header` | `header`, `reason` | a header a request cannot carry, or one tunneld sets |
 | `unknown_scheme` | `scheme` | no origin has `scheme` |
 
@@ -489,8 +503,13 @@ over as one word — `tunneld :8000 "python3 -m http.server 8000"`. A quoted
 group is complete: the words after it are origins again, so
 `tunneld 'next dev' bash :3000` is three origins, where `tunneld bash 'next dev'
 :3000` is two — a bare program is greedy, so put it last or follow it with a
-port or URL. Quoting is also how a program with arguments reads inside a
-comma-separated `TUNNELD_ORIGINS`, beside the `?arg=` form below. The
+port or URL. A quoted group is read as bash reads one command, quotes and
+backslashes and all, but no shell runs it: one that carries what a shell would
+act on (`;`, `|`, `&&`, `2>&1`, `$VAR`, `$(…)`, a glob, a leading `~`) is
+dropped with a warning naming it, so a pipeline is spelled
+`'bash -c "next dev | tee dev.log"'`. Quoting is also how a program with
+arguments reads inside a comma-separated `TUNNELD_ORIGINS`, beside the `?arg=`
+form below. The
 arguments ride the origin as a query, in order, which is how the frame shows
 them and how the same run is spelled from the environment or an embedding
 program:
@@ -1255,7 +1274,9 @@ yet.
 **`-l` lists every run.** `-l`, `--list` or `TUNNELD_LIST`, with no origins.
 A line each on stdout: the pid, then the address, directory and origins from
 the run's cached settings, or its key under `--no-cache`. The origins are
-the ones the run serves, those `origin_add` added included, in index order:
+the ones the run serves, those `share` or `origin_add` added included, in
+index order, each addressed by the ID the run gave it (`TUNNELD_ORIGIN_IDS` in
+its file), which stays its own after something before it is unshared:
 
 ```
 73146  https://0tc62f7m9b.tunneld.domain/  ~/project  http://localhost:3000, /bin/bash
@@ -1557,11 +1578,12 @@ origin's scheme:
 | `tunnel:exec` | `exec://` origins: programs tunneld runs |
 
 `tunnel:origins` reaches no origin: it lets a token call the MCP server's
-`origin_add` and `origin_remove`, which change what the run serves, as the
-tunnel's secret and the stdio client can without one. A token adds web
-addresses only: starting a program or attaching a container is for the stdio
-client and the secret. An
-origin one adds still needs its own scheme's scope to reach.
+`share`, `unshare`, `origin_add` and `origin_remove`, which change what the
+run serves, as the tunnel's secret and the stdio client can without one. A
+token shares and unshares ports, and `origin_add` web addresses, only:
+starting or ending a program, or attaching a container, is for the stdio
+client and the secret. An origin one adds still needs its own scheme's scope
+to reach.
 
 A token holding none of these opens nothing, the panel (`/`) included, and is
 a `403` with

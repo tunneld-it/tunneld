@@ -186,10 +186,10 @@ type Targets interface {
 	Scheme() v1.Scheme
 	Provider() v1.Provider
 	//
-	// args are the program's arguments, for a provider that runs one; a
-	// provider that attaches to something already running ignores them. They
-	// arrive off the origin's query, under v1.ArgKey, in the order written.
-	Open(ctx context.Context, ref string, args []string, log *slog.Logger) (Target, error)
+	// origin is what to open: its Ref, and for a provider that runs a
+	// program its Args, Dir and Env, which a provider that attaches to
+	// something already running ignores.
+	Open(ctx context.Context, origin v1.Origin, log *slog.Logger) (Target, error)
 }
 
 // answers is the key a provider is registered under and an origin is looked up
@@ -242,7 +242,7 @@ func CopyOutput(out, errw io.Writer, r io.Reader, tty bool) error {
 
 // Attacher stands a loopback server in for each origin that names something to
 // serve rather than an address to reach — a container, a local program — and
-// tells origins where with Serve, so their Dialable is what the tunnel dials.
+// tells origins where with Serve, so their Dial is what the tunnel dials.
 // What it returns shuts every server the attach started.
 type Attacher interface {
 	Attach(ctx context.Context, origins Servable, log v1.Logger) (Attached, error)
@@ -389,7 +389,7 @@ func (b *AttacherImpl) Attach(ctx context.Context, origins Servable, log *slog.L
 
 		// The reference and the words after a program on the command line,
 		// as the origin carries them.
-		target, err := provider.Open(ctx, origin.Ref, origin.Args, log)
+		target, err := provider.Open(ctx, origin, log)
 		if err != nil {
 			_ = servers.Close()
 			return nil, err
@@ -483,6 +483,9 @@ type Attached interface {
 	// added. A program starts at once. It lasts as long as the run and
 	// does not count toward Exited.
 	Add(origin v1.Origin) (v1.Origin, error)
+	// Remove closes what Add served for origin, by its Index, ending its
+	// program or its attach; nothing for an origin it does not serve.
+	Remove(origin v1.Origin) error
 }
 
 // attached is every attach server an Attach call started, with the place in the
@@ -618,7 +621,7 @@ func (b *attached) Add(origin v1.Origin) (v1.Origin, error) {
 		return v1.Origin{}, fmt.Errorf("attach: nothing answers %s://%s, only %s",
 			u.Scheme, u.Host, strings.Join(b.attacher.answered(), ", "))
 	}
-	target, err := provider.Open(b.ctx, origin.Ref, origin.Args, b.log)
+	target, err := provider.Open(b.ctx, origin, b.log)
 	if err != nil {
 		return v1.Origin{}, err
 	}
@@ -639,6 +642,24 @@ func (b *attached) Add(origin v1.Origin) (v1.Origin, error) {
 type attachedOrigin struct {
 	at  int
 	srv *Server
+}
+
+// Remove implements Attached.
+func (b *attached) Remove(origin v1.Origin) error {
+	b.mu.Lock()
+	var srv *Server
+	for i, o := range b.origins {
+		if o.at == origin.Index {
+			srv = o.srv
+			b.origins = slices.Delete(b.origins, i, i+1)
+			break
+		}
+	}
+	b.mu.Unlock()
+	if srv == nil {
+		return nil
+	}
+	return srv.Close()
 }
 
 // Close shuts every attach server down, and with it every container client

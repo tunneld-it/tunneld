@@ -782,11 +782,11 @@ func TestRememberedPaths(t *testing.T) {
 	t.Run("bounded", func(t *testing.T) {
 		defer func(n int) { maxRemembered = n }(maxRemembered)
 		maxRemembered = 2
-		p := &remembered{origin: map[string]int{}}
+		p := &remembered{origin: map[string]string{}}
 		for _, path := range []string{"/a.css", "/b.css", "/c.css"} {
 			req := httptest.NewRequest(http.MethodGet, path, nil)
 			req.Header.Set("Sec-Fetch-Dest", "style")
-			p.keep(req, 1)
+			p.keep(req, "an-id")
 		}
 		if n := len(p.origin); n != 2 {
 			t.Errorf("remembered %d paths, want at most 2", n)
@@ -1096,6 +1096,47 @@ func dialTo(t *testing.T, srv *httptest.Server) func(addr string) (public, diale
 	}
 }
 
+// TestRouteTheDefault pins where a request naming no origin goes: the first
+// port, wherever it is listed, a program before it included, for a plain
+// request and a WebSocket handshake alike; with that port removed, the next.
+func TestRouteTheDefault(t *testing.T) {
+	program, first, next := echo(t, "program"), echo(t, "first"), echo(t, "next")
+	at := func(srv *httptest.Server) *url.URL { u, _ := url.Parse(srv.URL); return u }
+	list := origins.New(origins.WithOrigins(origins.NewOrigin(&url.URL{Scheme: "exec", Path: "/bin/sh"})))
+	list.Serve(0, at(program))
+	shared := list.Append(origins.NewOrigin(at(first)))
+	list.Append(origins.NewOrigin(at(next)))
+	base := route(t, list, nil, discard)
+
+	ask := func(upgrade bool) string {
+		t.Helper()
+		req, _ := http.NewRequest("GET", base+"/", nil)
+		if upgrade {
+			req.Header.Set("Connection", "Upgrade")
+			req.Header.Set("Upgrade", "websocket")
+		}
+		_, body := get(t, loopback, req)
+		return strings.SplitN(body, "|", 2)[0]
+	}
+	if got := ask(false); got != "first" {
+		t.Errorf("GET / reached %s, want the first port over the program before it", got)
+	}
+	if got := ask(true); got != "first" {
+		t.Errorf("a handshake naming no origin reached %s, want the first port", got)
+	}
+	if req, _ := http.NewRequest("GET", base+ids(list, "/?{0}"), nil); true {
+		if _, body := get(t, loopback, req); !strings.HasPrefix(body, "program|") {
+			t.Errorf("GET /?<the program's id> = %q, want the program", body)
+		}
+	}
+	if _, err := list.Remove(shared.ID()); err != nil {
+		t.Fatal(err)
+	}
+	if got := ask(false); got != "next" {
+		t.Errorf("GET / after the first port is removed reached %s, want the next port", got)
+	}
+}
+
 // TestRouteAnAddedOrigin pins an origin appended while the run lasts: a run
 // with none answers 404 until one is added, then reaches it; a second one
 // added is reached at its ?<id> with its own headers in place of the visitor's,
@@ -1158,6 +1199,19 @@ func TestRouteAnAddedOrigin(t *testing.T) {
 	}
 	if public, ok := dialed("db:5000"); !ok || public {
 		t.Errorf("the origin added on a local name was dialed %v (public only %v), want any address", ok, public)
+	}
+
+	// Removed, an origin's ID reaches it no more: it is the application's
+	// own parameter, and the first origin answers. The others keep theirs.
+	gone := list.At(1).ID()
+	if _, err := list.Remove(gone); err != nil {
+		t.Fatal(err)
+	}
+	if code, body := fetch("/?" + gone); code != http.StatusOK || body != "foo.tunneld.domain|[the visitor's]" {
+		t.Errorf("GET a removed origin's ?<id> = %d %q, want the first origin", code, body)
+	}
+	if code, _ := fetch("/?{1}"); code != http.StatusOK || list.At(1).Ref != "db:5000" {
+		t.Errorf("GET the next origin's ?<id> after a removal = %d, want it still reached", code)
 	}
 }
 

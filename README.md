@@ -158,14 +158,15 @@ npx tunneld :3000 :4000
 ```
 
 A browser sticks with the origin it landed on, so a frontend on `:3000` and
-its API on `:4000` both work behind a single address. To get back to the first
-one, use its own address rather than a bare `/`.
+its API on `:4000` both work behind a single address. The bare address is the
+first port's, wherever it is listed; to get back to it after visiting another,
+use its own address rather than a bare `/`.
 
-A WebSocket that names no origin goes to the first, so list first a dev server
-that opens its own (live reload, say):
+A WebSocket that names no origin goes to that first port too, so list as the
+first port a dev server that opens its own (live reload, say):
 
 ```sh
-npx tunneld :5173 :4000
+npx tunneld 'npm run dev' :5173 :4000
 ```
 
 The details, and why they are the way they are, are in
@@ -352,6 +353,7 @@ And the rest of what tunneld requires directly:
 | [`github.com/google/uuid`](https://github.com/google/uuid) | A tunnel's id, as cloudflared's types carry it. |
 | [`golang.org/x/net`](https://pkg.go.dev/golang.org/x/net) | The proxy settings preflight reads from the environment, and the header names `origin_add` accepts. |
 | [`golang.org/x/text`](https://pkg.go.dev/golang.org/x/text) | A password normalized before it is compared. |
+| [`mvdan.cc/sh/v3`](https://github.com/mvdan/sh) | A program written as one line read as bash reads it, and anything a shell would act on refused: no shell runs it. |
 
 And Go itself. The license notices for the Go standard library and for every
 module a release binary links are in `THIRD_PARTY_LICENSES`, attached to each
