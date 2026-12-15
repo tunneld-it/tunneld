@@ -383,11 +383,12 @@ const (
 const DefaultMultiview = true
 
 // Origins is the local origins a run exposes, in order: the first is the
-// default and each later one answers on a bare ?n routing parameter.
+// default and every one answers on a bare ?<id> routing parameter, its
+// Origin.ID.
 //
 // A type rather than a []*url.URL, because the list answers questions no
 // slice can: Key is what identifies this run's tunnel, and it is the name its
-// cached token is filed under; WebSocket is the origin marked +ws; Dialable is
+// cached token is filed under; Dialable is
 // where each origin is dialed, a served one's address kept beside the origin
 // rather than in a second list. Len, At and All are the slice's own
 // vocabulary, so a caller reads the list the way it would read a slice.
@@ -400,20 +401,16 @@ type Origins interface {
 	// changing what comes back cannot change the run.
 	All() []Origin
 	// From is the origin an address on the tunnel reaches, routed as a
-	// visit is: by the first bare numeric parameter, none meaning the first
-	// (https://<host>/?1 is origin 1). An address that names no origin is
-	// ErrInvalidOrigin. The host is not checked: what is asked for here has
-	// already reached this tunnel.
+	// visit is: by a bare parameter naming an origin's ID, none meaning the
+	// first (https://<host>/?3f9a01c2). An address with no origin to reach
+	// is ErrInvalidOrigin. The host is not checked: what is asked for here
+	// has already reached this tunnel.
 	From(url string) (Origin, error)
 	// Key identifies the tunnel these origins are: the working directory they
 	// were settled in and the origins themselves, sorted so the order they
 	// were typed does not make a second tunnel, deduplicated so a repeat does
 	// not either. Stable across runs, and safe as a filename.
 	Key() string
-	// WebSocket is the index of the origin a WebSocket handshake goes to when
-	// nothing in it routes, the one an operator marked +ws, and false when
-	// none is marked.
-	WebSocket() (int, bool)
 	// Dialable is the address the tunnel dials for each origin, in order:
 	// the loopback address tunneld serves it at, for a program or a
 	// container, else its URI. Each a copy.

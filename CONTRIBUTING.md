@@ -22,7 +22,7 @@ Deep-link by filename; line numbers will drift.
 | Origins, their key, the options that build one, `Parse`, `Resolve` and `servedSchemes` | [`v1alpha1/origins/`](./v1alpha1/origins) |
 | Spec cache, one file per run (`Cache`)         | [`v1alpha1/cache/`](./v1alpha1/cache)                            |
 | Choosing a tab or a console, browser launch, multiview panel, framing headers, template (`Display`) | [`v1alpha1/display/`](./v1alpha1/display) |
-| Several origins behind one loopback address: `?n`, the `+ws` origin, Referer, the sticky cookie, the page for an origin nothing answers on, and the MCP server `WithMcp` puts on the control path (`Router`) | [`v1alpha1/router/`](./v1alpha1/router) |
+| Several origins behind one loopback address: `?<id>`, Referer, the sticky cookie, the page for an origin nothing answers on, and the MCP server `WithMcp` puts on the control path (`Router`) | [`v1alpha1/router/`](./v1alpha1/router) |
 | A run's tunnel from its spec to its end: the create request, the addresses and the map, the browser or the console, the save, the wait (`Run`) | [`v1alpha1/run/`](./v1alpha1/run) |
 | `Target`, `Targets`, `Server`, the terminal frame, `Terminal` (a session as an agent types into and reads it), and the `Attacher` implementation | [`v1alpha1/attach/`](./v1alpha1/attach) |
 | Docker provider of `Target` and `Targets`      | [`v1alpha1/attach/docker/`](./v1alpha1/attach/docker)            |
@@ -327,18 +327,18 @@ Easy to get wrong from the diff alone:
   that hook *before* `ValidateRequiredFlags`, which is the only reason a
   variable alone can satisfy a required flag. Marking `f.Changed` there is the
   other half.
-- **The `?n` routing parameter must stay bare.** `https://host/?1` routes to
-  origin 1; `?1=x` is application data the router forwards untouched. See
-  `publicURL` in [`v1alpha1/builder.go`](./v1alpha1/builder.go).
+- **The `?<id>` routing parameter must stay bare.** `https://host/?2877e093`
+  routes to the origin with that `Origin.ID()`; `?2877e093=x`, and a bare
+  parameter naming no origin, are application data the router forwards
+  untouched. Nothing routes by an origin's position: `Index` only feeds its ID.
+  See `publicURL` in [`v1alpha1/run/run.go`](./v1alpha1/run/run.go).
 - **Routing is tunneld's, not the tunnel's.** The tunnel is handed one URL —
   the router's loopback address, a lone origin's run included — and every
   rule that picks an origin lives in
   [`v1alpha1/router`](./v1alpha1/router), with the panel in front of it
-  (#176). The `+ws` marker comes off the scheme in the parser and is kept
-  as an index on the `origins` type (not on `v1.Origins`, which embedders
-  implement), handed to `Router.Route`; no URL downstream carries it, and a
-  check that needs to know about it is a check reading the wrong thing
-  (#173). The router lives until the tunnel's `Done`, not the run's
+  (#176). A WebSocket handshake that names no origin goes to the first, and
+  that is documented as the limit rather than guessed around. The router
+  lives until the tunnel's `Done`, not the run's
   context: the tunnel drains what the edge sent it for a grace period, and
   each of those requests comes through the router. `/_tunneld/` is tunneld's
   own (`router.ControlPath`): the router's mux answers it — `ping` today —
@@ -384,10 +384,10 @@ Easy to get wrong from the diff alone:
   class can supply it. Both CDN URLs carry a subresource-integrity digest —
   recompute it (`openssl dgst -sha384 -binary <file> | openssl base64 -A`) when
   bumping the version, or the page silently loses its stylesheet.
-- **The default origin is `?0`, not a bare URL, whenever there is more than
-  one.** Routing falls back to the referring page and then to a sticky cookie,
-  so a plain address stops reaching origin 0 once a browser has visited `?1`.
-  Only an explicit index clears a previous choice. A lone origin has nothing to
+- **The default origin is its `?<id>`, not a bare URL, whenever there is more
+  than one.** Routing falls back to the referring page and then to a sticky
+  cookie, so a plain address stops reaching the first origin once a browser
+  has visited another. Only an explicit ID clears a previous choice. A lone origin has nothing to
   route between and keeps the plain URL — which is why `publicURL` takes the
   origin count.
 - **A running tunnel splits its report across both streams**: each public
@@ -488,13 +488,12 @@ Two things there will bite if you change them without knowing why:
 
 - **The page builds its socket URL as `"/attach" + location.search`.** A
   websocket handshake carries no `Referer`, so the router cannot route it as a
-  subresource and would fall back to the sticky `tunneld-origin` cookie,
-  which is last-write-wins across tabs. Drop the suffix and two container tiles
-  fight over one socket.
+  subresource, and one that names no origin goes to the first. Drop the
+  suffix and every container tile's socket reaches the first origin.
 - **`attach.AttacherImpl.Attach` serves an origin in place.** It records the
   loopback address on the origins with `Serve`, so `Dialable()` stays the same
-  length and order as `All()`: index *n* means origin *n* for `?n` routing,
-  `publicURL`, the reported map and the multiview tiles, and the origin keeps
+  length and order as `All()`: place *n* in one is place *n* in the other for
+  the router, `publicURL`, the reported map and the multiview tiles, and the origin keeps
   its scheme, which a token's scope is held against.
 - **One attach per `Server`, not per page.** `attach.session` opens the target
   once, so a refresh is not an event the container can see. Every byte goes
@@ -552,7 +551,7 @@ Two things there will bite if you change them without knowing why:
   Referer carries the page's hostname, the tunnel's only credential, to
   whatever site the link names. The page's `<meta name="referrer">` says the
   same for everything it loads, which costs nothing only because its own
-  requests route by the `?n` in `location.search`, never by a Referer.
+  requests route by the `?<id>` in `location.search`, never by a Referer.
 - **The page needs the WebGL renderer, and it is not an optimization.** xterm's
   DOM renderer draws every cell as text in a clipped row, which a full-screen
   program's box drawing does not survive: at the page's font size U+2502

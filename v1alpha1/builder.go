@@ -256,7 +256,7 @@ func (b *BuilderImpl) Command() *cobra.Command {
 
 		// Help is for the person about to run this, so it opens with what the
 		// command is for and three lines worth pasting, and stops. The routing
-		// contract, the served schemes and the +ws marker are in the README
+		// contract and the served schemes are in the README
 		// and docs/reference.md, where there is room to say why.
 		long := name + ` puts what is running on this machine on a public URL:
 a port, a program, or a container. No account.
@@ -670,8 +670,8 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	}
 
 	// Several origins share one hostname, and which one a request reaches is
-	// decided here rather than in the tunnel: the router serves ?n, the +ws
-	// origin, the Referer and the cookie on a loopback address, with the
+	// decided here rather than in the tunnel: the router serves ?<id>, the
+	// Referer and the cookie on a loopback address, with the
 	// panel in front of it when there is one, and the tunnel forwards to that
 	// one address. A lone origin is routed too — nothing to choose between, but
 	// tunneld's /_tunneld/ control path answers on every tunnel.

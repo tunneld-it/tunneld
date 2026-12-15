@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	v1 "github.com/tunneld-it/tunneld/v1"
 	v1types "github.com/tunneld-it/tunneld/v1/types"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
@@ -94,6 +95,8 @@ func TestTerminal(t *testing.T) {
 	}
 	shell, container := attach.Terminal(terminal{name: "sh"}), attach.Terminal(terminal{name: "api"})
 	run := served{at: map[int]attach.Terminal{1: shell, 2: container}}
+	listed := origins.New(opts...)
+	at := func(i int) string { return "https://0tabc.tunneld.domain/?" + listed.At(i).ID() }
 	exec := auth.WithAccess(t.Context(), auth.Access{Sub: "github:1", Scopes: []string{"tunnel:exec"}})
 	for name, tc := range map[string]struct {
 		c    Context
@@ -102,13 +105,13 @@ func TestTerminal(t *testing.T) {
 		want attach.Terminal
 		says string
 	}{
-		"the secret":                       {Context{Origins: origins.New(opts...), Attached: run}, t.Context(), "https://0tabc.tunneld.domain/?1", shell, ""},
-		"the scheme's scope":               {Context{Origins: origins.New(opts...), Attached: run}, exec, "https://0tabc.tunneld.domain/?1", shell, ""},
-		"another scheme's scope":           {Context{Origins: origins.New(opts...), Attached: run}, exec, "https://0tabc.tunneld.domain/?2", nil, "a_tool needs the tunnel:attach scope"},
-		"an origin that is not a terminal": {Context{Origins: origins.New(opts...), Attached: run}, exec, "https://0tabc.tunneld.domain/", nil, "https://0tabc.tunneld.domain/ is not a terminal: origin 0 is http"},
-		"past the list":                    {Context{Origins: origins.New(opts...), Attached: run}, exec, "https://0tabc.tunneld.domain/?5", nil, "names origin 5"},
-		"a run serving nothing":            {Context{Origins: origins.New(opts...)}, t.Context(), "https://0tabc.tunneld.domain/?1", nil, "This run serves no terminal"},
-		"a run with no origins":            {Context{Attached: run}, t.Context(), "https://0tabc.tunneld.domain/?1", nil, "This run serves no terminal"},
+		"the secret":                       {Context{Origins: origins.New(opts...), Attached: run}, t.Context(), at(1), shell, ""},
+		"the scheme's scope":               {Context{Origins: origins.New(opts...), Attached: run}, exec, at(1), shell, ""},
+		"another scheme's scope":           {Context{Origins: origins.New(opts...), Attached: run}, exec, at(2), nil, "a_tool needs the tunnel:attach scope"},
+		"an origin that is not a terminal": {Context{Origins: origins.New(opts...), Attached: run}, exec, "https://0tabc.tunneld.domain/", nil, "https://0tabc.tunneld.domain/ is not a terminal: origin " + listed.At(0).ID() + " is http"},
+		"an id of no origin":               {Context{Origins: origins.New(opts...), Attached: run}, exec, "https://0tabc.tunneld.domain/?5", nil, "names no origin of this run"},
+		"a run serving nothing":            {Context{Origins: origins.New(opts...)}, t.Context(), at(1), nil, "This run serves no terminal"},
+		"a run with no origins":            {Context{Attached: run}, t.Context(), at(1), nil, "This run serves no terminal"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			c, got := logged(t)
@@ -233,19 +236,21 @@ func TestMachineWithoutACache(t *testing.T) {
 }
 
 // TestAddress pins an origin's public address: the bare address for a run of
-// one origin, ?n for a run of more, nothing while the tunnel is unknown.
+// one origin, its ?<id> for a run of more, nothing while the tunnel is
+// unknown.
 func TestAddress(t *testing.T) {
+	zsh := v1.Origin{Index: 2, Scheme: v1.ExecScheme, Ref: "/bin/zsh"}
 	for _, tc := range []struct {
 		tunnel string
-		i, n   int
+		n      int
 		want   string
 	}{
-		{"0tabc.tunneld.domain", 0, 1, "https://0tabc.tunneld.domain/"},
-		{"0tabc.tunneld.domain", 2, 3, "https://0tabc.tunneld.domain/?2"},
-		{"", 1, 2, ""},
+		{"0tabc.tunneld.domain", 1, "https://0tabc.tunneld.domain/"},
+		{"0tabc.tunneld.domain", 3, "https://0tabc.tunneld.domain/?" + zsh.ID()},
+		{"", 2, ""},
 	} {
-		if got := Address(tc.tunnel, tc.i, tc.n); got != tc.want {
-			t.Errorf("Address(%q, %d, %d) = %q, want %q", tc.tunnel, tc.i, tc.n, got, tc.want)
+		if got := Address(tc.tunnel, zsh, tc.n); got != tc.want {
+			t.Errorf("Address(%q, zsh, %d) = %q, want %q", tc.tunnel, tc.n, got, tc.want)
 		}
 	}
 }

@@ -24,7 +24,6 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -401,9 +400,10 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	// where it answers from outside. Each origin gets its own
 	// address rather than the bare one, because with several of
 	// them it is the routing parameter that reaches this one.
-	addresses := make([]string, origins.Len())
+	all := origins.All()
+	addresses := make([]string, len(all))
 	for i := range addresses {
-		addresses[i] = publicURL(public, i, origins.Len())
+		addresses[i] = publicURL(public, all, i)
 	}
 	attached.Announce(addresses)
 
@@ -460,7 +460,7 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 		}
 		fmt.Fprintln(w, line)
 	}
-	addr := cmp.Or(view, publicURL(public, 0, origins.Len()))
+	addr := cmp.Or(view, publicURL(public, all, 0))
 	if !r.silent && r.screen == nil {
 		if view != "" {
 			say(true, view)
@@ -468,8 +468,8 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 				say(false, "  -> "+origin.Label())
 			}
 		} else {
-			for i, origin := range origins.All() {
-				say(true, publicURL(public, i, origins.Len()))
+			for i, origin := range all {
+				say(true, publicURL(public, all, i))
 				say(false, "  -> "+origin.Label())
 			}
 		}
@@ -710,25 +710,26 @@ func empty(origins v1.Origins) bool { return origins == nil || origins.Len() == 
 // derived decision alone.
 const openEnv = "OPEN"
 
-// publicURL is the address origin i answers on, out of n origins: the tunnel's
-// URL with a bare ?i routing parameter. Bare is load-bearing — a valued
-// parameter ("?1=x") is application data the proxy forwards, while the bare
-// form is the routing directive it consumes and strips before the request
-// reaches the origin.
+// publicURL is the address all[i] answers on: the tunnel's URL with a bare
+// ?<id> routing parameter. Bare is load-bearing — a valued parameter
+// ("?x=1") is application data the proxy forwards, while the bare form is the
+// routing directive it consumes and strips before the request reaches the
+// origin.
 //
-// The default origin is explicit too, as ?0, whenever there is more than one.
-// A bare URL routes by the referring page and then by the sticky cookie, so
-// once a browser has visited ?1 a plain address no longer reaches origin 0 —
-// only an explicit index clears a previous choice. An address that stops
-// working after someone clicks around is worse than a longer one.
+// The default origin is explicit too, as its ?<id>, whenever there is more
+// than one. A bare URL routes by the referring page and then by the sticky
+// cookie, so once a browser has visited another origin's address a plain one
+// no longer reaches the first — only an explicit ID clears a previous choice.
+// An address that stops working after someone clicks around is worse than a
+// longer one.
 //
-// A lone origin has nothing to route between, so n of 1 gives the plain URL
-// and no parameter at all.
-func publicURL(public *url.URL, i, n int) string {
-	if n <= 1 {
+// A lone origin, or none, has nothing to route between, and gives the plain
+// URL with no parameter at all.
+func publicURL(public *url.URL, all []v1.Origin, i int) string {
+	if len(all) <= 1 {
 		return public.String()
 	}
 	routed := *public
-	routed.RawQuery = strconv.Itoa(i)
+	routed.RawQuery = all[i].ID()
 	return routed.String()
 }

@@ -5,11 +5,15 @@ package pid
 
 import (
 	"encoding/json"
+	"net/url"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
 	"testing"
+
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // TestSummary pins what a run left in the background is handed back with,
@@ -21,6 +25,8 @@ func TestSummary(t *testing.T) {
 		t.Skip("paths spelled with / and quoting for a POSIX shell")
 	}
 	t.Setenv("HOME", "/home/me")
+	web := address("https://t.example/", 0, "http://localhost:3000")
+	claude := address("https://t.example/", 1, "exec:///usr/bin/claude?arg=--resume")
 	for name, tc := range map[string]struct {
 		run     Run
 		already bool
@@ -60,9 +66,9 @@ func TestSummary(t *testing.T) {
 				"  Your applications (http://localhost:3000, /usr/bin/claude --resume) are now",
 				"  available, tunneled through https://t.example/, at the following addresses:",
 				"",
-				"  https://t.example/    → multiview",
-				"  https://t.example/?0  → http://localhost:3000",
-				"  https://t.example/?1  → /usr/bin/claude --resume",
+				"  https://t.example/           → multiview",
+				"  " + web + "  → http://localhost:3000",
+				"  " + claude + "  → /usr/bin/claude --resume",
 				"",
 				"",
 			},
@@ -132,20 +138,21 @@ func TestSummaryNarrow(t *testing.T) {
 }
 
 // TestAddresses pins what a run is printed as on stdout: the bare address for
-// one origin or a panel, ?n for each of several, nothing without settings;
-// with origin_add's, ?n for each origin once there are several, after the
-// panel for those it does not frame.
+// one origin or a panel, each one's ?<id> for several, nothing without
+// settings; with origin_add's, each one's ?<id> once there are several, after
+// the panel for those it does not frame.
 func TestAddresses(t *testing.T) {
+	at := func(i int, raw string) string { return address("https://t.example/", i, raw) }
 	for name, tc := range map[string]struct {
 		env  map[string]string
 		want []string
 	}{
 		"one":              {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}, []string{"https://t.example/"}},
-		"several":          {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b"}, []string{"https://t.example/?0", "https://t.example/?1"}},
+		"several":          {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b"}, []string{at(0, "a"), at(1, "b")}},
 		"the panel":        {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/"}},
 		"nothing":          {nil, nil},
-		"one, added":       {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/sh", "TUNNELD_ADDED_ORIGINS": "b,c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/?0", "https://t.example/?1", "https://t.example/?2"}},
-		"the panel, added": {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/", "https://t.example/?2"}},
+		"one, added":       {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/sh", "TUNNELD_ADDED_ORIGINS": "b,c", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "exec:///bin/sh"), at(1, "b"), at(2, "c")}},
+		"the panel, added": {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/", at(2, "c")}},
 	} {
 		if got := Addresses(Run{Env: tc.env}); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: Addresses = %q, want %q", name, got, tc.want)
@@ -189,7 +196,7 @@ func TestListJSON(t *testing.T) {
 		t.Fatal(err)
 	}
 	quoted := func(s string) string { q, _ := json.Marshal(s); return string(q) }
-	want := `[{"pid":7,"key":"k","address":"https://t.example/","addresses":["https://t.example/?0","https://t.example/?1","https://t.example/?2"],"cwd":"/work","origins":["http://localhost:3000","exec:///bin/bash?arg=-l","http://localhost:8000"],"env":` + quoted(env) + `,"log":` + quoted(log) + `},{"pid":12345,"key":"__no_cache__4000"}]` + "\n"
+	want := `[{"pid":7,"key":"k","address":"https://t.example/","addresses":["` + address("https://t.example/", 0, "http://localhost:3000") + `","` + address("https://t.example/", 1, "exec:///bin/bash?arg=-l") + `","` + address("https://t.example/", 2, "http://localhost:8000") + `"],"cwd":"/work","origins":["http://localhost:3000","exec:///bin/bash?arg=-l","http://localhost:8000"],"env":` + quoted(env) + `,"log":` + quoted(log) + `},{"pid":12345,"key":"__no_cache__4000"}]` + "\n"
 	if b.String() != want {
 		t.Errorf("ListJSON =\n%s\nwant\n%s", b.String(), want)
 	}
@@ -236,6 +243,24 @@ func TestListJSONPathsAreAbsolute(t *testing.T) {
 	for name, p := range map[string]string{"env": got[0].Env, "log": got[0].Log} {
 		if !filepath.IsAbs(p) {
 			t.Errorf("%s = %q, want an absolute path", name, p)
+		}
+	}
+}
+
+// TestAddressIsTheRunsID pins that -l, in another process, names each origin
+// by the ID the run gave it: from the URL the run recorded and its place.
+func TestAddressIsTheRunsID(t *testing.T) {
+	var listed []v1.Origin
+	for _, raw := range []string{"http://localhost:3000", "exec:///usr/bin/claude?arg=--resume", "exec:///usr/bin/claude", "attach://dockerd/web"} {
+		u, err := url.Parse(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed = append(listed, origins.NewOrigin(u))
+	}
+	for i, o := range origins.New(origins.WithOrigins(listed...)).All() {
+		if got, want := address("https://t.example/", i, o.URL().String()), "https://t.example/?"+o.ID(); got != want {
+			t.Errorf("address of %s = %q, want the run's %q", o.URL(), got, want)
 		}
 	}
 }

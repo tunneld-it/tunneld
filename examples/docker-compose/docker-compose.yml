@@ -19,7 +19,7 @@ services:
       # tunneld directory it makes inside that, and the hostname survives a
       # restart.
       - XDG_CACHE_HOME=/var/run
-      - TUNNELD_ORIGINS=http+ws://localhost:14500,attach://dockerd/terminal
+      - TUNNELD_ORIGINS=http://localhost:14500,attach://dockerd/terminal
 
   google-chrome:
     image: ghcr.io/cnuss/google-chrome:latest

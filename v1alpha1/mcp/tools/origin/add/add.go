@@ -120,18 +120,19 @@ func run() tool.RunFunc[In, types.Origin] {
 		}
 		machine := c.Machine()
 		// Every served origin is told its address again: with one origin
-		// more, the first may have gone from the bare address to ?0.
+		// more, the first may have gone from the bare address to its ?<id>.
 		if c.Attached != nil && machine.Tunnel != "" {
-			public := make([]string, c.Origins.Len())
-			for i := range public {
-				public[i] = tool.Address(machine.Tunnel, i, len(public))
+			all := c.Origins.All()
+			public := make([]string, len(all))
+			for i, o := range all {
+				public[i] = tool.Address(machine.Tunnel, o, len(all))
 			}
 			c.Attached.Announce(public)
 		}
 		c.Logged(ctx, "origin_add", "ok", start)
 		return nil, types.Origin{
 			Machine: machine,
-			Session: v1types.Session{Origin: added, Address: tool.Address(machine.Tunnel, added.Index, c.Origins.Len())},
+			Session: v1types.Session{Origin: added, ID: added.ID(), Address: tool.Address(machine.Tunnel, added, c.Origins.Len())},
 		}, nil
 	}
 }

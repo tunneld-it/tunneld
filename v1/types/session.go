@@ -9,5 +9,7 @@ import "github.com/tunneld-it/tunneld/v1/origin"
 // at.
 type Session struct {
 	origin.Origin
-	Address string `json:"address,omitempty" jsonschema:"the origin's public address, the url the other terminal tools take: https://<tunnel>/, or https://<tunnel>/?n when the run has more than one origin"`
+	// ID is Origin.ID, encoded beside the origin's own fields.
+	ID      string `json:"id" jsonschema:"the origin's id: a bare ?<id> in a URL picks it"`
+	Address string `json:"address,omitempty" jsonschema:"the origin's public address, the url the other terminal tools take: https://<tunnel>/, or https://<tunnel>/?<id> when the run has more than one origin"`
 }

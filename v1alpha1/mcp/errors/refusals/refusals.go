@@ -37,7 +37,7 @@ type Detail struct {
 	Until         string         `json:"until,omitempty" jsonschema:"the pattern the call passed"`
 	Path          string         `json:"path,omitempty" jsonschema:"the attachment's path"`
 	Origin        string         `json:"origin,omitempty" jsonschema:"the origin, as the call gave it or as the run serves it"`
-	Index         *int           `json:"index,omitempty" jsonschema:"the origin's index, its ?n"`
+	ID            string         `json:"id,omitempty" jsonschema:"the origin's id, its ?<id>"`
 	Scheme        string         `json:"scheme,omitempty" jsonschema:"the origin's scheme, or the scheme the call passed"`
 	Scope         string         `json:"scope,omitempty" jsonschema:"the scope the call needs"`
 	Header        string         `json:"header,omitempty" jsonschema:"the header's name"`
@@ -77,8 +77,8 @@ func Unlisted(url string, err error) error {
 // NotATerminal is the refusal for url, which names origin, an origin the run
 // dials rather than serves with a terminal.
 func NotATerminal(url string, origin v1.Origin) error {
-	return refusal(Detail{Code: "not_a_terminal", URL: url, Index: &origin.Index, Scheme: string(origin.Scheme)}, "terminal_sessions lists the terminals",
-		fmt.Errorf("%s is not a terminal: origin %d is %s", url, origin.Index, origin.Scheme))
+	return refusal(Detail{Code: "not_a_terminal", URL: url, ID: origin.ID(), Scheme: string(origin.Scheme)}, "terminal_sessions lists the terminals",
+		fmt.Errorf("%s is not a terminal: origin %s is %s", url, origin.ID(), origin.Scheme))
 }
 
 // NoScope is the refusal for a sign-in whose token does not hold scope,
@@ -147,7 +147,7 @@ func Unsendable(err error) error {
 // to a caller an unowned public tunnel let in: such a tunnel is reached by
 // the address of a terminal its caller was given, never found.
 func Undiscoverable(tool string) error {
-	return refusal(Detail{Code: "undiscoverable"}, "Act on a terminal you were given the address of: terminal_exec, terminal_read, terminal_wait or terminal_screen with https://hostname/, or https://hostname/?n for origin n",
+	return refusal(Detail{Code: "undiscoverable"}, "Act on a terminal you were given the address of: terminal_exec, terminal_read, terminal_wait or terminal_screen with https://hostname/, or https://hostname/?<id> for the origin with that id",
 		fmt.Errorf("%s does not list a tunnel nobody owns", tool))
 }
 

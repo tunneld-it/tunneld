@@ -228,6 +228,8 @@ func TestATerminalOverMcp(t *testing.T) {
 
 	call := func(name, args string) *sdk.CallToolResult {
 		t.Helper()
+		// {1} is the shell's ID in an address.
+		args = strings.ReplaceAll(args, "{1}", shown.At(1).ID())
 		var a map[string]any
 		_ = json.Unmarshal([]byte(args), &a)
 		res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: name, Arguments: a})
@@ -236,8 +238,8 @@ func TestATerminalOverMcp(t *testing.T) {
 		}
 		return res
 	}
-	if listed, _ := json.Marshal(call("terminal_sessions", `{"scheme":"exec"}`).StructuredContent); !strings.Contains(string(listed), `"index":1`) {
-		t.Fatalf("terminal_sessions = %s, want the shell at index 1", listed)
+	if listed, _ := json.Marshal(call("terminal_sessions", `{"scheme":"exec"}`).StructuredContent); !strings.Contains(string(listed), `"id":"`+shown.At(1).ID()+`"`) {
+		t.Fatalf("terminal_sessions = %s, want the shell by its id", listed)
 	}
 	type reply struct {
 		Text    string
@@ -253,22 +255,22 @@ func TestATerminalOverMcp(t *testing.T) {
 	}
 	// The shell's prompt first, as an agent waits for it: typed before it,
 	// the input is echoed ahead of the prompt.
-	if prompt := answer(call("terminal_wait", `{"url":"https://0tabc.tunneld.domain/?1","until":"\\$ $"}`)); !prompt.Matched {
+	if prompt := answer(call("terminal_wait", `{"url":"https://0tabc.tunneld.domain/?{1}","until":"\\$ $"}`)); !prompt.Matched {
 		t.Fatalf("terminal_wait for the prompt = %+v, want it matched", prompt)
 	}
 	// terminal_exec waits for the reply itself.
-	first := answer(call("terminal_exec", `{"url":"https://0tabc.tunneld.domain/?1","input":[{"text":"echo $((6*7))"},{"key":"Enter"}],"until":"(?m)^42$"}`))
+	first := answer(call("terminal_exec", `{"url":"https://0tabc.tunneld.domain/?{1}","input":[{"text":"echo $((6*7))"},{"key":"Enter"}],"until":"(?m)^42$"}`))
 	if !first.Matched || !strings.Contains(first.Text, "echo $((6*7))\n42\n") || first.Cursor == "" {
 		t.Fatalf("terminal_exec = %+v, want the command echoed and 42 under it, matched, and a cursor", first)
 	}
 	// Sent without waiting, then read on from where this caller stopped.
-	call("terminal_exec", `{"url":"https://0tabc.tunneld.domain/?1","input":[{"text":"echo second"},{"key":"Enter"}],"idle_ms":0}`)
-	second := answer(call("terminal_wait", `{"url":"https://0tabc.tunneld.domain/?1","until":"(?m)^second$"}`))
+	call("terminal_exec", `{"url":"https://0tabc.tunneld.domain/?{1}","input":[{"text":"echo second"},{"key":"Enter"}],"idle_ms":0}`)
+	second := answer(call("terminal_wait", `{"url":"https://0tabc.tunneld.domain/?{1}","until":"(?m)^second$"}`))
 	if !second.Matched || !strings.Contains(second.Text, "second\n") || strings.Contains(second.Text, "42") {
 		t.Fatalf("terminal_wait = %+v, want the second reply alone, matched", second)
 	}
 	// A cursor reads from where it says, whatever this caller's position.
-	again := answer(call("terminal_read", `{"url":"https://0tabc.tunneld.domain/?1","cursor":"`+first.Cursor+`"}`))
+	again := answer(call("terminal_read", `{"url":"https://0tabc.tunneld.domain/?{1}","cursor":"`+first.Cursor+`"}`))
 	if !strings.Contains(again.Text, "echo second\nsecond\n") {
 		t.Fatalf("terminal_read from the first answer's cursor = %+v, want the second command and its reply", again)
 	}
@@ -276,7 +278,7 @@ func TestATerminalOverMcp(t *testing.T) {
 	deadline := time.Now().Add(10 * time.Second)
 	for {
 		var screen attach.Screen
-		raw, _ := json.Marshal(call("terminal_screen", `{"url":"https://0tabc.tunneld.domain/?1"}`).StructuredContent)
+		raw, _ := json.Marshal(call("terminal_screen", `{"url":"https://0tabc.tunneld.domain/?{1}"}`).StructuredContent)
 		_ = json.Unmarshal(raw, &screen)
 		if slices.Contains(screen.Rows, "42") {
 			return
@@ -289,7 +291,7 @@ func TestATerminalOverMcp(t *testing.T) {
 }
 
 // TestAShellAddedOverMcp drives what an agent does on a run with no
-// terminal: origin_add a real /bin/sh, then type into it at the index it
+// terminal: origin_add a real /bin/sh, then type into it at the id it
 // answered, as terminal_exec does with any other.
 func TestAShellAddedOverMcp(t *testing.T) {
 	if runtime.GOOS == "windows" {
@@ -307,11 +309,11 @@ func TestAShellAddedOverMcp(t *testing.T) {
 	if err != nil || res.IsError {
 		t.Fatalf("origin_add = %+v, %v", res, err)
 	}
-	if raw, _ := json.Marshal(res.StructuredContent); !strings.Contains(string(raw), `"index":1`) {
-		t.Fatalf("origin_add = %s, want the shell at index 1", raw)
+	if raw, _ := json.Marshal(res.StructuredContent); list.Len() != 2 || !strings.Contains(string(raw), `"id":"`+list.At(1).ID()+`"`) {
+		t.Fatalf("origin_add = %s, want the shell by its id", raw)
 	}
 	res, err = cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "terminal_exec", Arguments: map[string]any{
-		"url":   "https://0tabc.tunneld.domain/?1",
+		"url":   "https://0tabc.tunneld.domain/?" + list.At(1).ID(),
 		"input": []map[string]any{{"text": "echo $((6*7))"}, {"key": "Enter"}},
 		"until": "(?m)^42$",
 	}})

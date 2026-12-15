@@ -5,6 +5,7 @@ package origin
 
 import (
 	"net/url"
+	"strings"
 	"testing"
 )
 
@@ -56,6 +57,31 @@ func TestLabelBareName(t *testing.T) {
 		}
 		if got := o.Name(); got != tc.name {
 			t.Errorf("%s: Name() = %q, want %q", o.URI.Redacted(), got, tc.name)
+		}
+	}
+}
+
+// TestID pins ID: eight hex characters, the same for the same origin, and
+// different when its index, ref or arguments are, so two origins of one run
+// never share one.
+func TestID(t *testing.T) {
+	claude := Origin{Scheme: ExecScheme, Ref: "/usr/bin/claude"}
+	resumed := claude
+	resumed.Args = []string{"--resume"}
+	second := claude
+	second.Index = 1
+	other := claude
+	other.Ref = "/usr/bin/codex"
+	id := claude.ID()
+	if len(id) != 8 || strings.Trim(id, "0123456789abcdef") != "" {
+		t.Fatalf("ID() = %q, want eight hex characters", id)
+	}
+	if again := claude.ID(); again != id {
+		t.Errorf("ID() = %q then %q, want the same", id, again)
+	}
+	for name, o := range map[string]Origin{"arguments": resumed, "index": second, "ref": other} {
+		if o.ID() == id {
+			t.Errorf("ID() with another %s = %q, the same as without", name, id)
 		}
 	}
 }

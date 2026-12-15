@@ -26,7 +26,7 @@ func TestTerminalExecListing(t *testing.T) {
 		t.Errorf("annotations = %+v, want destructive, not read-only", a)
 	}
 	schema, _ := json.Marshal(listed.InputSchema)
-	for _, s := range []string{"https://hostname/?n", "or Ctrl-", "PageDown", "exactly one of text or key", "an absolute path", "data:text/x-shellscript;base64,", "0600 when left out", "then Enter"} {
+	for _, s := range []string{"for the origin with that id", "or Ctrl-", "PageDown", "exactly one of text or key", "an absolute path", "data:text/x-shellscript;base64,", "0600 when left out", "then Enter"} {
 		if !strings.Contains(string(schema), s) {
 			t.Errorf("inputSchema %s lacks %q", schema, s)
 		}
@@ -52,7 +52,7 @@ func TestTerminalExec(t *testing.T) {
 	dir := t.TempDir()
 	probe, _ := json.Marshal(filepath.Join(dir, "probe.sh"))
 	attached := func(path []byte, rest string) string {
-		return `{"url":"https://0tabc.tunneld.domain/?1","attachments":[{"path":` + string(path) + `,"data":"data:,echo%20hi"}]` + rest + `}`
+		return `{"url":"https://0tabc.tunneld.domain/?{1}","attachments":[{"path":` + string(path) + `,"data":"data:,echo%20hi"}]` + rest + `}`
 	}
 	for name, tc := range map[string]struct {
 		access *auth.Access
@@ -63,25 +63,25 @@ func TestTerminalExec(t *testing.T) {
 		waited tooltest.Waited
 		wrote  string
 	}{
-		"text, then a key, and the reply": {exec, at("https://0tabc.tunneld.domain/?1", ls, ""), nil, []attach.Input{{Text: "ls"}, {Key: "Enter"}},
+		"text, then a key, and the reply": {exec, at("https://0tabc.tunneld.domain/?{1}", ls, ""), nil, []attach.Input{{Text: "ls"}, {Key: "Enter"}},
 			`"structuredContent":{"cursor":"@10","dropped":false,"matched":false,"text":"go.mod\n","timed_out":false,"truncated":false}`,
 			tooltest.Waited{Reader: "grant g-1", Cursor: "@3", Idle: 500 * time.Millisecond}, ""},
-		"until the prompt": {exec, at("https://0tabc.tunneld.domain/?1", ls, `,"until":"go\\.mod"`), nil, []attach.Input{{Text: "ls"}, {Key: "Enter"}},
+		"until the prompt": {exec, at("https://0tabc.tunneld.domain/?{1}", ls, `,"until":"go\\.mod"`), nil, []attach.Input{{Text: "ls"}, {Key: "Enter"}},
 			`"matched":true`, tooltest.Waited{Reader: "grant g-1", Cursor: "@3", Until: `go\.mod`}, ""},
-		"no wait": {exec, at("https://0tabc.tunneld.domain/?1", ls, `,"idle_ms":0`), nil, []attach.Input{{Text: "ls"}, {Key: "Enter"}},
+		"no wait": {exec, at("https://0tabc.tunneld.domain/?{1}", ls, `,"idle_ms":0`), nil, []attach.Input{{Text: "ls"}, {Key: "Enter"}},
 			`"structuredContent":{"cursor":"@3","dropped":false,"matched":false,"text":"","timed_out":false,"truncated":false}`, tooltest.Waited{}, ""},
-		"the secret": {nil, at("https://0tabc.tunneld.domain/?1", `[{"key":"Esc"},{"text":":wq"}]`, ""), nil, []attach.Input{{Key: "Esc"}, {Text: ":wq"}},
+		"the secret": {nil, at("https://0tabc.tunneld.domain/?{1}", `[{"key":"Esc"},{"text":":wq"}]`, ""), nil, []attach.Input{{Key: "Esc"}, {Text: ":wq"}},
 			`"text":"go.mod\n"`, tooltest.Waited{Reader: "secret", Cursor: "@3", Idle: 500 * time.Millisecond}, ""},
-		"a bad pattern":       {exec, at("https://0tabc.tunneld.domain/?1", ls, `,"until":"("`), nil, nil, "until is not a regular expression", tooltest.Waited{}, ""},
-		"without tunnel:exec": {&auth.Access{Sub: "github:1", Scopes: []string{"mcp"}}, at("https://0tabc.tunneld.domain/?1", ls, ""), nil, nil, "needs the tunnel:exec scope", tooltest.Waited{}, ""},
+		"a bad pattern":       {exec, at("https://0tabc.tunneld.domain/?{1}", ls, `,"until":"("`), nil, nil, "until is not a regular expression", tooltest.Waited{}, ""},
+		"without tunnel:exec": {&auth.Access{Sub: "github:1", Scopes: []string{"mcp"}}, at("https://0tabc.tunneld.domain/?{1}", ls, ""), nil, nil, "needs the tunnel:exec scope", tooltest.Waited{}, ""},
 		"not a terminal":      {exec, at("https://0tabc.tunneld.domain/", ls, ""), nil, nil, "is not a terminal", tooltest.Waited{}, ""},
-		"a step it refuses":   {exec, at("https://0tabc.tunneld.domain/?1", `[{"key":"Hyper-Q"}]`, ""), attach.ErrUnknownKey, nil, "unknown key", tooltest.Waited{}, ""},
-		"nothing to send":     {exec, at("https://0tabc.tunneld.domain/?1", `[]`, ""), nil, nil, "Nothing to send", tooltest.Waited{}, ""},
-		"no input":            {exec, `{"url":"https://0tabc.tunneld.domain/?1"}`, nil, nil, "Nothing to send", tooltest.Waited{}, ""},
-		"text, not input":     {exec, `{"url":"https://0tabc.tunneld.domain/?1","text":"ls"}`, nil, nil, "unexpected additional properties", tooltest.Waited{}, ""},
-		"a command": {exec, `{"url":"https://0tabc.tunneld.domain/?1","command":"sh /tmp/probe.sh","until":"go\\.mod"}`, nil, []attach.Input{{Text: "sh /tmp/probe.sh"}, {Key: "Enter"}},
+		"a step it refuses":   {exec, at("https://0tabc.tunneld.domain/?{1}", `[{"key":"Hyper-Q"}]`, ""), attach.ErrUnknownKey, nil, "unknown key", tooltest.Waited{}, ""},
+		"nothing to send":     {exec, at("https://0tabc.tunneld.domain/?{1}", `[]`, ""), nil, nil, "Nothing to send", tooltest.Waited{}, ""},
+		"no input":            {exec, `{"url":"https://0tabc.tunneld.domain/?{1}"}`, nil, nil, "Nothing to send", tooltest.Waited{}, ""},
+		"text, not input":     {exec, `{"url":"https://0tabc.tunneld.domain/?{1}","text":"ls"}`, nil, nil, "unexpected additional properties", tooltest.Waited{}, ""},
+		"a command": {exec, `{"url":"https://0tabc.tunneld.domain/?{1}","command":"sh /tmp/probe.sh","until":"go\\.mod"}`, nil, []attach.Input{{Text: "sh /tmp/probe.sh"}, {Key: "Enter"}},
 			`"matched":true`, tooltest.Waited{Reader: "grant g-1", Cursor: "@3", Until: `go\.mod`}, ""},
-		"input, then the command": {exec, at("https://0tabc.tunneld.domain/?1", `[{"key":"Ctrl-C"}]`, `,"command":"id","idle_ms":0`), nil, []attach.Input{{Key: "Ctrl-C"}, {Text: "id"}, {Key: "Enter"}},
+		"input, then the command": {exec, at("https://0tabc.tunneld.domain/?{1}", `[{"key":"Ctrl-C"}]`, `,"command":"id","idle_ms":0`), nil, []attach.Input{{Key: "Ctrl-C"}, {Text: "id"}, {Key: "Enter"}},
 			`"cursor":"@3"`, tooltest.Waited{}, ""},
 		"attachments, then the command": {exec, attached(probe, `,"command":"sh `+filepath.ToSlash(filepath.Join(dir, "probe.sh"))+`","idle_ms":0`), nil, []attach.Input{{Text: "sh " + filepath.ToSlash(filepath.Join(dir, "probe.sh"))}, {Key: "Enter"}},
 			`"cursor":"@3"`, tooltest.Waited{}, "echo hi"},
@@ -96,7 +96,9 @@ func TestTerminalExec(t *testing.T) {
 				Origins:  tooltest.Origins(t, "http://localhost:3000", "exec:///bin/sh"),
 				Attached: tooltest.Attached{Terminals: map[int]attach.Terminal{1: term}},
 			}
-			status, body := tooltest.Call(t, Tool, c, tc.access, tc.args)
+			// {1} is the shell's ID in an address.
+			args := strings.ReplaceAll(tc.args, "{1}", c.Origins.At(1).ID())
+			status, body := tooltest.Call(t, Tool, c, tc.access, args)
 			if status != 200 {
 				t.Fatalf("terminal_exec = %d %s", status, body)
 			}

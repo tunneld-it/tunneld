@@ -103,13 +103,13 @@ func (s Sessions) Attributes() []attribute.KeyValue {
 }
 
 // Attributes is what an origin_add or origin_remove span says of o: the
-// origin's index, scheme and ref, a program's path and never its arguments.
+// origin's id, scheme and ref, a program's path and never its arguments.
 func (o Origin) Attributes() []attribute.KeyValue {
 	if o.Refusal != nil {
 		return refusal(o.Refusal)
 	}
 	return []attribute.KeyValue{
-		attribute.Int("tunneld.origin.index", o.Session.Index),
+		attribute.String("tunneld.origin.id", o.Session.ID),
 		attribute.String("tunneld.origin.scheme", string(o.Session.Scheme)),
 		attribute.String("tunneld.origin.ref", o.Session.Ref),
 	}

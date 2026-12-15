@@ -117,8 +117,8 @@ session.
 
 **Several origins** (`npx tunneld :3000 bash`): the address opens a panel with
 one tile per origin, the app in one and the shell's terminal in the other. Each
-tile also has an address of its own, `?0`, `?1` and so on, for sending just
-that one.
+tile also has an address of its own, a short ID after a `?` (`?2877e093`),
+for sending just that one.
 
 **A phone:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> then <kbd>r</kbd> in any frame
 and the address shows up as a QR code. Point the camera at it.
@@ -159,13 +159,13 @@ npx tunneld :3000 :4000
 
 A browser sticks with the origin it landed on, so a frontend on `:3000` and
 its API on `:4000` both work behind a single address. To get back to the first
-one, use `?0` rather than a bare `/`.
+one, use its own address rather than a bare `/`.
 
-A dev server that opens its own WebSocket (live reload, say) needs one more
-character. Mark its origin `+ws` and every unrouted handshake goes there:
+A WebSocket that names no origin goes to the first, so list first a dev server
+that opens its own (live reload, say):
 
 ```sh
-npx tunneld :4000 http+ws://localhost:5173
+npx tunneld :5173 :4000
 ```
 
 The details, and why they are the way they are, are in

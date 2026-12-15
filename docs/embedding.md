@@ -138,9 +138,8 @@ type Origins interface {
     Len() int
     At(i int) Origin
     All() []Origin
-    From(url string) (Origin, error) // https://<host>/?n, routed as a visit is
+    From(url string) (Origin, error) // https://<host>/?<id>, routed as a visit is
     Key() string
-    WebSocket() (int, bool)          // the +ws origin's index, if one is marked
     Dialable() []*url.URL            // where each origin is dialed, in order
     Append(origin Origin) Origin     // added while the run lasts, at the next index, never in Key
 }
@@ -148,13 +147,14 @@ type Origins interface {
 // Origin is one origin, worked out once from the URL it was settled as.
 // Declared in v1/origin and aliased here, with Scheme and Provider.
 type Origin struct {
-    Index    int      // its ?n
+    Index    int      // when it joined the list, counting from 0: what its ID hashes
     URI      url.URL  // exec:///bin/zsh?arg=-l, attach://dockerd/web, http://localhost:3000
     Scheme   Scheme   // ExecScheme, AttachScheme, or HttpScheme (http and https)
     Provider Provider // "" for this machine and for an address; DockerProvider
     Ref      string   // /bin/zsh, web, localhost:3000
     Args     []string // an exec origin's arguments
 }
+func (o Origin) ID() string    // its ?<id>: CRC-32 of index, scheme, provider, ref and args, in hex
 func (o Origin) URL() *url.URL // a copy of URI, credentials included, the caller's to change
 func (o Origin) Label() string // as the map prints it: a program without its arguments
 func (o Origin) Bare() string  // scheme, host and path: nothing that can hold a secret

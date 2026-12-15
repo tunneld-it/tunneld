@@ -20,7 +20,7 @@ For embedding tunneld in a Go program, see [embedding.md](./embedding.md).
 ## Origins
 
 The origins are the arguments. One per local service, in order: the first is the
-default and each later one answers on `?n`. A missing scheme implies `http` and
+default and each one answers on its own `?<id>`. A missing scheme implies `http` and
 a missing host implies `localhost`, so `:8000`, `localhost:8000` and
 `http://localhost:8000` are one origin. They come from argv, from
 `TUNNELD_ORIGINS`, or seeded in code — and argv beats the variable, which
@@ -40,9 +40,8 @@ id, or a Compose service name. See [Containers](#containers). An
 `exec:///<path>` origin is served the same way,
 by running the program on a pseudo-terminal — and a bare argument this machine
 can run is that origin written short, so `tunneld htop` exposes htop rather
-than a hostname that resolves nowhere. See [Programs](#programs). Marking one
-origin `http+ws` (or `https+ws`) names the one that owns WebSockets; see
-[WebSockets](#websockets).
+than a hostname that resolves nowhere. See [Programs](#programs). A WebSocket
+handshake that names no origin goes to the first: see [WebSockets](#websockets).
 
 ### Remote origins
 
@@ -114,8 +113,9 @@ its own `Cache-Control` keeps exactly what it set.
 ## Several origins on one address
 
 Pass one argument per local service. They share one public hostname: the first
-is the default, and each later one answers on a **bare `?n`** parameter, `n`
-being that argument's 0-based position.
+is the default, and each one answers on a **bare `?<id>`** parameter, its ID:
+eight hex characters, the CRC-32 of its place among the run's origins, its
+scheme, its provider, its reference and its arguments.
 
 ```sh
 tunneld http://localhost:3000 http://localhost:4000
@@ -134,67 +134,55 @@ own address instead:
 
 ```
 tunneld v0.0.68 (built go1.26.5, cache 3f1c0e2a9b7d4c68)
-https://0t8qsb6pq3.tunneld.domain/?0
+https://0t8qsb6pq3.tunneld.domain/?2877e093
   -> http://localhost:3000
-https://0t8qsb6pq3.tunneld.domain/?1
+https://0t8qsb6pq3.tunneld.domain/?44180eaf
   -> http://localhost:4000
 ```
 
 The parameter is a routing directive tunneld's router consumes — a loopback
 server in front of the origins, which is what the tunnel forwards to — so it
-never reaches the origin, and a *valued* parameter (`?1=x`) stays ordinary
-application data. A browser then sticks to whichever origin it landed on:
-subresources follow their document's URL via `Referer`, and a top-level visit
-to `?n` is remembered with a cookie. So a frontend on `:3000` and an API on
-`:4000` both work behind a single hostname, without one tunnel per port.
+never reaches the origin. A *valued* parameter (`?44180eaf=x`), or a bare one
+that names no origin (`?1`), stays ordinary application data. A browser then
+sticks to whichever origin it landed on: subresources follow their document's
+URL via `Referer`, and a top-level visit to an origin's `?<id>` is remembered
+with a cookie. So a frontend on `:3000` and an API on `:4000` both work behind
+a single hostname, without one tunnel per port.
 
-**Getting back to the default origin takes `?0`, not a bare `/`.** Stickiness
-cuts both ways: once a browser has visited `?1`, a link to `/` carries no index
-of its own, so it routes by the referring page's — and the cookie still names
-origin 1 besides. Only an explicit index clears a previous choice, routing and
-rewriting the cookie in one move.
+**Getting back to the default origin takes its `?<id>`, not a bare `/`.**
+Stickiness cuts both ways: once a browser has visited another origin, a link to
+`/` carries no ID of its own, so it routes by the referring page's — and the
+cookie still names the other origin besides. Only an explicit ID clears a
+previous choice, routing and rewriting the cookie in one move.
 
-That is why the map above prints `?0` for the default origin rather than a bare
-URL: every address stays correct however much you have clicked around. A single
-origin has nothing to route between and prints the plain URL.
+That is why the map above prints the default origin's `?<id>` rather than a
+bare URL: every address stays correct however much you have clicked around. A
+single origin has nothing to route between and prints the plain URL.
 
 ### WebSockets
 
-A WebSocket handshake carries nothing that says which origin it belongs to. It
-has no `Referer` — that header is not part of the handshake — so the routing
-that works for ordinary subresources cannot work for a socket, and one that
-arrives without an index falls back to a per-browser cookie or to the first
-origin.
+**Every WebSocket handshake that names no origin goes to the first.** A
+handshake carries nothing else that says which origin it belongs to: it has no
+`Referer` — that header is not part of the handshake — so the routing that
+works for ordinary subresources cannot work for a socket, and the sticky
+cookie is a per-browser guess a socket is not routed by.
 
-An app you control can carry the index itself, by building the socket URL from
-the page's own:
+So list an app whose own sockets matter first — a dev server's hot reload, a
+Streamlit or Jupyter page:
+
+```sh
+tunneld :5173 :4000
+```
+
+An app you control can carry the ID itself, by building the socket URL from the
+page's own, and then it can be listed anywhere:
 
 ```js
 new WebSocket("wss://" + location.host + "/socket" + location.search)
 ```
 
-A third-party dev server cannot be told to. Mark its origin instead, and every
-otherwise-unroutable handshake goes there:
-
-```sh
-tunneld :4000 http+ws://localhost:5173
-```
-
-`http+ws`, `http+wss`, `https+ws` and `https+wss` all work and mean the same
-thing — the suffix names the origin, it does not describe a transport, and the
-origin is dialed by its base scheme either way. It is inert with a single
-origin, which has nothing to route between. It is routing configuration, not
-part of the address: marking an origin, or unmarking it, keeps the tunnel's
-hostname.
-
-**Only one origin may be marked**, and that is the shape of the problem rather
-than a limit of the flag: two services opening their own sockets behind one
-hostname cannot be told apart, however they are spelled. Mark two and the
-first keeps the claim: the second origin is still served, its marker dropped
-with a warning that names both.
-
-An explicit index still wins over the marker, so a page carrying its own — a
-terminal's page, and every tile of the multiview panel — is unaffected.
+That is what a terminal's page does, and every tile of the multiview panel, so
+terminals are unaffected wherever they are listed.
 
 ### The control path
 
@@ -293,13 +281,13 @@ It offers these tools so far:
 
 | Tool | A token needs | Answers |
 |---|---|---|
-| `terminal_sessions` | none beyond opening the server; refused to a token an unowned public tunnel let in, which acts only on a terminal it was given the address of | the machine and the run's origins of one `scheme`, `{machine: {hostname, username, pid, pwd}, sessions: [{index, scheme, provider, ref}]}`: `scheme` (required) is `exec`, `attach` or `http` (an https origin is `http` too); `machine` is the run's `HOSTNAME`, `USERNAME`, `PID` and `PWD` as its `.env` holds them; `index` is the origin's place among all the run's origins (a bare `?n` in a URL, none for a single origin); `provider` is `dockerd` for a container and left out for this machine; `ref` is an exec origin's program path, an attach origin's container, or an http origin's host and port. Never an origin's arguments or its URI |
+| `terminal_sessions` | none beyond opening the server; refused to a token an unowned public tunnel let in, which acts only on a terminal it was given the address of | the machine and the run's origins of one `scheme`, `{machine: {hostname, username, pid, pwd}, sessions: [{index, scheme, provider, ref}]}`: `scheme` (required) is `exec`, `attach` or `http` (an https origin is `http` too); `machine` is the run's `HOSTNAME`, `USERNAME`, `PID` and `PWD` as its `.env` holds them; `id` is the origin's ID (a bare `?<id>` in a URL, none for a single origin); `provider` is `dockerd` for a container and left out for this machine; `ref` is an exec origin's program path, an attach origin's container, or an http origin's host and port. Never an origin's arguments or its URI |
 | `terminal_screen` | the scope of the origin's scheme: `tunnel:exec` for a program | what the terminal at `url` shows now, `{width, height, rows, cursor: {row, col}, alt_screen, title}`: its size, the person's, which an agent never sets; the visible rows as displayed, a long line split at the width, as text with trailing blanks dropped, not the history above them; `url` as for `terminal_exec`; refuses a `url` that names no origin, an origin that is not a terminal, then a token without the scope |
 | `terminal_read` | the scope of the origin's scheme: `tunnel:exec` for a program | what the program at `url` has printed, at once, `{text, cursor, dropped, program, truncated}`: read on from where this sign-in last stopped, or from `cursor` when given (the first read starts from everything kept, the last 1 MiB at least); `text` is its output as the terminal shows it, a line the terminal wrapped kept whole; a row is logged once it settles (it scrolls off, a read or wait answers it, input goes in, or the screen is erased), so rows a program redraws in place (a spinner) come once, as they last stood; faint text from the cursor on, on the line in progress, is a suggestion, not input, and is left out; a full-screen program's screen is not kept, so what is needed from `screen` is read when it comes; a program that repaints everything it has shown (Claude Code's Ctrl-L) brings old rows back into the log; then the cursor's row as far as the cursor; while a full-screen program is up it leaves no text, and the answer carries `screen`, as `terminal_screen` gives it; `cursor` is where the read stopped; `dropped` says output was no longer kept, so some was missed; `text` past 64 KiB keeps its end and says `truncated`. A `cursor` from another terminal, or from before tunneld started again, is a tool error |
 | `terminal_wait` | the scope of the origin's scheme: `tunnel:exec` for a program | `terminal_read`, once `until`, an RE2 regular expression, matches the text, the program prints nothing for `idle_ms` (left out, 500 without `until` and 0 with it, so a pause in the output does not end a wait for a match; 0 never), or `timeout_ms` passes (10000 when left out, at most 25000), `{text, cursor, dropped, program, matched, timed_out, truncated}`; neither `matched` nor `timed_out` means it fell quiet. A match answers once the screen has been unchanged for 50 ms (at most 250 ms), so a row a program is part way through redrawing is not answered torn. While a full-screen program is up, `until` matches the screen's rows and `idle_ms` counts from the screen's last change. A bad `until` is a tool error |
 | `terminal_exec` | the scope of the origin's scheme: `tunnel:exec` for a program | types into the terminal at `url`, as the person at it would and in their view, then waits for the reply as `terminal_wait` does, from where this sign-in last read (so what anyone else at the terminal did since comes first; for a sign-in that never read, from where the input went in), answering as it does; `idle_ms: 0` with no `until` answers at once, reading nothing. `input` is a list of steps sent in order, each exactly one of `{text}`, typed as it is, or `{key}`, one key by name (`Enter`, `Tab`, `Esc`, `Backspace`, `Delete`, `Space`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F12`, `Ctrl-<letter>`), so `[{"key":"Esc"},{"text":":wq"},{"key":"Enter"}]` leaves vim; an `Esc` with steps after it goes alone, 150 ms ahead of them, so a program does not read it and the next key as Alt (the gap is only within one call); an `Enter` right after text goes 100 ms after it, so a program that tells a paste by its speed reads a key press, not a newline in a paste; a step it cannot send, or a bad `until`, sends nothing. `command` is a line typed after `input`, then `Enter`. `attachments`, `[{path, data, mode}]`, are files written to this machine before anything is typed, so a script travels as data and only the line that runs it is typed (`sh /tmp/probe.sh`): `path` absolute, missing directories made 0700, a file already there replaced; `data` a `data:` URI, base64 (`data:text/x-shellscript;base64,...`) or percent-encoded; `mode` octal, 0600 when left out; 1 MiB in all. Each is written to a temporary file beside it and renamed into place, so nothing runs one half written. The write is not shown in the terminal, so the command names what it runs. A bad attachment refuses the call before anything is written; attachments alone are written and nothing is typed. A program that has exited and can run again is started again first, as a tab arriving does. An agent is no viewer: it has no say in the terminal's size |
-| `origin_add` | `tunnel:origins`, for a web address only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may add a program or a container; a token an unowned public tunnel let in is refused | adds an origin to the running tunnel at the next index, answering `{machine, session}`, the session's `address` its `?n`. `origin` is as the command line takes one: a web address (`:3000`, `https://api.example.com`), a program (`sh`, `exec:///bin/bash`), which starts at once, or a container (`attach://dockerd/web`). `headers` (optional, a web address only) is an object of header names to values, set on every request forwarded to it in place of any a visitor sent under those names, never logged or answered back; `Host` and the connection's own headers are refused. Every served origin is told its address again, since the first goes from the bare address to `?0` once there are two. An added origin does not change the hostname or the cache key, is listed by `-l` with the run's own, lasts as long as the run, does not count toward the run ending when its programs have, and is not drawn in the multiview panel. |
-| `origin_remove` | `tunnel:origins`, as for `origin_add` | not implemented yet: a tool error saying so, as `origin_add` does. It is to remove an origin, `origin` its index or public address, leaving its index a hole, answering `{machine, session}` |
+| `origin_add` | `tunnel:origins`, for a web address only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may add a program or a container; a token an unowned public tunnel let in is refused | adds an origin to the running tunnel, after the rest, answering `{machine, session}`, the session's `address` its `?<id>`. `origin` is as the command line takes one: a web address (`:3000`, `https://api.example.com`), a program (`sh`, `exec:///bin/bash`), which starts at once, or a container (`attach://dockerd/web`). `headers` (optional, a web address only) is an object of header names to values, set on every request forwarded to it in place of any a visitor sent under those names, never logged or answered back; `Host` and the connection's own headers are refused. Every served origin is told its address again, since the first goes from the bare address to its `?<id>` once there are two. An added origin does not change the hostname or the cache key, is listed by `-l` with the run's own, lasts as long as the run, does not count toward the run ending when its programs have, and is not drawn in the multiview panel. |
+| `origin_remove` | `tunnel:origins`, as for `origin_add` | not implemented yet: a tool error saying so, as `origin_add` does. It is to remove an origin, `origin` its ID or public address, answering `{machine, session}` |
 
 **Commands, and how they exit.** The shell tunneld starts marks its commands
 (OSC 133): a prompt, a command starting, and a command ending with its
@@ -395,7 +383,7 @@ tunneld failing, not refusing.
 | `not_implemented` | | the tool is not there yet |
 | `no_terminal` | | the run serves no program or container |
 | `unlisted` | `url`, `reason` | `url` names no origin of the run |
-| `not_a_terminal` | `url`, `index`, `scheme` | origin `index` is dialed, not a terminal |
+| `not_a_terminal` | `url`, `id`, `scheme` | origin `id` is dialed, not a terminal |
 | `no_scope` | `scope` | the token lacks `scope` |
 | `shell_busy` | `url`, `command_cursor`, `interrupt` | a command line while a command runs; read from `command_cursor` to wait for it, or send `interrupt` as input alone |
 | `not_a_pattern` | `until`, `reason` | `until` is not RE2 |
@@ -655,7 +643,7 @@ The origin is written the way you typed it, so the same string pasted back into
 a command line still works, and the name inside it is the reference you gave
 rather than the id the daemon resolved it to — a Compose service stays the name
 you wrote in the compose file. Opposite it is the tunnel's own address for this
-origin, which with several origins carries the `?n` that reaches this one, so it
+origin, which with several origins carries the `?<id>` that reaches this one, so it
 is the address to send somebody else — and it is a hyperlink, so a terminal
 that understands OSC 8 opens it in a tab of its own. The frame has nothing to
 show there until the tunnel is up, because a container is attached before the
@@ -826,7 +814,7 @@ each. Those become the run's first origins, `http://localhost:<port>` or
 kubectl debug <pod> -it --image ghcr.io/tunneld-it/tunneld
 ```
 
-beside nginx puts nginx on the tunnel's bare address and a shell on `?1`. With
+beside nginx puts nginx on the tunnel's bare address and a shell on its own `?<id>`. With
 nothing found that speaks HTTP, it is the shell alone.
 
 With `-i` and no `-t`, stdin is a pipe and none of the streams is a terminal,
@@ -935,7 +923,7 @@ at `/app.js`, a page at `/dashboard`, a frame, a `fetch`, and anything carrying
 a query at all. Without that narrowing the panel would swallow every asset an
 origin serves, or draw itself inside one of its own tiles.
 
-The query has to be *empty*, not merely free of a routing index, because an
+The query has to be *empty*, not merely free of a routing ID, because an
 app's root legitimately takes parameters that the caller does not choose. An
 OAuth provider redirecting to `https://<host>/?code=…&state=…` reaches the
 default origin, as it must. The panel takes no parameters of its own, so it
@@ -1574,7 +1562,7 @@ origin one adds still needs its own scheme's scope to reach.
 A token holding none of these opens nothing, the panel (`/`) included, and is
 a `403` with
 `WWW-Authenticate: Bearer error="insufficient_scope", scope="tunnel:http", resource_metadata="…"`.
-One routed (`?n`) to an origin whose scope it lacks is the same `403`
+One routed (`?<id>`) to an origin whose scope it lacks is the same `403`
 naming that scope. A token with no `scope` claim holds none. The tunnel's
 password, a sign-in's cookie and the tunnel secret are not tokens and reach
 everything they did.

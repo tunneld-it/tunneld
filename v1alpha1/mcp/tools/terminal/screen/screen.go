@@ -26,7 +26,7 @@ var Tool = tool.New(sdk.Tool{
 
 // In is what terminal_screen takes.
 type In struct {
-	URL string `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?n for the origin at index n"`
+	URL string `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?<id> for the origin with that id"`
 }
 
 // run reads the screen of the terminal url names.

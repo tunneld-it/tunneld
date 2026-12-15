@@ -6,7 +6,6 @@ package add
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net/url"
 	"os"
@@ -98,8 +97,8 @@ func TestOriginAdd(t *testing.T) {
 	if err != nil || r != nil {
 		t.Fatalf("origin_add = %+v, %v; want an answer", r, err)
 	}
-	if s := out.Session; s.Index != 1 || s.Scheme != "http" || s.Ref != "04d0ee3e.lambda-microvm.us-east-1.on.aws" || s.Address != "https://0tabc.tunneld.domain/?1" {
-		t.Errorf("session = %+v, want index 1, http, its host, at ?1", s)
+	if s := out.Session; s.Index != 1 || s.Scheme != "http" || s.Ref != "04d0ee3e.lambda-microvm.us-east-1.on.aws" || s.ID != list.At(1).ID() || s.Address != "https://0tabc.tunneld.domain/?"+list.At(1).ID() {
+		t.Errorf("session = %+v, want index 1, http, its host, at its ?<id>", s)
 	}
 	if out.Machine.Tunnel != "0tabc.tunneld.domain" {
 		t.Errorf("machine = %+v, want the tunnel's", out.Machine)
@@ -189,16 +188,20 @@ func TestOriginAddServesForStdioAndTheSecret(t *testing.T) {
 		origin string
 		says   string
 	}{
-		"the secret, a program":    {nil, "exec:///bin/bash", `"index":1`},
+		"the secret, a program":    {nil, "exec:///bin/bash", `"id":"{1}"`},
 		"a sign-in, a program":     {signIn, "exec:///bin/bash", "This sign-in can't add exec:///bin/bash: it is exec"},
 		"a sign-in, a container":   {signIn, "attach://dockerd/web", "This sign-in can't add attach://dockerd/web: it is attach"},
-		"a sign-in, a web address": {signIn, "https://api.example.com", `"index":1`},
+		"a sign-in, a web address": {signIn, "https://api.example.com", `"id":"{1}"`},
 	} {
 		t.Run(name, func(t *testing.T) {
 			list := origins.New(origins.WithOrigins(tooltest.Origins(t, "http://localhost:3000").All()...))
 			c := tool.Context{Origins: list, Attached: &served{list: list}, Log: slog.New(slog.DiscardHandler)}
 			args, _ := json.Marshal(map[string]string{"origin": tc.origin})
 			status, body := tooltest.Call(t, Tool, c, tc.access, string(args))
+			// {1} is the added origin's ID.
+			if list.Len() > 1 {
+				tc.says = strings.ReplaceAll(tc.says, "{1}", list.At(1).ID())
+			}
 			if status != 200 || !strings.Contains(body, tc.says) {
 				t.Errorf("origin_add(%s) = %d %s, want %q", tc.origin, status, body, tc.says)
 			}
@@ -215,7 +218,7 @@ func TestOriginAddServesForStdioAndTheSecret(t *testing.T) {
 
 // TestOriginAddServes pins a program and a container: each handed to the
 // run's servers, which serve it before it is added, and every served origin
-// told its address again, the first one's bare address now ?0. One that
+// told its address again, the first one's bare address now its ?<id>. One that
 // cannot be served adds nothing, saying why.
 func TestOriginAddServes(t *testing.T) {
 	list := origins.New(origins.WithOrigins(tooltest.Origins(t, "exec:///bin/sh").All()...))
@@ -225,11 +228,14 @@ func TestOriginAddServes(t *testing.T) {
 
 	for i, word := range []string{"exec:///bin/zsh", "attach://dockerd/web"} {
 		r, out, err := run()(c, t.Context(), &sdk.CallToolRequest{}, In{Origin: word})
-		if err != nil || r != nil || out.Session.Index != 1+i || out.Session.Address != fmt.Sprintf("https://0tabc.tunneld.domain/?%d", 1+i) {
-			t.Fatalf("origin_add(%q) = %+v, %+v, %v; want it served at index %d", word, r, out.Session, err, 1+i)
+		if err != nil || r != nil || out.Session.Index != 1+i || out.Session.Address != "https://0tabc.tunneld.domain/?"+list.At(1+i).ID() {
+			t.Fatalf("origin_add(%q) = %+v, %+v, %v; want it served at index %d, at its ?<id>", word, r, out.Session, err, 1+i)
 		}
 	}
-	want := []string{"https://0tabc.tunneld.domain/?0", "https://0tabc.tunneld.domain/?1", "https://0tabc.tunneld.domain/?2"}
+	var want []string
+	for _, o := range list.All() {
+		want = append(want, "https://0tabc.tunneld.domain/?"+o.ID())
+	}
 	if !slices.Equal(servers.announced, want) {
 		t.Errorf("announced %q, want %q", servers.announced, want)
 	}

@@ -41,13 +41,13 @@ func TestTerminalRead(t *testing.T) {
 		says   string
 		failed bool
 	}{
-		"from where this sign-in stopped": {exec, "$ ls\ngo.mod\n", `{"url":"https://0tabc.tunneld.domain/?1"}`, `"structuredContent":{"cursor":"@12","dropped":false,"text":"$ ls\ngo.mod\n","truncated":false}`, false},
-		"from a cursor":                   {exec, "$ ls\ngo.mod\n", `{"url":"https://0tabc.tunneld.domain/?1","cursor":"@5"}`, `"text":"go.mod\n"`, false},
-		"more than the cap":               {nil, long, `{"url":"https://0tabc.tunneld.domain/?1"}`, `"truncated":true`, false},
-		"a stale cursor":                  {exec, "", `{"url":"https://0tabc.tunneld.domain/?1","cursor":"stale"}`, "not this terminal's", true},
-		"a junk cursor":                   {exec, "", `{"url":"https://0tabc.tunneld.domain/?1","cursor":"junk"}`, "not a cursor", true},
-		"since, not cursor":               {exec, "", `{"url":"https://0tabc.tunneld.domain/?1","since":5}`, "unexpected additional properties", true},
-		"without tunnel:exec":             {&auth.Access{Sub: "github:1", Scopes: []string{"mcp"}}, "", `{"url":"https://0tabc.tunneld.domain/?1"}`, "needs the tunnel:exec scope", true},
+		"from where this sign-in stopped": {exec, "$ ls\ngo.mod\n", `{"url":"https://0tabc.tunneld.domain/?{1}"}`, `"structuredContent":{"cursor":"@12","dropped":false,"text":"$ ls\ngo.mod\n","truncated":false}`, false},
+		"from a cursor":                   {exec, "$ ls\ngo.mod\n", `{"url":"https://0tabc.tunneld.domain/?{1}","cursor":"@5"}`, `"text":"go.mod\n"`, false},
+		"more than the cap":               {nil, long, `{"url":"https://0tabc.tunneld.domain/?{1}"}`, `"truncated":true`, false},
+		"a stale cursor":                  {exec, "", `{"url":"https://0tabc.tunneld.domain/?{1}","cursor":"stale"}`, "not this terminal's", true},
+		"a junk cursor":                   {exec, "", `{"url":"https://0tabc.tunneld.domain/?{1}","cursor":"junk"}`, "not a cursor", true},
+		"since, not cursor":               {exec, "", `{"url":"https://0tabc.tunneld.domain/?{1}","since":5}`, "unexpected additional properties", true},
+		"without tunnel:exec":             {&auth.Access{Sub: "github:1", Scopes: []string{"mcp"}}, "", `{"url":"https://0tabc.tunneld.domain/?{1}"}`, "needs the tunnel:exec scope", true},
 		"not a terminal":                  {exec, "", `{"url":"https://0tabc.tunneld.domain/"}`, "is not a terminal", true},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -55,7 +55,9 @@ func TestTerminalRead(t *testing.T) {
 				Origins:  tooltest.Origins(t, "http://localhost:3000", "exec:///bin/sh"),
 				Attached: tooltest.Attached{Terminals: map[int]attach.Terminal{1: &tooltest.Terminal{Prints: tc.prints}}},
 			}
-			status, body := tooltest.Call(t, Tool, c, tc.access, tc.args)
+			// {1} is the shell's ID in an address.
+			args := strings.ReplaceAll(tc.args, "{1}", c.Origins.At(1).ID())
+			status, body := tooltest.Call(t, Tool, c, tc.access, args)
 			body = strings.ReplaceAll(body, `\\n`, `\n`)
 			if status != 200 || !strings.Contains(body, tc.says) || strings.Contains(body, `"isError":true`) != tc.failed {
 				t.Errorf("terminal_read = %d %.300s, want %q, a tool error: %v", status, body, tc.says, tc.failed)

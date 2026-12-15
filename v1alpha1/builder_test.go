@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -1674,7 +1675,7 @@ func TestRun(t *testing.T) {
 			addr string // "" is no code at all
 		}{
 			{"one code for the panel", []string{"--qr"}, public},
-			{"the default origin's without one", []string{"--qr", "--multiview=false"}, public + "?0"},
+			{"the default origin's without one", []string{"--qr", "--multiview=false"}, public + "?" + idAt(0, ":3000", ":4000")},
 			{"none unless asked for", nil, ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1738,22 +1739,6 @@ func TestRun(t *testing.T) {
 		}
 		if len(h.tokens) != 0 {
 			t.Errorf("engine was asked for %d tokens, want none", len(h.tokens))
-		}
-	})
-
-	t.Run("the +ws origin reaches the router as its index", func(t *testing.T) {
-		h := newRunHarness(t, live(public), ":3000", "http+ws://:5173")
-		ctx, cancel := context.WithCancel(t.Context())
-		h.cache.onSave = cancel
-
-		if err := h.run(t, ctx); err != nil {
-			t.Fatalf("run() = %v", err)
-		}
-		if ws, _ := h.router.origins.WebSocket(); ws != 1 {
-			t.Errorf("router was given ws = %d, want 1", ws)
-		}
-		if got := urlStrings(h.router.origins.Dialable()); got[1] != "http://localhost:5173" {
-			t.Errorf("router was given %q, want the marker off the scheme", got)
 		}
 	})
 
@@ -2128,47 +2113,6 @@ func TestParseOriginsAccepts(t *testing.T) {
 	}
 }
 
-// TestOriginsTakesTheMarkerOffTheScheme pins where the +ws marker goes: off
-// the scheme and onto the list as an index, so every URL downstream is the
-// bare address it dials. It used to ride the scheme through three packages to
-// the tunnel engine, and the attacher dropping it was #173; there is nothing
-// left to drop now (#176).
-func TestOriginsTakesTheMarkerOffTheScheme(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		in   []string
-		want []string
-		ws   int // -1 for none
-	}{
-		{"no marker", []string{"http://localhost:4000", "http://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, -1},
-		{"the second owns websockets", []string{"http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-		{"the marker on https", []string{"https+wss://localhost:5173", "http://localhost:4000"}, []string{"https://localhost:5173", "http://localhost:4000"}, 0},
-		{"ws and wss are interchangeable", []string{"http://localhost:4000", "http+wss://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-		{"a marked origin keeps the bare-port shorthand", []string{"http://localhost:4000", "http+ws://:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-		// The index is the origin's place in what survived, not in what was
-		// typed: a dropped origin before it moves it up.
-		{"counted after a drop", []string{"ftp://localhost:21", "http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-		{"a second claim keeps the first", []string{"http+ws://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 0},
-		// A marked origin dropped for want of a host never held the claim, so
-		// the next marked origin gets it rather than losing its marker.
-		{"a dropped origin claims nothing", []string{"http+ws://", "http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := New(WithOrigin(tc.in...), WithStderr(io.Discard)).Origins()
-			if urls := originStrings(got); !slices.Equal(urls, tc.want) {
-				t.Errorf("Origins(%q) = %q, want %q", tc.in, urls, tc.want)
-			}
-			ws, ok := got.(interface{ WebSocket() (int, bool) }).WebSocket()
-			if !ok {
-				ws = -1
-			}
-			if ws != tc.ws {
-				t.Errorf("WebSocket() = %d, want %d", ws, tc.ws)
-			}
-		})
-	}
-}
-
 // originStrings renders parsed origins for comparison, so a table can be
 // written the way somebody types origins rather than as *url.URL literals.
 func originStrings(origins Origins) []string {
@@ -2344,16 +2288,8 @@ func TestOriginsDropsTheUnusable(t *testing.T) {
 			[]string{"http://localhost:3000", "http://localhost:4000"},
 			"ftp://localhost:21",
 		},
-		{
-			// The marker goes, the origin stays: it is a perfectly good origin
-			// that asked for something already taken.
-			"a second origin claiming the websockets",
-			[]string{"http+ws://localhost:4000", "http+ws://localhost:5173"},
-			[]string{"http://localhost:4000", "http://localhost:5173"},
-			"already claimed",
-		},
+		{"a websockets marker is no scheme", []string{"http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000"}, "http+ws"},
 		{"the marker on a container", []string{"attach+ws://dockerd/api"}, nil, "attach+ws"},
-		{"the marker on an unproxyable scheme", []string{"ftp+ws://localhost:21"}, nil, "ftp+ws"},
 		{"a container with no provider or name", []string{"attach://"}, nil, "names no container"},
 		{"a provider with no container", []string{"attach://dockerd"}, nil, "names no container"},
 		{"a program with no name", []string{"exec://"}, nil, "names no program"},
@@ -3094,7 +3030,8 @@ func TestReportSplitsTheAddressFromItsOrigin(t *testing.T) {
 	}
 
 	// stdout is the machine interface: the addresses, in order, alone.
-	if want := public + "?0\n" + public + "?1\n"; h.stdout.String() != want {
+	first, second := public+"?"+idAt(0, ":3000", ":4000"), public+"?"+idAt(1, ":3000", ":4000")
+	if want := first + "\n" + second + "\n"; h.stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", h.stdout.String(), want)
 	}
 	for _, want := range []string{"  -> http://localhost:3000\n", "  -> http://localhost:4000\n"} {
@@ -3104,7 +3041,7 @@ func TestReportSplitsTheAddressFromItsOrigin(t *testing.T) {
 	}
 
 	// An address reaches one stream, so stderr names origins and no addresses.
-	for _, addr := range []string{public + "?0", public + "?1"} {
+	for _, addr := range []string{first, second} {
 		if got := strings.Count(h.stderr.String(), addr); got != 0 {
 			t.Errorf("%s appears %d times on stderr, want 0:\n%s", addr, got, h.stderr.String())
 		}
@@ -3698,7 +3635,7 @@ func TestSilent(t *testing.T) {
 		{name: "the long flag", args: []string{"--silent"}, origins: []string{":3000"}, want: public + "\n"},
 		{name: "the variable", env: "1", origins: []string{":3000"}, want: public + "\n"},
 		{name: "the panel's address for several origins", args: []string{"-s"}, origins: []string{":3000", ":4000"}, want: public + "\n"},
-		{name: "the default origin's address without the panel", args: []string{"-s", "--multiview=false"}, origins: []string{":3000", ":4000"}, want: public + "?0\n"},
+		{name: "the default origin's address without the panel", args: []string{"-s", "--multiview=false"}, origins: []string{":3000", ":4000"}, want: public + "?" + idAt(0, ":3000", ":4000") + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first, next := live(public), live(second)
@@ -4575,4 +4512,9 @@ func TestPayloadOriginWins(t *testing.T) {
 			}
 		})
 	}
+}
+
+// idAt is the ID a run settled from words gives its origin i.
+func idAt(i int, words ...string) string {
+	return origins.Parse(slog.New(slog.DiscardHandler), words).At(i).ID()
 }

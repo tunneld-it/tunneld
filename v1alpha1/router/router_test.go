@@ -96,18 +96,25 @@ func listOf(t *testing.T, srvs ...*httptest.Server) v1.Origins {
 }
 
 // route stands the router up over list for the life of the test and returns
-// the base URL a client dials. ws is the origin that owns WebSockets, -1 for
-// none.
-func route(t *testing.T, list v1.Origins, ws int, front func(http.Handler) http.Handler, log *slog.Logger) string {
+// the base URL a client dials.
+func route(t *testing.T, list v1.Origins, front func(http.Handler) http.Handler, log *slog.Logger) string {
 	t.Helper()
 	r := New()
-	marked := origins.New(origins.WithOrigins(list.All()...), origins.WithWebSocket(ws))
-	u, err := r.Route(t.Context(), WithOrigins(marked), WithWrap(front), WithLog(log))
+	u, err := r.Route(t.Context(), WithOrigins(list), WithWrap(front), WithLog(log))
 	if err != nil {
 		t.Fatalf("Route: %v", err)
 	}
 	t.Cleanup(r.Cancel)
 	return strings.TrimSuffix(u.String(), "/")
+}
+
+// ids is s with each {i} in it the ID of list's origin i, the way an address
+// names it.
+func ids(list v1.Origins, s string) string {
+	for i, o := range list.All() {
+		s = strings.ReplaceAll(s, "{"+strconv.Itoa(i)+"}", o.ID())
+	}
+	return s
 }
 
 // get sends one request with the headers a case names and returns the body.
@@ -127,7 +134,7 @@ func get(t *testing.T, client *http.Client, req *http.Request) (*http.Response, 
 
 // TestRouteALoneOriginIsRouted pins that one origin with nothing in front of
 // it is routed like any other run, so tunneld's control path answers on every
-// tunnel — and that it gets none of the routing: a bare numeric parameter is
+// tunnel — and that it gets none of the routing: a bare parameter is
 // the application's own and reaches it untouched.
 func TestRouteALoneOriginIsRouted(t *testing.T) {
 	list := listOf(t, echo(t, "solo"))
@@ -600,7 +607,7 @@ func TestForwardingHeaders(t *testing.T) {
 		"several origins": listOf(t, told("A"), told("B")),
 	} {
 		t.Run(name, func(t *testing.T) {
-			base := route(t, list, -1, nil, discard)
+			base := route(t, list, nil, discard)
 
 			req, _ := http.NewRequest(http.MethodGet, base+"/", nil)
 			for h, v := range sent {
@@ -631,13 +638,15 @@ func TestForwardingHeaders(t *testing.T) {
 // remembered, an explicit ?n still wins, memory beats the cookie's guess, and
 // the memory is bounded.
 func TestRememberedPaths(t *testing.T) {
-	base := route(t, listOf(t, echo(t, "A"), echo(t, "B")), -1, nil, discard)
+	list := listOf(t, echo(t, "A"), echo(t, "B"))
+	base := route(t, list, nil, discard)
 	// A redirect answered is the result, not something to follow.
 	noRedirect := &http.Client{Transport: loopback.Transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
 	fetch := func(t *testing.T, path, referer, dest, cookie string) string {
 		t.Helper()
+		path, referer, cookie = ids(list, path), ids(list, referer), ids(list, cookie)
 		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
 		if referer != "" {
 			req.Header.Set("Referer", base+referer)
@@ -652,10 +661,10 @@ func TestRememberedPaths(t *testing.T) {
 		return strings.SplitN(body, "|", 2)[0]
 	}
 
-	// The page at /?1 loads a stylesheet, which loads a font and imports
+	// The page at /?{1} loads a stylesheet, which loads a font and imports
 	// another stylesheet, which loads a font of its own.
 	for _, step := range []struct{ path, referer, dest string }{
-		{"/static/app.css", "/?1", "style"},
+		{"/static/app.css", "/?{1}", "style"},
 		{"/static/icons.woff2", "/static/app.css", "font"},
 		{"/static/inner.css", "/static/app.css", "style"},
 		{"/static/deep.woff2", "/static/inner.css", "font"},
@@ -669,9 +678,9 @@ func TestRememberedPaths(t *testing.T) {
 		path, referer, dest, cookie, want string
 	}{
 		"an unknown referer path takes the default":       {"/static/x.png", "/static/never.css", "image", "", "A"},
-		"an explicit ?n beats memory":                     {"/static/icons.woff2?0", "/static/app.css", "font", "", "A"},
-		"memory beats the cookie":                         {"/static/y.png", "/static/app.css", "image", "0", "B"},
-		"a cookie still routes what memory does not know": {"/static/z.png", "/static/never.css", "image", "1", "B"},
+		"an explicit ?<id> beats memory":                  {"/static/icons.woff2?{0}", "/static/app.css", "font", "", "A"},
+		"memory beats the cookie":                         {"/static/y.png", "/static/app.css", "image", "{0}", "B"},
+		"a cookie still routes what memory does not know": {"/static/z.png", "/static/never.css", "image", "{1}", "B"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			if got := fetch(t, tc.path, tc.referer, tc.dest, tc.cookie); got != tc.want {
@@ -681,8 +690,8 @@ func TestRememberedPaths(t *testing.T) {
 	}
 
 	t.Run("documents and the root are not remembered", func(t *testing.T) {
-		fetch(t, "/?1", "", "iframe", "")
-		fetch(t, "/page?1", "", "document", "")
+		fetch(t, "/?{1}", "", "iframe", "")
+		fetch(t, "/page?{1}", "", "document", "")
 		for _, referer := range []string{"/", "/page"} {
 			if got := fetch(t, "/static/w.png", referer, "image", ""); got != "A" {
 				t.Errorf("a subresource of %s reached %s, want the default: a document's path names no origin", referer, got)
@@ -721,7 +730,7 @@ func TestRouteAppliesTheFront(t *testing.T) {
 			next.ServeHTTP(w, r)
 		})
 	}
-	base := route(t, listOf(t, echo(t, "solo")), -1, front, discard)
+	base := route(t, listOf(t, echo(t, "solo")), front, discard)
 	for path, want := range map[string]string{"/front": "front", "/?x": "solo|x"} {
 		req, _ := http.NewRequest("GET", base+path, nil)
 		if _, body := get(t, loopback, req); body != want {
@@ -791,13 +800,13 @@ func TestRouteAnswersForAnOriginNothingListensOn(t *testing.T) {
 
 	var logs strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	base := route(t, list, -1, nil, logger)
+	base := route(t, list, nil, logger)
 
 	// What a browser sends for a page, and what it sends for a frame.
 	const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
 	ask := func(t *testing.T, method, accept, dest string, upgrade bool) (*http.Response, string) {
 		t.Helper()
-		req, err := http.NewRequest(method, base+"/secret-path?1&q=%3Cb%3Einjected%3C%2Fb%3E", nil)
+		req, err := http.NewRequest(method, base+ids(list, "/secret-path?{1}&q=%3Cb%3Einjected%3C%2Fb%3E"), nil)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -930,7 +939,7 @@ func TestRouteAnswersForAnOriginNothingListensOn(t *testing.T) {
 			}
 		}()
 		rude := &url.URL{Scheme: "http", Host: l.Addr().String()}
-		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(rude))), -1, nil, discard)
+		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(rude))), nil, discard)
 		req, _ := http.NewRequest("GET", base+"/", nil)
 		req.Header.Set("Accept", browser)
 		resp, body := get(t, loopback, req)
@@ -975,8 +984,9 @@ func TestRoutePreservesTheHost(t *testing.T) {
 		t.Cleanup(srv.Close)
 		return srv
 	}
-	base := route(t, listOf(t, host("A"), host("B")), -1, nil, discard)
-	req, _ := http.NewRequest("GET", base+"/?1", nil)
+	list := listOf(t, host("A"), host("B"))
+	base := route(t, list, nil, discard)
+	req, _ := http.NewRequest("GET", base+ids(list, "/?{1}"), nil)
 	req.Host = "foo.tunneld.domain"
 	if _, body := get(t, loopback, req); body != "B|foo.tunneld.domain" {
 		t.Errorf("body = %q, want the inbound Host at origin 1", body)
@@ -1008,7 +1018,7 @@ func dialTo(t *testing.T, srv *httptest.Server) func(addr string) (public, diale
 
 // TestRouteAnAddedOrigin pins an origin appended while the run lasts: a run
 // with none answers 404 until one is added, then reaches it; a second one
-// added is reached at ?1 with its own headers in place of the visitor's,
+// added is reached at its ?<id> with its own headers in place of the visitor's,
 // and, on a public name, dialed public only, while the one the run started
 // with and one added on a local name are not.
 func TestRouteAnAddedOrigin(t *testing.T) {
@@ -1027,7 +1037,7 @@ func TestRouteAnAddedOrigin(t *testing.T) {
 	base := strings.TrimSuffix(u.String(), "/")
 	fetch := func(path string) (int, string) {
 		t.Helper()
-		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
+		req, _ := http.NewRequest(http.MethodGet, base+ids(list, path), nil)
 		req.Host = "foo.tunneld.domain"
 		req.Header.Set("X-Api-Key", "the visitor's")
 		resp, body := get(t, loopback, req)
@@ -1049,10 +1059,10 @@ func TestRouteAnAddedOrigin(t *testing.T) {
 	if got := list.Append(added); got.Index != 1 || !got.Added {
 		t.Fatalf("Append = %+v, want index 1, added", got)
 	}
-	if code, body := fetch("/?1"); code != http.StatusOK || body != "api.example.com|[the origin's]" {
+	if code, body := fetch("/?{1}"); code != http.StatusOK || body != "api.example.com|[the origin's]" {
 		t.Errorf("GET /?1 = %d %q, want the added origin, its own Host and only its own X-Api-Key", code, body)
 	}
-	if code, body := fetch("/?0"); code != http.StatusOK || body != "foo.tunneld.domain|[the visitor's]" {
+	if code, body := fetch("/?{0}"); code != http.StatusOK || body != "foo.tunneld.domain|[the visitor's]" {
 		t.Errorf("GET /?0 = %d %q, want the first origin as before", code, body)
 	}
 	if public, ok := dialed("api.example.com:80"); !ok || !public {
@@ -1063,7 +1073,7 @@ func TestRouteAnAddedOrigin(t *testing.T) {
 	}
 	db, _ := url.Parse("http://db:5000")
 	list.Append(origins.NewOrigin(db))
-	if code, _ := fetch("/?2"); code != http.StatusOK {
+	if code, _ := fetch("/?{2}"); code != http.StatusOK {
 		t.Errorf("GET /?2 = %d, want the origin added on a local name", code)
 	}
 	if public, ok := dialed("db:5000"); !ok || public {
@@ -1123,7 +1133,7 @@ func TestRouteARemoteOrigin(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			u, _ := url.Parse(tc.origin)
-			base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), -1, nil, discard)
+			base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), nil, discard)
 			req, _ := http.NewRequest(http.MethodGet, base+"/", nil)
 			req.Host = "foo.tunneld.domain"
 			for h, v := range tc.sent {
@@ -1151,7 +1161,7 @@ func TestRouteVerifiesARemoteCertificate(t *testing.T) {
 		"https://example.com:443": http.StatusBadGateway,
 	} {
 		u, _ := url.Parse(origin)
-		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), -1, nil, discard)
+		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), nil, discard)
 		req, _ := http.NewRequest(http.MethodGet, base+"/", nil)
 		if resp, _ := get(t, loopback, req); resp.StatusCode != want {
 			t.Errorf("%s with a self-signed certificate = %d, want %d", origin, resp.StatusCode, want)
@@ -1191,8 +1201,9 @@ func TestRouteDialsHTTPSUnverified(t *testing.T) {
 		fmt.Fprint(w, "tls")
 	}))
 	t.Cleanup(tlsOrigin.Close)
-	base := route(t, listOf(t, echo(t, "A"), tlsOrigin), -1, nil, discard)
-	req, _ := http.NewRequest("GET", base+"/?1", nil)
+	list := listOf(t, echo(t, "A"), tlsOrigin)
+	base := route(t, list, nil, discard)
+	req, _ := http.NewRequest("GET", base+ids(list, "/?{1}"), nil)
 	if _, body := get(t, loopback, req); body != "tls" {
 		t.Errorf("body = %q, want the https origin's answer", body)
 	}
@@ -1204,7 +1215,8 @@ func TestRouteDialsHTTPSUnverified(t *testing.T) {
 // param never reaches the origin; anything out of range, non-numeric, or
 // carrying a value falls through to origins[0].
 func TestMultiOriginRouting(t *testing.T) {
-	base := route(t, listOf(t, echo(t, "A"), echo(t, "B")), -1, nil, discard)
+	list := listOf(t, echo(t, "A"), echo(t, "B"))
+	base := route(t, list, nil, discard)
 
 	for name, tc := range map[string]struct {
 		path     string
@@ -1216,39 +1228,43 @@ func TestMultiOriginRouting(t *testing.T) {
 		wantSet  string // expected Set-Cookie value; "" = no Set-Cookie
 	}{
 		"naked":                  {path: "/", wantBody: "A|"},
-		"explicitSecond":         {path: "/?1", wantBody: "B|", wantSet: "1"},
-		"explicitKeepsOthers":    {path: "/?1&x=y", wantBody: "B|x=y", wantSet: "1"},
-		"valuedParamNotRouting":  {path: "/?1=foo", wantBody: "A|1=foo"},
-		"nonNumericNotRouting":   {path: "/?abc", wantBody: "A|abc"},
-		"stickyCookie":           {path: "/", cookie: "1", wantBody: "B|"},
-		"explicitBeatsCookie":    {path: "/?0", cookie: "1", wantBody: "A|", wantSet: "0"},
-		"outOfRangeFallsBack":    {path: "/?9", wantBody: "A|", wantSet: "0"},
-		"garbageCookieFallsBack": {path: "/", cookie: "x", wantBody: "A|"},
+		"explicitSecond":         {path: "/?{1}", wantBody: "B|", wantSet: "{1}"},
+		"explicitKeepsOthers":    {path: "/?{1}&x=y", wantBody: "B|x=y", wantSet: "{1}"},
+		"valuedParamNotRouting":  {path: "/?{1}=foo", wantBody: "A|{1}=foo"},
+		"unknownBareNotRouting":  {path: "/?abc", wantBody: "A|abc"},
+		"anIndexIsNoID":          {path: "/?1", wantBody: "A|1"},
+		"stickyCookie":           {path: "/", cookie: "{1}", wantBody: "B|"},
+		"explicitBeatsCookie":    {path: "/?{0}", cookie: "{1}", wantBody: "A|", wantSet: "{0}"},
+		"garbageCookieFallsBack": {path: "/", cookie: "1", wantBody: "A|"},
 
 		// Referer routing: a same-host referer whose query carries the bare
 		// parameter routes the request — an iframe's (or page's) subresources
 		// follow their document URL without touching the shared cookie.
-		"refererRoutesSubresource": {path: "/asset.js", referer: "/?1", wantBody: "B|"},
-		"refererBeatsCookie":       {path: "/", cookie: "0", referer: "/?1", wantBody: "B|"},
-		"paramBeatsReferer":        {path: "/?0", referer: "/?1", wantBody: "A|", wantSet: "0"},
-		"crossHostRefererIgnored":  {path: "/", referer: "https://evil.example/?1", wantBody: "A|"},
-		"valuedRefererNotRouting":  {path: "/", referer: "/?1=foo", wantBody: "A|"},
+		"refererRoutesSubresource": {path: "/asset.js", referer: "/?{1}", wantBody: "B|"},
+		"refererBeatsCookie":       {path: "/", cookie: "{0}", referer: "/?{1}", wantBody: "B|"},
+		"paramBeatsReferer":        {path: "/?{0}", referer: "/?{1}", wantBody: "A|", wantSet: "{0}"},
+		"crossHostRefererIgnored":  {path: "/", referer: "https://evil.example/?{1}", wantBody: "A|"},
+		"valuedRefererNotRouting":  {path: "/", referer: "/?{1}=foo", wantBody: "A|"},
 
 		// The sticky cookie is a top-level concern: an explicit pick inside an
 		// iframe must not churn the tab-wide jar (two side-by-side iframes
 		// would fight over it).
-		"iframeExplicitNoSticky":   {path: "/?1", dest: "iframe", wantBody: "B|"},
-		"documentExplicitStickies": {path: "/?1", dest: "document", wantBody: "B|", wantSet: "1"},
+		"iframeExplicitNoSticky":   {path: "/?{1}", dest: "iframe", wantBody: "B|"},
+		"documentExplicitStickies": {path: "/?{1}", dest: "document", wantBody: "B|", wantSet: "{1}"},
 
 		// A WebSocket handshake carries no Sec-Fetch-Dest at all, which the
 		// sticky-cookie branch used to read as "a top-level navigation". A
-		// socket is not a navigation: it must route on its own ?n but leave
-		// the tab-wide cookie alone, or the last socket to connect re-pins
-		// every later parameter-less request (cnuss/libtunnel#159).
-		"websocketExplicitNoSticky": {path: "/sock?1", upgrade: true, wantBody: "B|"},
-		"websocketFollowsCookie":    {path: "/sock", cookie: "1", upgrade: true, wantBody: "B|"},
+		// socket is not a navigation: it must route on its own ?<id> but
+		// leave the tab-wide cookie alone, or the last socket to connect
+		// re-pins every later parameter-less request. One that names no
+		// origin goes to the first, whatever the cookie or Referer say.
+		"websocketExplicitNoSticky": {path: "/sock?{1}", upgrade: true, wantBody: "B|"},
+		"websocketIgnoresCookie":    {path: "/sock", cookie: "{1}", upgrade: true, wantBody: "A|"},
+		"websocketIgnoresReferer":   {path: "/sock", referer: "/?{1}", upgrade: true, wantBody: "A|"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			tc.path, tc.cookie, tc.referer = ids(list, tc.path), ids(list, tc.cookie), ids(list, tc.referer)
+			tc.wantBody, tc.wantSet = ids(list, tc.wantBody), ids(list, tc.wantSet)
 			req, err := http.NewRequest("GET", base+tc.path, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -1294,7 +1310,8 @@ func TestMultiOriginRouting(t *testing.T) {
 // re-pins the origin, so its own subresources keep routing. Everything else
 // passes through to the proxy.
 func TestMultiOriginRedirect(t *testing.T) {
-	base := route(t, listOf(t, echo(t, "A"), echo(t, "B")), -1, nil, discard)
+	list := listOf(t, echo(t, "A"), echo(t, "B"))
+	base := route(t, list, nil, discard)
 	noFollow := &http.Client{Transport: loopback.Transport, CheckRedirect: func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}}
@@ -1308,29 +1325,30 @@ func TestMultiOriginRedirect(t *testing.T) {
 		wantLocation string // when redirected
 		wantBody     string // when proxied
 	}{
-		"iframeNavRedirects":   {method: "GET", path: "/page2?x=y", referer: "/?1", dest: "iframe", wantStatus: 307, wantLocation: "/page2?x=y&1"},
-		"documentNavRedirects": {method: "GET", path: "/page2", referer: "/?1", dest: "document", wantStatus: 307, wantLocation: "/page2?1"},
-		"zeroIndexRedirects":   {method: "GET", path: "/page2", referer: "/?0", dest: "iframe", wantStatus: 307, wantLocation: "/page2?0"},
-		"explicitNoRedirect":   {method: "GET", path: "/page2?x=y&1", referer: "/?0", dest: "document", wantStatus: 200, wantBody: "B|x=y"},
-		"noDestNoRedirect":     {method: "GET", path: "/page2?x=y", referer: "/?1", dest: "", wantStatus: 200, wantBody: "B|x=y"},
-		"postNoRedirect":       {method: "POST", path: "/submit", referer: "/?1", dest: "document", wantStatus: 200, wantBody: "B|"},
+		"iframeNavRedirects":   {method: "GET", path: "/page2?x=y", referer: "/?{1}", dest: "iframe", wantStatus: 307, wantLocation: "/page2?x=y&{1}"},
+		"documentNavRedirects": {method: "GET", path: "/page2", referer: "/?{1}", dest: "document", wantStatus: 307, wantLocation: "/page2?{1}"},
+		"firstOriginRedirects": {method: "GET", path: "/page2", referer: "/?{0}", dest: "iframe", wantStatus: 307, wantLocation: "/page2?{0}"},
+		"explicitNoRedirect":   {method: "GET", path: "/page2?x=y&{1}", referer: "/?{0}", dest: "document", wantStatus: 200, wantBody: "B|x=y"},
+		"noDestNoRedirect":     {method: "GET", path: "/page2?x=y", referer: "/?{1}", dest: "", wantStatus: 200, wantBody: "B|x=y"},
+		"postNoRedirect":       {method: "POST", path: "/submit", referer: "/?{1}", dest: "document", wantStatus: 200, wantBody: "B|"},
 		"noRefererNoRedirect":  {method: "GET", path: "/page2", referer: "", dest: "document", wantStatus: 200, wantBody: "A|"},
 
 		// A path opening "//" (or the backslash variant browsers normalize to
 		// it) would echo into Location as a scheme-relative absolute URL — an
 		// open redirect. Those navigations proxy un-canonicalized instead.
-		"schemeRelativeNoRedirect": {method: "GET", path: "//evil.example/x", referer: "/?1", dest: "document", wantStatus: 200, wantBody: "B|"},
-		"backslashNoRedirect":      {method: "GET", path: "/\\evil.example/x", referer: "/?1", dest: "document", wantStatus: 200, wantBody: "B|"},
+		"schemeRelativeNoRedirect": {method: "GET", path: "//evil.example/x", referer: "/?{1}", dest: "document", wantStatus: 200, wantBody: "B|"},
+		"backslashNoRedirect":      {method: "GET", path: "/\\evil.example/x", referer: "/?{1}", dest: "document", wantStatus: 200, wantBody: "B|"},
 		// The same two spelled percent-encoded decode to the same path, which
 		// is what the guard reads, so they are refused the same way.
-		"encodedSlashNoRedirect":     {method: "GET", path: "/%2Fevil.example/x", referer: "/?1", dest: "document", wantStatus: 200, wantBody: "B|"},
-		"encodedBackslashNoRedirect": {method: "GET", path: "/%5Cevil.example/x", referer: "/?1", dest: "document", wantStatus: 200, wantBody: "B|"},
+		"encodedSlashNoRedirect":     {method: "GET", path: "/%2Fevil.example/x", referer: "/?{1}", dest: "document", wantStatus: 200, wantBody: "B|"},
+		"encodedBackslashNoRedirect": {method: "GET", path: "/%5Cevil.example/x", referer: "/?{1}", dest: "document", wantStatus: 200, wantBody: "B|"},
 		// A control character browsers would strip arrives encoded, and the
 		// Location it is echoed into keeps it encoded, so nothing collapses
 		// into a scheme-relative URL.
-		"encodedTabStaysEncoded": {method: "GET", path: "/%09/evil.example/x", referer: "/?1", dest: "document", wantStatus: 307, wantLocation: "/%09/evil.example/x?1"},
+		"encodedTabStaysEncoded": {method: "GET", path: "/%09/evil.example/x", referer: "/?{1}", dest: "document", wantStatus: 307, wantLocation: "/%09/evil.example/x?{1}"},
 	} {
 		t.Run(name, func(t *testing.T) {
+			tc.path, tc.referer, tc.wantLocation = ids(list, tc.path), ids(list, tc.referer), ids(list, tc.wantLocation)
 			req, err := http.NewRequest(tc.method, base+tc.path, nil)
 			if err != nil {
 				t.Fatal(err)
@@ -1358,74 +1376,6 @@ func TestMultiOriginRedirect(t *testing.T) {
 	}
 }
 
-// TestWebSocketOriginRouting pins the +ws designation (cnuss/libtunnel#159):
-// a handshake carries no Referer and no per-tab signal of any kind, so
-// without a declaration it can only be guessed at. With one, an
-// operator-stated fact beats the per-browser cookie guess — but never an
-// explicit ?n, so a page that carries its own index (and every iframe in a
-// multiview panel) is unaffected. Non-upgrade traffic ignores it entirely.
-func TestWebSocketOriginRouting(t *testing.T) {
-	// origins[1] owns WebSockets.
-	base := route(t, listOf(t, echo(t, "A"), echo(t, "B")), 1, nil, discard)
-
-	for name, tc := range map[string]struct {
-		path     string
-		cookie   string
-		upgrade  bool
-		wantBody string
-	}{
-		"unroutableSocketGoesToDeclaredOrigin": {path: "/hmr", upgrade: true, wantBody: "B|"},
-		"declarationBeatsCookie":               {path: "/hmr", cookie: "0", upgrade: true, wantBody: "B|"},
-		"explicitIndexBeatsDeclaration":        {path: "/sock?0", upgrade: true, wantBody: "A|"},
-		"plainRequestIgnoresDeclaration":       {path: "/page", wantBody: "A|"},
-	} {
-		t.Run(name, func(t *testing.T) {
-			req, err := http.NewRequest("GET", base+tc.path, nil)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if tc.cookie != "" {
-				req.AddCookie(&http.Cookie{Name: Cookie, Value: tc.cookie})
-			}
-			if tc.upgrade {
-				req.Header.Set("Connection", "Upgrade")
-				req.Header.Set("Upgrade", "websocket")
-			}
-			if _, body := get(t, loopback, req); body != tc.wantBody {
-				t.Errorf("body = %q, want %q", body, tc.wantBody)
-			}
-		})
-	}
-}
-
-// TestUnroutableWebSocketWarns pins the diagnosis (cnuss/libtunnel#159):
-// with no declaration and nothing to route on, the handshake still falls back
-// to origin 0 — a client explicit enough to be broken by a refusal is working
-// by luck today — but it says so, naming the socket and its own fix. Silence
-// is the worst available failure here: the page loads, the socket connects,
-// the app half-works, and the tunnel is the last thing anybody suspects.
-func TestUnroutableWebSocketWarns(t *testing.T) {
-	var logs strings.Builder
-	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	base := route(t, listOf(t, echo(t, "A"), echo(t, "B")), -1, nil, logger)
-
-	req, err := http.NewRequest("GET", base+"/hmr", nil)
-	if err != nil {
-		t.Fatal(err)
-	}
-	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Upgrade", "websocket")
-	get(t, loopback, req)
-
-	got := logs.String()
-	if !strings.Contains(got, "/hmr") {
-		t.Errorf("warning does not name the socket: %q", got)
-	}
-	if !strings.Contains(got, "+ws") {
-		t.Errorf("warning does not name its own fix (+ws): %q", got)
-	}
-}
-
 // TestProxyMarksUncachedResponses pins #179: a response whose origin said
 // nothing about caching goes out "Cache-Control: no-store", which is what it
 // gets on localhost, where no cache stands in front; one whose origin did say
@@ -1447,7 +1397,7 @@ func TestProxyMarksUncachedResponses(t *testing.T) {
 				io.WriteString(w, "body")
 			}))
 			t.Cleanup(srv.Close)
-			base := route(t, listOf(t, srv), -1, nil, slog.New(slog.DiscardHandler))
+			base := route(t, listOf(t, srv), nil, slog.New(slog.DiscardHandler))
 			req, _ := http.NewRequest(http.MethodGet, base+"/app.css", nil)
 			resp, _ := get(t, loopback, req)
 			if got := resp.Header.Values("Cache-Control"); len(got) != 1 || got[0] != tc.want {
@@ -2446,15 +2396,15 @@ func TestProxyHoldsTheScope(t *testing.T) {
 		want    int
 		body    string
 	}{
-		{both, "/?0", []string{"tunnel:http"}, true, 200, "app"},
-		{both, "/?1", []string{"tunnel:http"}, true, 403, "tunnel:exec"},
-		{both, "/?1", []string{"tunnel:exec"}, true, 200, "term"},
-		{both, "/?0", []string{"tunnel:exec"}, true, 403, "tunnel:http"},
-		{both, "/?1", nil, false, 200, "term"},
+		{both, "/?{0}", []string{"tunnel:http"}, true, 200, "app"},
+		{both, "/?{1}", []string{"tunnel:http"}, true, 403, "tunnel:exec"},
+		{both, "/?{1}", []string{"tunnel:exec"}, true, 200, "term"},
+		{both, "/?{0}", []string{"tunnel:exec"}, true, 403, "tunnel:http"},
+		{both, "/?{1}", nil, false, 200, "term"},
 		{alone, "/", []string{"tunnel:http"}, true, 403, "tunnel:exec"},
 		{alone, "/", []string{"tunnel:exec"}, true, 200, "term"},
 	} {
-		r := httptest.NewRequest("GET", tc.target, nil)
+		r := httptest.NewRequest("GET", ids(listed, tc.target), nil)
 		if tc.byToken {
 			r = r.WithContext(auth.WithAccess(r.Context(), auth.Access{Sub: "github:1", Scopes: tc.scopes}))
 		}

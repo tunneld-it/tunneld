@@ -316,9 +316,9 @@ func TestServeShell(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		"foo.tunneld.domain",
-		`src="/?0"`,
-		`src="/?1"`,
-		`src="/?2"`,
+		`src="/?` + shown.At(0).ID() + `"`,
+		`src="/?` + shown.At(1).ID() + `"`,
+		`src="/?` + shown.At(2).ID() + `"`,
 		"localhost:3000",
 		"localhost:5000",
 	} {

@@ -6,6 +6,7 @@ package sessions
 import (
 	"encoding/json"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -30,7 +31,7 @@ func TestTerminalSessionsListing(t *testing.T) {
 		t.Errorf("annotations = %+v, want read-only, idempotent, closed-world", a)
 	}
 	schema, _ := json.Marshal(listed.OutputSchema)
-	for _, s := range []string{"a bare ?1 (not ?n=1)", "never its arguments", `"index"`, `"ref"`, `"scheme"`, "a program on this machine", "a container", "a web address"} {
+	for _, s := range []string{"the origin's id: a bare ?", "never its arguments", `"id"`, `"ref"`, `"scheme"`, "a program on this machine", "a container", "a web address"} {
 		if !strings.Contains(string(schema), s) {
 			t.Errorf("outputSchema %s lacks %q", schema, s)
 		}
@@ -41,7 +42,7 @@ func TestTerminalSessionsListing(t *testing.T) {
 			t.Errorf("inputSchema %s lacks %q", input, s)
 		}
 	}
-	for _, s := range []string{"origins of one scheme", "index"} {
+	for _, s := range []string{"origins of one scheme", "id and ref"} {
 		if !strings.Contains(listed.Description, s) {
 			t.Errorf("description %q lacks %q", listed.Description, s)
 		}
@@ -49,16 +50,16 @@ func TestTerminalSessionsListing(t *testing.T) {
 }
 
 // TestTerminalSessions pins the tool: the run's origins of the scheme asked
-// for, each by its run-wide ?n, to the secret's holder and to any token the
+// for, each by its ID, to the secret's holder and to any token the
 // MCP server admits, whatever its scopes: listing is not acting. A scheme
 // that is not one is a tool error, with no origin.
 func TestTerminalSessions(t *testing.T) {
 	origins := tooltest.Origins(t, "http://localhost:3000", "exec:///bin/sh", "attach://dockerd/web", "exec:///usr/bin/k9s?arg=--readonly")
 	execs := &types.Sessions{Sessions: []v1types.Session{
-		{Origin: v1.Origin{Index: 1, Scheme: v1.ExecScheme, Ref: "/bin/sh"}},
-		{Origin: v1.Origin{Index: 3, Scheme: v1.ExecScheme, Ref: "/usr/bin/k9s"}},
+		{Origin: v1.Origin{Scheme: v1.ExecScheme, Ref: "/bin/sh"}, ID: origins.At(1).ID()},
+		{Origin: v1.Origin{Scheme: v1.ExecScheme, Ref: "/usr/bin/k9s"}, ID: origins.At(3).ID()},
 	}}
-	containers := &types.Sessions{Sessions: []v1types.Session{{Origin: v1.Origin{Index: 2, Scheme: v1.AttachScheme, Provider: v1.DockerProvider, Ref: "web"}}}}
+	containers := &types.Sessions{Sessions: []v1types.Session{{Origin: v1.Origin{Scheme: v1.AttachScheme, Provider: v1.DockerProvider, Ref: "web"}, ID: origins.At(2).ID()}}}
 	for name, tc := range map[string]struct {
 		access *auth.Access
 		scheme string
@@ -119,7 +120,7 @@ func TestTerminalSessions(t *testing.T) {
 
 // TestTerminalSessionsAddresses pins the tunnel's hostname, as the run's .env
 // holds it, and each session's address from it: the bare address for a run
-// of one origin, ?n for a run of more, as the run prints them.
+// of one origin, its ?<id> for a run of more, as the run prints them.
 func TestTerminalSessionsAddresses(t *testing.T) {
 	tracked := cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}))
 	for name, tc := range map[string]struct {
@@ -127,12 +128,19 @@ func TestTerminalSessionsAddresses(t *testing.T) {
 		want    []string
 	}{
 		"one origin": {[]string{"exec:///bin/sh"}, []string{"https://0tabc.tunneld.domain/"}},
-		"several":    {[]string{"http://localhost:3000", "exec:///bin/sh", "exec:///usr/bin/k9s"}, []string{"https://0tabc.tunneld.domain/?1", "https://0tabc.tunneld.domain/?2"}},
+		"several":    {[]string{"http://localhost:3000", "exec:///bin/sh", "exec:///usr/bin/k9s"}, []string{"https://0tabc.tunneld.domain/?{1}", "https://0tabc.tunneld.domain/?{2}"}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			status, body := call(t, tool.Context{Origins: tooltest.Origins(t, tc.origins...), Cache: tracked}, nil, "exec")
+			listed := tooltest.Origins(t, tc.origins...)
+			status, body := call(t, tool.Context{Origins: listed, Cache: tracked}, nil, "exec")
 			if status != 200 {
 				t.Fatalf("status %d: %s", status, body)
+			}
+			// {i} is origin i's ID in an address.
+			for i := range tc.want {
+				for j, o := range listed.All() {
+					tc.want[i] = strings.ReplaceAll(tc.want[i], "{"+strconv.Itoa(j)+"}", o.ID())
+				}
 			}
 			var msg struct {
 				Result struct {

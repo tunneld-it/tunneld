@@ -61,7 +61,7 @@ func TestSays(t *testing.T) {
 		"NotImplemented": {NotImplemented("origin_add"), []string{"origin_add is not implemented yet", "This run's origins are the ones tunneld was started with; terminal_sessions lists them"}},
 		"NoTerminal":     {NoTerminal(), []string{"This run serves no terminal: it has no program (exec) or container (attach) to type into", "A terminal is there once tunneld runs a program or attaches a container; terminal_sessions with scheme http lists the web addresses it serves, if any"}},
 		"Unlisted":       {Unlisted("https://h/?5", fmt.Errorf("names origin 5")), []string{"names origin 5", "terminal_sessions lists the terminals"}},
-		"NotATerminal":   {NotATerminal("https://0tabc.tunneld.domain/", v1.Origin{Index: 0, URI: *shell, Scheme: v1.HttpScheme}), []string{"https://0tabc.tunneld.domain/ is not a terminal: origin 0 is http", "terminal_sessions lists the terminals"}},
+		"NotATerminal":   {NotATerminal("https://0tabc.tunneld.domain/", v1.Origin{URI: *shell, Scheme: v1.HttpScheme}), []string{"https://0tabc.tunneld.domain/ is not a terminal: origin " + v1.Origin{URI: *shell, Scheme: v1.HttpScheme}.ID() + " is http", "terminal_sessions lists the terminals"}},
 		"NoScope":        {NoScope("a_tool", "tunnel:exec"), []string{"This sign-in can't call a_tool", "a_tool needs the tunnel:exec scope"}},
 		"Busy":           {Busy("https://h/", "@7"), []string{"The shell at https://h/ is running a command, so a command line now would be typed into it", `Read it with terminal_wait, url https://h/ and cursor @7, until it ends; or stop it with terminal_exec and input [{"key":"Ctrl-C"}], which is sent while a command runs`}},
 		"NotAPattern":    {NotAPattern("(", fmt.Errorf("missing closing )")), []string{"until is not a regular expression: missing closing )", `until takes RE2 syntax: \s is ASCII only, \p{Zs} matches any space`}},
@@ -69,7 +69,7 @@ func TestSays(t *testing.T) {
 		"BadAttachment":  {BadAttachment("/tmp/a", fmt.Errorf("attachment 1: not a data: URI")), []string{"attachment 1: not a data: URI", "each attachment is an absolute path, a data: URI, and optionally an octal mode, 1 MiB in all"}},
 		"Unwritable":     {Unwritable(fmt.Errorf("permission denied")), []string{"Could not write the attachments: permission denied", "nothing was typed; pick a path tunneld's user can write"}},
 		"Unsendable":     {Unsendable(fmt.Errorf("%w %q: step 2", attach.ErrUnknownKey, "Hyper")), []string{`attach: unknown key "Hyper": step 2`, "each step is exactly one of text or key"}},
-		"Undiscoverable": {Undiscoverable("terminal_sessions"), []string{"terminal_sessions does not list a tunnel nobody owns", "Act on a terminal you were given the address of: terminal_exec, terminal_read, terminal_wait or terminal_screen with https://hostname/, or https://hostname/?n for origin n"}},
+		"Undiscoverable": {Undiscoverable("terminal_sessions"), []string{"terminal_sessions does not list a tunnel nobody owns", "Act on a terminal you were given the address of: terminal_exec, terminal_read, terminal_wait or terminal_screen with https://hostname/, or https://hostname/?<id> for the origin with that id"}},
 		"Unowned":        {Unowned("origin_add"), []string{"origin_add can't change a tunnel nobody owns", "Only the client that started its tunneld, over stdio, or the tunnel's secret can"}},
 		"Fixed":          {Fixed("origin_add"), []string{"This run's origins are fixed: origin_add can't change them"}},
 		"NotAnOrigin":    {NotAnOrigin(""), []string{`"" is not an origin`, "origin is a web address, such as https://api.example.com"}},
@@ -105,7 +105,6 @@ func TestUnreadable(t *testing.T) {
 // name, no tool's name among them.
 func TestDetail(t *testing.T) {
 	shell, _ := url.Parse("http://localhost:3000")
-	zero := 0
 	for name, tc := range map[string]struct {
 		err  error
 		want Detail
@@ -113,7 +112,7 @@ func TestDetail(t *testing.T) {
 		"NotImplemented": {NotImplemented("origin_remove"), Detail{Code: "not_implemented"}},
 		"NoTerminal":     {NoTerminal(), Detail{Code: "no_terminal"}},
 		"Unlisted":       {Unlisted("https://h/?5", fmt.Errorf("names origin 5")), Detail{Code: "unlisted", URL: "https://h/?5", Reason: "names origin 5"}},
-		"NotATerminal":   {NotATerminal("https://h/", v1.Origin{Index: 0, URI: *shell, Scheme: v1.HttpScheme}), Detail{Code: "not_a_terminal", URL: "https://h/", Index: &zero, Scheme: "http"}},
+		"NotATerminal":   {NotATerminal("https://h/", v1.Origin{URI: *shell, Scheme: v1.HttpScheme}), Detail{Code: "not_a_terminal", URL: "https://h/", ID: v1.Origin{URI: *shell, Scheme: v1.HttpScheme}.ID(), Scheme: "http"}},
 		"NoScope":        {NoScope("terminal_exec", "tunnel:exec"), Detail{Code: "no_scope", Scope: "tunnel:exec"}},
 		"Busy":           {Busy("https://h/", "@7"), Detail{Code: "shell_busy", URL: "https://h/", CommandCursor: "@7", Interrupt: []attach.Input{{Key: "Ctrl-C"}}}},
 		"NotAPattern":    {NotAPattern("(", fmt.Errorf("missing closing )")), Detail{Code: "not_a_pattern", Until: "(", Reason: "missing closing )"}},

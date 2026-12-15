@@ -27,7 +27,6 @@ import (
 	"net/url"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 
 	pkgbrowser "github.com/pkg/browser"
@@ -189,10 +188,9 @@ type pageData struct {
 	Origins []tile
 }
 
-// tile is one origin's tile in the panel: the index that routes to it, the
-// local address it forwards to, and the relative URL that reaches it.
+// tile is one origin's tile in the panel: the local address it forwards to,
+// and the relative URL that reaches it.
 type tile struct {
-	Index int
 	Local string
 	Route string
 	// Terminal is an origin tunneld serves itself — a program or a container —
@@ -279,7 +277,7 @@ func (d *DisplayImpl) Panel(enabled bool, origins v1.Origins, log v1.Logger) fun
 					Host:    r.Host,
 					Origins: make([]tile, 0, origins.Len()),
 				}
-				for i, origin := range origins.All() {
+				for _, origin := range origins.All() {
 					// How a tile names the origin behind it: an http origin is
 					// named by its host, because the scheme is the assumption
 					// and the host is the thing the operator typed. Anything
@@ -296,11 +294,10 @@ func (d *DisplayImpl) Panel(enabled bool, origins v1.Origins, log v1.Logger) fun
 						local = u.Scheme + "://" + u.Host + u.Path
 					}
 					data.Origins = append(data.Origins, tile{
-						Index:    i,
 						Local:    local,
 						Terminal: terminal,
 						// Relative, so the page works under whatever hostname served it.
-						Route: "/?" + strconv.Itoa(i),
+						Route: "/?" + origin.ID(),
 					})
 				}
 
