@@ -21,11 +21,13 @@ ARG TARGETOS TARGETARCH
 # would report "unknown" to anyone running `tunneld version` in a container.
 RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath \
       -ldflags "-s -w -X github.com/tunneld-it/tunneld/v1alpha1.version=${VERSION}" \
-      -o /tunneld .
+      -o /rootfs/usr/local/bin/tunneld . \
+ && install -D -m 0644 LICENSE /rootfs/usr/share/licenses/tunneld/LICENSE
 
-# The binary alone, one layer: another image can take it on top of its own, as
-# rowdy's layers-from does, which refuses a base underneath it. scratch has no
-# PATH lookup to lean on, so the entrypoint is absolute.
+# The binary and its licence, one layer: another image can take it on top of
+# its own, as rowdy's layers-from does, which refuses a base underneath it, and
+# the GPL text travels with the binary wherever it is copied from here.
+# scratch has no PATH lookup to lean on, so the entrypoint is absolute.
 FROM scratch
-COPY --from=build /tunneld /usr/local/bin/tunneld
+COPY --from=build /rootfs/ /
 ENTRYPOINT ["/usr/local/bin/tunneld"]

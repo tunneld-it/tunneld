@@ -428,6 +428,10 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: type=raw,value=${{ needs.prepare.outputs.tag }}
           flavor: latest=false
+          # GitHub's licence detection reads the GPL text as GPL-2.0, which
+          # names -only; the source is GPL-2.0-or-later.
+          labels: org.opencontainers.image.licenses=GPL-2.0-or-later
+          annotations: org.opencontainers.image.licenses=GPL-2.0-or-later
 
       # Pushed by digest when the token allows. push=false is the same build
       # stopping at buildkit's store, which is still the Dockerfile exercised
@@ -671,6 +675,9 @@ jobs:
             type=raw,value=${{ needs.prepare.outputs.tag }}
             type=raw,value=latest
           flavor: latest=false
+          # As in the cells: the source is GPL-2.0-or-later, not GitHub's
+          # GPL-2.0.
+          annotations: org.opencontainers.image.licenses=GPL-2.0-or-later
 
       - name: tag the image
         env:
