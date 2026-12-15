@@ -314,8 +314,8 @@ func TestControlStatus(t *testing.T) {
 	c.Save(cache.WithOrigins(list), cache.WithToken("token"), cache.WithSecret(secret), cache.WithTracking(map[string]string{
 		"TUNNELD_HOSTNAME": "0tabc.tunneld.domain", "TUNNELD_VERSION": "v0.1.126", "HOSTNAME": "box.local", "USERNAME": "christian", "PID": "16653", "PWD": "/work",
 	}))
-	ended := 0
-	r := New(WithCache(c), WithOrigin(func() string { return "https://tunneld.to" }), WithEnd(func() { ended++ }))
+	ended := make(chan struct{}, 4)
+	r := New(WithCache(c), WithOrigin(func() string { return "https://tunneld.to" }), WithEnd(func() { ended <- struct{}{} }))
 	u, err := r.Route(t.Context(), WithOrigins(list))
 	if err != nil {
 		t.Fatalf("Route: %v", err)
@@ -346,14 +346,22 @@ func TestControlStatus(t *testing.T) {
 	// DELETE ends the run, to the secret alone, at either spelling.
 	for _, path := range []string{"/_tunneld", "/_tunneld/"} {
 		req, _ := http.NewRequest(http.MethodDelete, base+path, nil)
-		if resp, _ := get(t, loopback, req); resp.StatusCode != http.StatusUnauthorized || ended != 0 {
-			t.Errorf("DELETE %s without the secret = %d, ended %d times; want 401, not ended", path, resp.StatusCode, ended)
+		if resp, _ := get(t, loopback, req); resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("DELETE %s without the secret = %d, want 401", path, resp.StatusCode)
 		}
 		req.Header.Set("Authorization", tokenOf(secret))
-		if resp, _ := get(t, loopback, req); resp.StatusCode != http.StatusAccepted || ended != 1 {
-			t.Errorf("DELETE %s = %d, ended %d times; want 202, ended once", path, resp.StatusCode, ended)
+		if resp, _ := get(t, loopback, req); resp.StatusCode != http.StatusAccepted {
+			t.Errorf("DELETE %s = %d, want 202", path, resp.StatusCode)
 		}
-		ended = 0
+		// Ended once for each DELETE the secret sends.
+		select {
+		case <-ended:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("DELETE %s with the secret did not end the run", path)
+		}
+	}
+	if n := len(ended); n != 0 {
+		t.Errorf("ended %d more times, want once per DELETE with the secret and never without", n)
 	}
 	// A router with nothing to end answers it as any unregistered request.
 	plain := New(WithCache(c))

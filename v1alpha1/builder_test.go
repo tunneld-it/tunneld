@@ -3042,6 +3042,22 @@ func TestReportNamesAProgramWithoutItsArguments(t *testing.T) {
 	}
 }
 
+// TestReportNamesAnEmptyRunsAddress pins that a run with no origin still
+// prints its address on stdout, the one origin_add puts something at.
+func TestReportNamesAnEmptyRunsAddress(t *testing.T) {
+	const public = "https://foo.tunneld.domain/"
+	h := newRunHarness(t, live(public), "-")
+	ctx, cancel := context.WithCancel(t.Context())
+	h.cache.onSave = cancel
+
+	if err := h.run(t, ctx); err != nil {
+		t.Fatalf("run() = %v", err)
+	}
+	if want := public + "\n"; h.stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", h.stdout.String(), want)
+	}
+}
+
 // TestReportSplitsTheAddressFromItsOrigin pins the output contract: a running
 // tunnel writes each public address to stdout, one per line and nothing else,
 // and writes the origin that address reaches to stderr beneath it.

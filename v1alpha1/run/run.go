@@ -462,12 +462,17 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	}
 	addr := cmp.Or(view, publicURL(public, all, 0))
 	if !r.silent && r.screen == nil {
-		if view != "" {
+		switch {
+		case view != "":
 			say(true, view)
 			for _, origin := range origins.All() {
 				say(false, "  -> "+origin.Label())
 			}
-		} else {
+		case len(all) == 0:
+			// A run with no origin still has an address, for origin_add to
+			// put something at.
+			say(true, addr)
+		default:
 			for i, origin := range all {
 				say(true, publicURL(public, all, i))
 				say(false, "  -> "+origin.Label())
