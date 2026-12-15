@@ -177,7 +177,7 @@ echo "https://t.example/?1"
 echo "  -> $2" >&2
 if [ "$1" != --no-cache ]; then
   printf "%s\\n" "LIBTUNNEL_SPEC='{\\"secret\\":1}'" "LIBTUNNEL_HOSTNAME='t.example'" "PWD='$HOME/project'" \\
-    "TUNNELD_MULTIVIEW='true'" "TUNNELD_ORIGINS='$ORIGINS'" > "$CACHE/$key.env"
+    "TUNNELD_ORIGINS='$ORIGINS'" > "$CACHE/$key.env"
 fi
 echo "Press Ctrl+C to stop the tunnel..." >&2
 while :; do

@@ -71,10 +71,9 @@ type RunImpl struct {
 	// tunnel's hostname added.
 	tracking map[string]string
 
-	display   display.Display
-	multiview bool
-	console   console.Console
-	router    router.Router
+	display display.Display
+	console console.Console
+	router  router.Router
 
 	// qr prints the address as a code; open is a caller's decision about a
 	// tab, nil for none; spinner allows the one shown while the tunnel comes
@@ -157,10 +156,8 @@ func WithTracking(tracking map[string]string) Option {
 	return func(r *RunImpl) { r.tracking = tracking }
 }
 
-// WithDisplay sets how the tunnel is shown, and WithMultiview whether there is
-// a panel in front of the origins.
+// WithDisplay sets how the tunnel is shown.
 func WithDisplay(d display.Display) Option { return func(r *RunImpl) { r.display = d } }
-func WithMultiview(on bool) Option         { return func(r *RunImpl) { r.multiview = on } }
 
 // WithConsole sets the screen the run was started on.
 func WithConsole(c console.Console) Option { return func(r *RunImpl) { r.console = c } }
@@ -411,15 +408,9 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	}
 	attached.Announce(addresses)
 
-	// The panel's address when there is a panel, "" when there is
-	// not: the browser answers the question, and everything below
-	// reads the answer.
-	view := r.display.URL(r.multiview, public, origins)
-
 	// The report: write the human-readable map to stderr, a line
 	// per public address with the origins it reaches indented
-	// beneath it. With a panel that is one address and every
-	// origin; without, one address per origin.
+	// beneath it: one address per origin.
 	//
 	// Nothing goes to stdout. It used to carry one bare URL per
 	// origin as a machine interface, which meant every address
@@ -464,14 +455,9 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 		}
 		fmt.Fprintln(w, line)
 	}
-	addr := cmp.Or(view, publicURL(public, all, 0))
+	addr := publicURL(public, all, 0)
 	if !r.silent && r.screen == nil {
 		switch {
-		case view != "":
-			say(true, view)
-			for _, origin := range origins.All() {
-				say(false, "  -> "+origin.Label())
-			}
 		case len(all) == 0:
 			// A run with no origin still has an address, for origin_add to
 			// put something at.
@@ -502,8 +488,7 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	// Whether there is a console at all is the console package's answer, not
 	// this function's: it is handed the attached origins and this command's own
 	// streams and says nil when there is nothing to draw or nowhere to draw
-	// it. One page, never a fan of tabs — the panel when there is one, since
-	// it reaches every origin, and otherwise the default origin itself.
+	// it. One page, never a fan of tabs: the default origin's.
 	//
 	// Reported after the addresses, so what a person came for is on the
 	// screen before a frame takes it, and left behind when that frame ends: a
@@ -725,14 +710,12 @@ const openEnv = "OPEN"
 // routing directive it consumes and strips before the request reaches the
 // origin.
 //
-// The default origin is explicit too, as its ?<id>, whenever there is more
-// than one: the bare URL is whichever origin is first, and that changes when
-// the first is removed.
-//
-// A lone origin, or none, has nothing to route between, and gives the plain
-// URL with no parameter at all.
+// Every origin is named by its ?<id>, the first and a lone one included: the
+// bare URL is whichever origin is first, and that changes when the first is
+// removed or another shared. A run with no origin gives the plain URL, having
+// nothing to name.
 func publicURL(public *url.URL, all []v1.Origin, i int) string {
-	if len(all) <= 1 {
+	if len(all) == 0 {
 		return public.String()
 	}
 	routed := *public

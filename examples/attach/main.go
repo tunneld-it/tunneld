@@ -11,8 +11,8 @@
 // An attach://dockerd/ origin is not proxied like the others. A container is not
 // an HTTP service, so tunneld becomes one on its behalf: it serves a terminal
 // page and streams the container's stdio to it, and the origin behaves like
-// any other from there — it takes an index, it gets a multiview tile, and it
-// mixes freely with http:// origins.
+// any other from there — it takes an index, and it mixes freely with http://
+// origins.
 //
 // The container is started with a TTY and stdin open, which is what makes the
 // terminal interactive. Started without them the page still works and says so,

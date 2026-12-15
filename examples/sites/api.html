@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <title>api</title>
 <style>
-  /* Nothing on this page wraps, so the tile has to scroll sideways. */
+  /* Nothing on this page wraps, so it has to scroll sideways. */
   body { margin: 0; padding: 0 2rem 3rem; font: 16px/1.6 system-ui, sans-serif; white-space: nowrap; }
   h1 { position: sticky; top: 0; margin: 0; padding: 1rem 0; background: #fff; border-bottom: 1px solid #ddd; }
   h1 small { font-weight: normal; color: #666; }
@@ -14,14 +14,12 @@
 <h1>api <small>localhost:4000</small></h1>
 
 <p>
-  This origin answers at <code>/?1</code>. The index never reaches it — the
-  tunnel consumes it and forwards the request untouched. The bare address
-  belongs to the panel framing both origins.
+  This origin answers at its own <code>?&lt;id&gt;</code>. The ID never
+  reaches it — the tunnel consumes it and forwards the request untouched. The
+  bare address belongs to the first origin.
 </p>
 <p>
-  Nothing on this page wraps, so the tile scrolls sideways. The overflow stays
-  inside the tile: the panel around it does not move, and neither does the
-  other origin.
+  Nothing on this page wraps, so it scrolls sideways.
 </p>
 
 <pre>

@@ -90,8 +90,8 @@ func TestUnshare(t *testing.T) {
 	if len(servers.removed) != 2 || servers.removed[1].ID() != program.ID() || list.Len() != 1 {
 		t.Errorf("servers asked to end %+v, %d origins left; want the program ended, :3000 alone", servers.removed, list.Len())
 	}
-	if want := []string{"https://0tabc.tunneld.domain/"}; !slices.Equal(servers.announced, want) {
-		t.Errorf("announced %q, want the bare address back for the one origin left", servers.announced)
+	if want := []string{"https://0tabc.tunneld.domain/?" + list.At(0).ID()}; !slices.Equal(servers.announced, want) {
+		t.Errorf("announced %q, want the one origin left at its ?<id>", servers.announced)
 	}
 }
 

@@ -407,7 +407,7 @@ func dial(t *testing.T, s *Server) *websocket.Conn {
 }
 
 // dialPath is dial to a path of the caller's choosing: /attach/embedded is
-// the same socket, dialed by a page the multiview panel has framed.
+// the same socket, dialed by a page a panel has framed.
 func dialPath(t *testing.T, s *Server, path string) *websocket.Conn {
 	t.Helper()
 	d := websocket.Dialer{Subprotocols: []string{"v4.channel.k8s.io"}}
@@ -437,7 +437,7 @@ func dialPath(t *testing.T, s *Server, path string) *websocket.Conn {
 // The rows carrying a Host are the shape a request arrives in through the
 // tunnel, where the page was served from the public hostname and cloudflared
 // forwards the inbound Host rather than rewriting it to the origin's. It is
-// also the multiview shape: a tile's document is served from that same
+// also a panel's shape: a tile's document is served from that same
 // hostname, so its socket's Origin is the same string again.
 //
 // The rows on /attach/embedded are the panel's tiles dialing their own path:
@@ -1635,8 +1635,8 @@ func mustOrigins(t *testing.T, raw ...string) []v1.Origin {
 
 // TestAttachKeepsOrder pins the invariant the whole feature rests on: the
 // addresses dialed are the same length and the same order as what the
-// operator typed, so index n still means origin n everywhere downstream — ?n routing,
-// the reported addresses, the reported map, the multiview tiles.
+// operator typed, so index n still means origin n everywhere downstream — ?<id>
+// routing, the reported addresses, the reported map.
 func TestAttachKeepsOrder(t *testing.T) {
 	targets := &stubTargets{}
 	display := shown(t, "http://localhost:3000", "attach://dockerd/api", "http://localhost:4000", "attach://dockerd/db")

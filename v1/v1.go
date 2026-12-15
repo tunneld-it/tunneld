@@ -249,12 +249,6 @@ const (
 	// unset. Read only when HooksAddrEnv opens the hooks' listener.
 	HooksDirEnv = "TUNNELD_HOOKS_DIR"
 
-	// MultiviewEnv names whether to serve the multiview panel — the mirror of
-	// --multiview, which beats it. Any value strconv.ParseBool accepts works.
-	// Turning it off hands the tunnel's bare address back to the default
-	// origin; every origin stays reachable on its own index either way.
-	MultiviewEnv = "TUNNELD_MULTIVIEW"
-
 	// QREnv names whether a run prints its address as a QR code on stderr
 	// once the tunnel is up — the mirror of --qr, which beats it. Any value
 	// strconv.ParseBool accepts works. stdout is untouched either way: it
@@ -374,13 +368,6 @@ const (
 	ArgKey         = origin.ArgKey
 	DockerProvider = origin.DockerProvider
 )
-
-// DefaultMultiview is whether the tunnel's own address answers with a panel
-// framing every origin. On, because the alternative for someone exposing three
-// services is three tabs and no way to see them together — and because with
-// several origins the bare address has no better meaning, every origin having
-// an index of its own.
-const DefaultMultiview = true
 
 // Origins is the local origins a run exposes, in order: the first is the
 // default and every one answers on a bare ?<id> routing parameter, its

@@ -97,10 +97,10 @@ func listOf(t *testing.T, srvs ...*httptest.Server) v1.Origins {
 
 // route stands the router up over list for the life of the test and returns
 // the base URL a client dials.
-func route(t *testing.T, list v1.Origins, front func(http.Handler) http.Handler, log *slog.Logger) string {
+func route(t *testing.T, list v1.Origins, log *slog.Logger) string {
 	t.Helper()
 	r := New()
-	u, err := r.Route(t.Context(), WithOrigins(list), WithWrap(front), WithLog(log))
+	u, err := r.Route(t.Context(), WithOrigins(list), WithLog(log))
 	if err != nil {
 		t.Fatalf("Route: %v", err)
 	}
@@ -190,9 +190,9 @@ func TestRouteNothingStillServes(t *testing.T) {
 // New was given, then what Route is given for that route alone — on a copy,
 // so the next route starts from the router's own again.
 func TestOptions(t *testing.T) {
-	if r := New(); r.Origins() != nil || r.Wrap() != nil || r.mux == nil || r.log != discard {
-		t.Errorf("New() = origins %v, handler set %v, mux made %v, discarding %v; want none, false, true, true",
-			r.Origins(), r.Wrap() != nil, r.mux != nil, r.log == discard)
+	if r := New(); r.Origins() != nil || r.mux == nil || r.log != discard {
+		t.Errorf("New() = origins %v, mux made %v, discarding %v; want none, true, true",
+			r.Origins(), r.mux != nil, r.log == discard)
 	}
 	if r := New(WithLog(nil)); r.log != discard {
 		t.Error("WithLog(nil) replaced the logger, want the one it had kept")
@@ -687,7 +687,7 @@ func TestForwardingHeaders(t *testing.T) {
 		"several origins": listOf(t, told("A"), told("B")),
 	} {
 		t.Run(name, func(t *testing.T) {
-			base := route(t, list, nil, discard)
+			base := route(t, list, discard)
 
 			req, _ := http.NewRequest(http.MethodGet, base+"/", nil)
 			for h, v := range sent {
@@ -708,28 +708,6 @@ func TestForwardingHeaders(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestRouteAppliesTheFront pins that what is put in front answers before any
-// origin is chosen — the panel's page never reaches an origin — and that a
-// lone origin is still served through it rather than skipped.
-func TestRouteAppliesTheFront(t *testing.T) {
-	front := func(next http.Handler) http.Handler {
-		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if r.URL.Path == "/front" {
-				fmt.Fprint(w, "front")
-				return
-			}
-			next.ServeHTTP(w, r)
-		})
-	}
-	base := route(t, listOf(t, echo(t, "solo")), front, discard)
-	for path, want := range map[string]string{"/front": "front", "/?x": "solo|x"} {
-		req, _ := http.NewRequest("GET", base+path, nil)
-		if _, body := get(t, loopback, req); body != want {
-			t.Errorf("GET %s = %q, want %q", path, body, want)
-		}
 	}
 }
 
@@ -794,7 +772,7 @@ func TestRouteAnswersForAnOriginNothingListensOn(t *testing.T) {
 
 	var logs strings.Builder
 	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{Level: slog.LevelWarn}))
-	base := route(t, list, nil, logger)
+	base := route(t, list, logger)
 
 	// What a browser sends for a page, and what it sends for a frame.
 	const browser = "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8"
@@ -933,7 +911,7 @@ func TestRouteAnswersForAnOriginNothingListensOn(t *testing.T) {
 			}
 		}()
 		rude := &url.URL{Scheme: "http", Host: l.Addr().String()}
-		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(rude))), nil, discard)
+		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(rude))), discard)
 		req, _ := http.NewRequest("GET", base+"/", nil)
 		req.Header.Set("Accept", browser)
 		resp, body := get(t, loopback, req)
@@ -979,7 +957,7 @@ func TestRoutePreservesTheHost(t *testing.T) {
 		return srv
 	}
 	list := listOf(t, host("A"), host("B"))
-	base := route(t, list, nil, discard)
+	base := route(t, list, discard)
 	req, _ := http.NewRequest("GET", base+ids(list, "/?{1}"), nil)
 	req.Host = "foo.tunneld.domain"
 	if _, body := get(t, loopback, req); body != "B|foo.tunneld.domain" {
@@ -1019,7 +997,7 @@ func TestRouteTheFirst(t *testing.T) {
 	list := origins.New()
 	shared := list.Append(origins.NewOrigin(at(first)))
 	list.Append(origins.NewOrigin(at(next)))
-	base := route(t, list, nil, discard)
+	base := route(t, list, discard)
 
 	ask := func(upgrade bool) string {
 		t.Helper()
@@ -1175,7 +1153,7 @@ func TestRouteARemoteOrigin(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			u, _ := url.Parse(tc.origin)
-			base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), nil, discard)
+			base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), discard)
 			req, _ := http.NewRequest(http.MethodGet, base+"/", nil)
 			req.Host = "foo.tunneld.domain"
 			for h, v := range tc.sent {
@@ -1203,7 +1181,7 @@ func TestRouteVerifiesARemoteCertificate(t *testing.T) {
 		"https://example.com:443": http.StatusBadGateway,
 	} {
 		u, _ := url.Parse(origin)
-		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), nil, discard)
+		base := route(t, origins.New(origins.WithOrigins(origins.NewOrigin(u))), discard)
 		req, _ := http.NewRequest(http.MethodGet, base+"/", nil)
 		if resp, _ := get(t, loopback, req); resp.StatusCode != want {
 			t.Errorf("%s with a self-signed certificate = %d, want %d", origin, resp.StatusCode, want)
@@ -1244,7 +1222,7 @@ func TestRouteDialsHTTPSUnverified(t *testing.T) {
 	}))
 	t.Cleanup(tlsOrigin.Close)
 	list := listOf(t, echo(t, "A"), tlsOrigin)
-	base := route(t, list, nil, discard)
+	base := route(t, list, discard)
 	req, _ := http.NewRequest("GET", base+ids(list, "/?{1}"), nil)
 	if _, body := get(t, loopback, req); body != "tls" {
 		t.Errorf("body = %q, want the https origin's answer", body)
@@ -1258,7 +1236,7 @@ func TestRouteDialsHTTPSUnverified(t *testing.T) {
 // route nothing, and no answer sets a cookie.
 func TestMultiOriginRouting(t *testing.T) {
 	list := listOf(t, echo(t, "A"), echo(t, "B"))
-	base := route(t, list, nil, discard)
+	base := route(t, list, discard)
 
 	for name, tc := range map[string]struct {
 		path     string
@@ -1334,7 +1312,7 @@ func TestProxyMarksUncachedResponses(t *testing.T) {
 				io.WriteString(w, "body")
 			}))
 			t.Cleanup(srv.Close)
-			base := route(t, listOf(t, srv), nil, slog.New(slog.DiscardHandler))
+			base := route(t, listOf(t, srv), slog.New(slog.DiscardHandler))
 			req, _ := http.NewRequest(http.MethodGet, base+"/app.css", nil)
 			resp, _ := get(t, loopback, req)
 			if got := resp.Header.Values("Cache-Control"); len(got) != 1 || got[0] != tc.want {
@@ -1346,8 +1324,8 @@ func TestProxyMarksUncachedResponses(t *testing.T) {
 
 // TestEveryAnswerIsUnstored pins the rule the router keeps for everything it
 // serves, not only what it proxies: an answer that says nothing about
-// caching goes out "Cache-Control: no-store" — a page in front of the
-// origins (the panel's place), the MCP server, a control endpoint — and
+// caching goes out "Cache-Control: no-store" — the MCP server, a control
+// endpoint — and
 // one that does say keeps exactly what it said, once.
 func TestEveryAnswerIsUnstored(t *testing.T) {
 	secret := []byte("s3cr3t")
@@ -1357,34 +1335,23 @@ func TestEveryAnswerIsUnstored(t *testing.T) {
 		io.WriteString(w, "page")
 	})
 	for name, tc := range map[string]struct {
-		front      http.Handler // answers in front of the origins, nil for none
-		mcp        http.Handler // the MCP server, nil for none
+		mcp        http.Handler // the MCP server
 		path, auth string
 		want       string
 	}{
-		"a page in front, silent": {silent, nil, "/", "", "no-store"},
-		"a page in front, says":   {says, nil, "/", "", "max-age=60"},
-		"the MCP server":          {nil, silent, ControlPath + "mcp", tokenOf(secret), "no-store"},
-		"the MCP server, says":    {nil, says, ControlPath + "mcp", tokenOf(secret), "max-age=60"},
+		"the MCP server":       {silent, ControlPath + "mcp", tokenOf(secret), "no-store"},
+		"the MCP server, says": {says, ControlPath + "mcp", tokenOf(secret), "max-age=60"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			opts := []Option{WithOrigins(listOf(t, echo(t, "A"))), WithCache(cacheOf{"x\n", secret, runKey})}
-			if tc.front != nil {
-				opts = append(opts, WithWrap(func(http.Handler) http.Handler { return tc.front }))
-			}
-			if tc.mcp != nil {
-				opts = append(opts, WithMcp(&mcpOf{tc.mcp}))
-			}
+			opts = append(opts, WithMcp(&mcpOf{tc.mcp}))
 			r := New()
 			u, err := r.Route(t.Context(), opts...)
 			if err != nil {
 				t.Fatalf("Route: %v", err)
 			}
 			t.Cleanup(r.Cancel)
-			method := "GET"
-			if tc.mcp != nil {
-				method = "POST"
-			}
+			method := "POST"
 			resp, _ := ask(t, method, strings.TrimSuffix(u.String(), "/")+tc.path, tc.auth)
 			if got := resp.Header.Values("Cache-Control"); len(got) != 1 || got[0] != tc.want {
 				t.Errorf("%s %s = %d, Cache-Control %q; want exactly %q", method, tc.path, resp.StatusCode, got, tc.want)

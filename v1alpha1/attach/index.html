@@ -291,11 +291,11 @@
   }
 
   // What the fit settled on, said on the document element: the rows and
-  // columns, and the size of one cell. The multiview panel frames this page
-  // in a tile and draws frames of its own around the origins that have
-  // none; those are laid on this grid, read from here, so a border the
-  // panel draws and a border this terminal draws land on the same rows and
-  // columns. Same origin, so the panel can read it; nothing else does.
+  // columns, and the size of one cell. A panel that frames this page in a
+  // tile and draws frames of its own around the origins that have none lays
+  // them on this grid, read from here, so a border the panel draws and a
+  // border this terminal draws land on the same rows and columns. Same
+  // origin, so the panel can read it; nothing else does.
   const publish = () => {
     const screen = document.querySelector('.xterm-screen');
     if (!screen || !term.rows || !term.cols) return;

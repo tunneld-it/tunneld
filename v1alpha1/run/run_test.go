@@ -25,8 +25,8 @@ import (
 // valued parameter would be application data and route nowhere, so the
 // bareness is half the assertion and the explicit first is the other half.
 //
-// A lone origin, or none, has nothing to route between and gets the plain
-// URL. The tunnel URL itself must survive unmodified either way, since every
+// A lone origin is named by its ?<id> too; a run with none has nothing to
+// name and gets the plain URL. The tunnel URL itself must survive unmodified either way, since every
 // later call derives from it.
 func TestPublicURL(t *testing.T) {
 	public, err := url.Parse("https://foo.tunneld.domain/")
@@ -45,8 +45,8 @@ func TestPublicURL(t *testing.T) {
 		want string
 	}{
 		{"no origin is plain", nil, 0, "https://foo.tunneld.domain/"},
-		{"lone origin is plain", two[:1], 0, "https://foo.tunneld.domain/"},
-		{"default origin is explicit when it can be confused", two, 0, "https://foo.tunneld.domain/?" + two[0].ID()},
+		{"lone origin is explicit", two[:1], 0, "https://foo.tunneld.domain/?" + two[0].ID()},
+		{"default origin is explicit", two, 0, "https://foo.tunneld.domain/?" + two[0].ID()},
 		{"second origin", two, 1, "https://foo.tunneld.domain/?" + two[1].ID()},
 	}
 	for _, tc := range cases {

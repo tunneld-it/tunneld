@@ -11,7 +11,6 @@ For embedding tunneld in a Go program, see [embedding.md](./embedding.md).
 - [The frame](#the-frame)
 - [No arguments at all](#no-arguments-at-all)
 - [The console you started it from](#the-console-you-started-it-from)
-- [Multiview](#multiview)
 - [Output contract](#output-contract)
 - [The browser](#the-browser)
 - [Flags](#flags), [In the background](#in-the-background), [The npm launcher](#the-npm-launcher), [Logs](#logs) and [Environment](#environment)
@@ -81,8 +80,8 @@ A visitor who arrives first gets tunneld's page, not the edge's "Bad gateway":
   keep this tab open.
 
 The page checks every few seconds, backs off to every ten, pauses while hidden,
-and reloads the same URL once the origin answers, in a tile of the
-[multiview panel](#multiview) too. It loads nothing from elsewhere, is
+and reloads the same URL once the origin answers. It loads nothing from
+elsewhere, is
 `noindex`, and sends no `Referer` on its one link.
 
 The answer is a `503` with `Retry-After: 2` and `Cache-Control: no-store`,
@@ -124,17 +123,6 @@ tunneld http://localhost:3000 http://localhost:4000
 
 ```
 tunneld v0.0.68 (built go1.26.5, cache 3f1c0e2a9b7d4c68)
-https://0t8qsb6pq3.tunneld.domain/
-  -> http://localhost:3000
-  -> http://localhost:4000
-```
-
-That one address is the [multiview panel](#multiview), with a tile per origin.
-With `--multiview=false` the panel goes away and each origin is named by its
-own address instead:
-
-```
-tunneld v0.0.68 (built go1.26.5, cache 3f1c0e2a9b7d4c68)
 https://0t8qsb6pq3.tunneld.domain/?2877e093
   -> http://localhost:3000
 https://0t8qsb6pq3.tunneld.domain/?44180eaf
@@ -150,9 +138,10 @@ that names no origin (`?1`), stays ordinary application data.
 `Referer`, no cookie, no memory of the page a request came from. So an origin's
 page reached by its `?<id>` loads its own scripts, styles and API calls from
 the first origin unless it names its `?<id>` on them too, and removing the
-first origin hands the bare address to the next. The map above prints every
-origin's `?<id>`, the first's included, and a single origin has nothing to
-route between and prints the plain URL.
+first origin hands the bare address to the next. Every address tunneld prints
+or answers with names its origin's `?<id>`, the first's and a lone origin's
+included, so it stays right whatever is shared or unshared; a run with no
+origin prints the plain URL.
 
 ### WebSockets
 
@@ -171,8 +160,8 @@ page's own, and then it can be listed anywhere:
 new WebSocket("wss://" + location.host + "/socket" + location.search)
 ```
 
-That is what a terminal's page does, and every tile of the multiview panel, so
-terminals are unaffected wherever they are listed.
+That is what a terminal's page does, so terminals are unaffected wherever they
+are listed.
 
 ### The control path
 
@@ -274,13 +263,13 @@ It offers these tools so far:
 
 | Tool | A token needs | Answers |
 |---|---|---|
-| `terminal_sessions` | none beyond opening the server; refused to a token an unowned public tunnel let in, which acts only on a terminal it was given the address of | the machine and the run's origins of one `scheme`, `{machine: {hostname, username, pid, pwd}, sessions: [{index, scheme, provider, ref}]}`: `scheme` (required) is `exec`, `attach` or `http` (an https origin is `http` too); `machine` is the run's `HOSTNAME`, `USERNAME`, `PID` and `PWD` as its `.env` holds them; `id` is the origin's ID (a bare `?<id>` in a URL, none for a single origin); `provider` is `dockerd` for a container and left out for this machine; `ref` is an exec origin's program path, an attach origin's container, or an http origin's host and port. Never an origin's arguments or its URI |
+| `terminal_sessions` | none beyond opening the server; refused to a token an unowned public tunnel let in, which acts only on a terminal it was given the address of | the machine and the run's origins of one `scheme`, `{machine: {hostname, username, pid, pwd}, sessions: [{index, scheme, provider, ref}]}`: `scheme` (required) is `exec`, `attach` or `http` (an https origin is `http` too); `machine` is the run's `HOSTNAME`, `USERNAME`, `PID` and `PWD` as its `.env` holds them; `id` is the origin's ID, a bare `?<id>` in its URL; `provider` is `dockerd` for a container and left out for this machine; `ref` is an exec origin's program path, an attach origin's container, or an http origin's host and port. Never an origin's arguments or its URI |
 | `terminal_screen` | the scope of the origin's scheme: `tunnel:exec` for a program | what the terminal at `url` shows now, `{width, height, rows, cursor: {row, col}, alt_screen, title}`: its size, the person's, which an agent never sets; the visible rows as displayed, a long line split at the width, as text with trailing blanks dropped, not the history above them; `url` as for `terminal_exec`; refuses a `url` that names no origin, an origin that is not a terminal, then a token without the scope |
 | `terminal_read` | the scope of the origin's scheme: `tunnel:exec` for a program | what the program at `url` has printed, at once, `{text, cursor, dropped, program, truncated}`: read on from where this sign-in last stopped, or from `cursor` when given (the first read starts from everything kept, the last 1 MiB at least); `text` is its output as the terminal shows it, a line the terminal wrapped kept whole; a row is logged once it settles (it scrolls off, a read or wait answers it, input goes in, or the screen is erased), so rows a program redraws in place (a spinner) come once, as they last stood; faint text from the cursor on, on the line in progress, is a suggestion, not input, and is left out; a full-screen program's screen is not kept, so what is needed from `screen` is read when it comes; a program that repaints everything it has shown (Claude Code's Ctrl-L) brings old rows back into the log; then the cursor's row as far as the cursor; while a full-screen program is up it leaves no text, and the answer carries `screen`, as `terminal_screen` gives it; `cursor` is where the read stopped; `dropped` says output was no longer kept, so some was missed; `text` past 64 KiB keeps its end and says `truncated`. A `cursor` from another terminal, or from before tunneld started again, is a tool error |
 | `terminal_wait` | the scope of the origin's scheme: `tunnel:exec` for a program | `terminal_read`, once `until`, an RE2 regular expression, matches the text, the program prints nothing for `idle_ms` (left out, 500 without `until` and 0 with it, so a pause in the output does not end a wait for a match; 0 never), or `timeout_ms` passes (10000 when left out, at most 25000), `{text, cursor, dropped, program, matched, timed_out, truncated}`; neither `matched` nor `timed_out` means it fell quiet. A match answers once the screen has been unchanged for 50 ms (at most 250 ms), so a row a program is part way through redrawing is not answered torn. While a full-screen program is up, `until` matches the screen's rows and `idle_ms` counts from the screen's last change. A bad `until` is a tool error |
 | `terminal_exec` | the scope of the origin's scheme: `tunnel:exec` for a program | types into the terminal at `url`, as the person at it would and in their view, then waits for the reply as `terminal_wait` does, from where this sign-in last read (so what anyone else at the terminal did since comes first; for a sign-in that never read, from where the input went in), answering as it does; `idle_ms: 0` with no `until` answers at once, reading nothing. `input` is a list of steps sent in order, each exactly one of `{text}`, typed as it is, or `{key}`, one key by name (`Enter`, `Tab`, `Esc`, `Backspace`, `Delete`, `Space`, `Up`, `Down`, `Left`, `Right`, `Home`, `End`, `PageUp`, `PageDown`, `F1` to `F12`, `Ctrl-<letter>`), so `[{"key":"Esc"},{"text":":wq"},{"key":"Enter"}]` leaves vim; an `Esc` with steps after it goes alone, 150 ms ahead of them, so a program does not read it and the next key as Alt (the gap is only within one call); an `Enter` right after text goes 100 ms after it, so a program that tells a paste by its speed reads a key press, not a newline in a paste; a step it cannot send, or a bad `until`, sends nothing. `command` is a line typed after `input`, then `Enter`. `attachments`, `[{path, data, mode}]`, are files written to this machine before anything is typed, so a script travels as data and only the line that runs it is typed (`sh /tmp/probe.sh`): `path` absolute, missing directories made 0700, a file already there replaced; `data` a `data:` URI, base64 (`data:text/x-shellscript;base64,...`) or percent-encoded; `mode` octal, 0600 when left out; 1 MiB in all. Each is written to a temporary file beside it and renamed into place, so nothing runs one half written. The write is not shown in the terminal, so the command names what it runs. A bad attachment refuses the call before anything is written; attachments alone are written and nothing is typed. A program that has exited and can run again is started again first, as a tab arriving does. An agent is no viewer: it has no say in the terminal's size |
-| `origin_add` | `tunnel:origins`, for a web address only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may add a program or a container; a token an unowned public tunnel let in is refused | adds an origin to the running tunnel, after the rest, answering `{machine, session}`, the session's `address` its `?<id>`. `origin` is as the command line takes one: a web address (`:3000`, `https://api.example.com`), a program (`sh`, `exec:///bin/bash`), which starts at once, or a container (`attach://dockerd/web`). `headers` (optional, a web address only) is an object of header names to values, set on every request forwarded to it in place of any a visitor sent under those names, never logged or answered back; `Host` and the connection's own headers are refused. Every served origin is told its address again, since the first goes from the bare address to its `?<id>` once there are two. An added origin does not change the hostname or the cache key, is listed by `-l` with the run's own, lasts as long as the run, does not count toward the run ending when its programs have, and is not drawn in the multiview panel. |
-| `origin_list` | none beyond opening the server; refused to a token an unowned public tunnel let in, as `terminal_sessions` is | every origin of the run, of every scheme, in the order they joined, `{machine, origins: [{id, scheme, provider, ref, address}]}`: each as `terminal_sessions` gives a session, `address` its public address (the bare address for a single origin, else its `?<id>`). All of them in one answer, with no paging. Never an origin's arguments or its URI |
+| `origin_add` | `tunnel:origins`, for a web address only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may add a program or a container; a token an unowned public tunnel let in is refused | adds an origin to the running tunnel, after the rest, answering `{machine, session}`, the session's `address` its `?<id>`. `origin` is as the command line takes one: a web address (`:3000`, `https://api.example.com`), a program (`sh`, `exec:///bin/bash`), which starts at once, or a container (`attach://dockerd/web`). `headers` (optional, a web address only) is an object of header names to values, set on every request forwarded to it in place of any a visitor sent under those names, never logged or answered back; `Host` and the connection's own headers are refused. Every served origin is told its address again, since the first goes from the bare address to its `?<id>` once there are two. An added origin does not change the hostname or the cache key, is listed by `-l` with the run's own, lasts as long as the run, and does not count toward the run ending when its programs have. |
+| `origin_list` | none beyond opening the server; refused to a token an unowned public tunnel let in, as `terminal_sessions` is | every origin of the run, of every scheme, in the order they joined, `{machine, origins: [{id, scheme, provider, ref, address}]}`: each as `terminal_sessions` gives a session, `address` its public address, its `?<id>`. All of them in one answer, with no paging. Never an origin's arguments or its URI |
 | `origin_remove` | `tunnel:origins`, as for `origin_add` | not implemented yet: a tool error saying so, as `origin_add` does. It is to remove an origin, `origin` its ID or public address, answering `{machine, session}` |
 | `share` | `tunnel:origins`, for a port only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may start a program; a token an unowned public tunnel let in is refused | shares what `tunneld 'npm run dev' :3000` would, answering `{machine, sessions}`, each session's `address` its `?<id>`. `exec` is one program and its arguments as typed in a terminal (`npm run dev --port 3000`); no shell runs it, so a line one would act on (`;`, `|`, `&&`, `2>&1`, `$VAR`, `$(…)`, a glob) is refused, and `bash -c '…'` asks for a shell. `port` is a port on this machine, a number or its text, shared as `http://localhost:<port>`. Give either or both; both share the program, then its port. With `exec` only, `workdir` is the absolute directory the program runs in and `env` names to values added to its environment; neither is in an address, an ID, the run's file or `-l`. A refusal shares nothing |
 | `shared` | as `terminal_sessions` | everything the tunnel shares, `{machine, sessions}`, each session as `terminal_sessions` gives one |
@@ -544,8 +533,7 @@ argv, working directory and environment it had the first time. The program is
 asked first (`SIGTERM` to it and everything it started) and killed if it has
 not left after five seconds.
 
-It is an origin like any other, so it takes an index, gets a multiview tile,
-frames itself as `exec:///usr/bin/htop`, and mixes freely with the rest:
+It is an origin like any other, so it takes an index, frames itself as `exec:///usr/bin/htop`, and mixes freely with the rest:
 
 ```sh
 tunneld :3000 attach://dockerd/my-container htop
@@ -610,8 +598,8 @@ own Compose project when it is running inside one; otherwise it spans the host,
 and a service name matching more than one container is an error listing them
 rather than a guess.
 
-It is an origin like any other, so it takes an index, gets a multiview tile,
-and mixes freely with HTTP origins:
+It is an origin like any other, so it takes an index and mixes freely with
+HTTP origins:
 
 ```sh
 tunneld :3000 attach://dockerd/my-container
@@ -638,7 +626,7 @@ along the bottom the keys, the build, the machine serving it, how many people
 are watching, and the size everyone has settled on.
 
 ```
-╭─ attach://dockerd/tunneld-example ───────────────────────────────── https://0t8qsb6pq3.tunneld.domain/ ╮
+╭─ attach://dockerd/tunneld-example ──────────────────────── https://0t8qsb6pq3.tunneld.domain/?ed833947 ╮
 │➜  ~ ls                                                                                                 │
 │                                                                                                        │
 ╰─ ^K  commands ── tunneld v0.0.68 (built go1.26.5) ───────────────────── my-laptop (2 viewers) [104×2] ╯
@@ -680,7 +668,7 @@ messages the provider sent with the create request, as text with their links by 
 They can change while the run is up: a token sent to `/_tunneld/.env` that
 differs from the running one only in its messages is taken in place, with no
 reconnect, and every frame redraws (and resizes, when the number of rows
-changes). An open multiview panel picks the change up on its next load.
+changes).
 
 Every key reaches the program or the container except one:
 
@@ -783,7 +771,7 @@ a person can do at a prompt comes first, so an image with both `bash` and
 drawn on your console as well:
 
 ```
-https://0t8qsb6pq3.tunneld.domain/
+https://0t8qsb6pq3.tunneld.domain/?c8d0dc7c
   -> exec:///bin/zsh
 ```
 
@@ -819,7 +807,8 @@ each. Those become the run's first origins, `http://localhost:<port>` or
 kubectl debug <pod> -it --image ghcr.io/tunneld-it/tunneld
 ```
 
-beside nginx puts nginx on the tunnel's bare address and a shell on its own `?<id>`. With
+beside nginx puts nginx first, on the bare address, and a shell after it, each
+on its own `?<id>`. With
 nothing found that speaks HTTP, it is the shell alone.
 
 With `-i` and no `-t`, stdin is a pipe and none of the streams is a terminal,
@@ -858,7 +847,7 @@ Without a terminal to draw — several origins, an `http://` one, or a console
 that is not a terminal — the run says what to press instead:
 
 ```
-https://0t8qsb6pq3.tunneld.domain/
+https://0t8qsb6pq3.tunneld.domain/?2877e093
   -> http://localhost:3000
 Press Ctrl+C to stop the tunnel...
 ```
@@ -886,74 +875,6 @@ not.
 Pasting works as it does in any terminal, and an app that asked to be told
 the difference between pasted and typed text still is.
 
-## Multiview
-
-Several origins behind one hostname are also served as one page, at the
-tunnel's own address:
-
-```sh
-tunneld :3000 :4000 :5000
-```
-```
-tunneld v0.0.68 (built go1.26.5, cache 5d2a7e61c0b8f394)
-https://0t8qsb6pq3.tunneld.domain/
-  -> http://localhost:3000
-  -> http://localhost:4000
-  -> http://localhost:5000
-```
-
-One iframe per origin, two columns, and an odd count gives the last tile the
-full width of the final row. Each tile is drawn the way the terminal frame
-draws itself — xterm's own stylesheet and the frame's palette — with the local
-address on the top border, the route that reaches it at the other corner as a
-link into a tab of its own, and chips on the bottom border for what the page
-can do for the frame: reload it where it is, and once it has gone somewhere,
-step it back. The border goes white on the tile that has the keyboard, the way
-a console marks its active pane, so a keystroke's destination is never a
-guess. Anything the provider said with the create request sits in a bar above the
-tiles, the same bar the frame draws, in the colour of how loudly it was said.
-When a browser is opened at all, this is the page it lands on.
-
-A tile whose origin is not up yet shows [tunneld's page saying
-so](#when-nothing-is-listening), which reloads itself once the origin
-answers. A tile showing a gateway's page instead — the edge's, while the
-tunnel between is down — is reloaded by the panel every few seconds until it
-is not.
-
-The panel is served in front of the origin proxy, so it needs no port and no
-origin ever sees the request. It answers **only** the tunnel's own address:
-path `/`, an empty query, and a top-level navigation that did not come from a
-page already on this host. Everything else belongs to an origin — a subresource
-at `/app.js`, a page at `/dashboard`, a frame, a `fetch`, and anything carrying
-a query at all. Without that narrowing the panel would swallow every asset an
-origin serves, or draw itself inside one of its own tiles.
-
-The query has to be *empty*, not merely free of a routing ID, because an
-app's root legitimately takes parameters that the caller does not choose. An
-OAuth provider redirecting to `https://<host>/?code=…&state=…` reaches the
-default origin, as it must. The panel takes no parameters of its own, so it
-gives up nothing by answering exactly one address.
-
-Two things worth knowing:
-
-- The page pulls xterm.js's stylesheet from jsDelivr, pinned by version and
-  checked with subresource integrity, the same copy a terminal's page loads
-  along with xterm.js itself. Those requests are the browser's, made when a
-  page opens; `--multiview=false` removes the panel's.
-- **Origins that refuse framing are un-refused, narrowly.** An app sending
-  `X-Frame-Options: DENY` or a CSP `frame-ancestors` directive would otherwise
-  render as a blank tile, so those two headers are dropped — but only on
-  requests the panel itself makes, identified by `Sec-Fetch-Dest` being a frame
-  and `Sec-Fetch-Site` being `same-origin`.
-
-  A top-level visit keeps everything the origin sent, and so does another
-  site's attempt to frame your tunnel: that arrives cross-site and is left
-  alone. Nothing else in the policy is touched — `script-src`, `connect-src`
-  and the rest survive directive by directive — and a browser too old to send
-  `Sec-Fetch` headers strips nothing, so the failure mode is a blank tile
-  rather than a quietly weakened origin. `--multiview=false` turns the whole
-  thing off.
-
 ## Output contract
 
 **stdout** carries the public addresses, one per line and nothing else, so
@@ -964,25 +885,23 @@ those pipeable.
 **stderr** carries everything human: the build banner, the origin each address
 reaches, a line for an origin [nothing is listening
 on](#when-nothing-is-listening), with `--qr` the address as a QR code, and the
-tunnel's own logs at `--log-level`. With the panel on there is one address, and
-every origin it serves is listed beneath it. Whatever the provider said with the
+tunnel's own logs at `--log-level`. Whatever the provider said with the
 create — a note, a warning or a caution — is not printed here: it is shown on
-every terminal frame and above the panel's tiles, where the reader is, every
-run, cached token or fresh.
+every terminal frame, where the reader is, every run, cached token or fresh.
 
-On a terminal holding both, with `--multiview=false`, that reads as a map:
+On a terminal holding both, that reads as a map:
 
 ```
 tunneld v0.0.68 (built go1.26.5, cache 3f1c0e2a9b7d4c68)
-https://0t8qsb6pq3.tunneld.domain/?0
+https://0t8qsb6pq3.tunneld.domain/?2877e093
   -> http://localhost:3000
-https://0t8qsb6pq3.tunneld.domain/?1
+https://0t8qsb6pq3.tunneld.domain/?44180eaf
   -> http://localhost:4000
 ```
 
 **`-s` (`--silent`, `TUNNELD_SILENT`) is the contract for a script that wants
-one line.** stdout carries exactly one: the address a browser would open (the
-panel's when there is one, otherwise the default origin's), written once the
+one line.** stdout carries exactly one: the address a browser would open, the
+default origin's, written once the
 tunnel is up, the moment the stop hint would otherwise be printed, and nothing
 after it for the life of the run, even when a new token brings up a new tunnel.
 stderr loses the banner, the origin lines, the spinner and the stop hint, and
@@ -1009,12 +928,10 @@ Splitting each address from the origin it reaches is not that duplication: the
 map still says which origin an address serves, and a script still gets the
 addresses without a parser.
 
-**Compose output.** With no frame drawn on the console (several origins,
-`--multiview=false` with more than one, or no terminal at all, as in CI), and
-not for an `--mcp` run, every origin's lines reach stderr too, behind a prefix
-naming it, the way `docker compose up` shows its services. At a terminal with
-the [multiview panel](#multiview) up there is none: the panel is where the
-origins are watched.
+**Compose output.** With no frame drawn on the console (several origins, or no
+terminal at all, as in CI), and not for an `--mcp` run, every origin's lines
+reach stderr too, behind a prefix naming it, the way `docker compose up` shows
+its services.
 
 ```
 [next] ▲ Next.js 16.4.2
@@ -1078,8 +995,7 @@ default.**
 | ---- | -------- | ------ |
 | `--no-cache` | `TUNNELD_NO_CACHE` | Don't cache the tunnel's token: create a fresh hostname every run. Cached, it goes to `<user cache dir>/tunneld/<key>.env` — one file per working directory and set of origins, where the key names that pairing and the banner prints it. Never the working directory by default: a token is credentials, and a checkout is the one place they must not land. `TUNNELD_CACHE_DIR` moves it, with the run's `.pid` and `.log`, and has no flag; an embedding program's `v1alpha1.WithCacheDir` beats it. |
 | `--log-level` | `TUNNELD_LOG` | `debug`\|`info`\|`warn`\|`error` on stderr. Default silent. The run's log file and the terminal's log view keep info and above regardless, and debug too when this asks for it; see [Logs](#logs). |
-| `--multiview` | `TUNNELD_MULTIVIEW` | Answer the tunnel's own address with a panel framing every origin. **Default on**, and inert with a single origin, which keeps the bare address for itself. |
-| `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the panel when there is one, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for an address of 34 to 37 characters the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
+| `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the default origin's, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for an address of 34 to 37 characters the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
 | `--mcp` | `TUNNELD_MCP` | Serve MCP on stdin and stdout, for the MCP client that started the run: a plugin's stdio server. stdout then carries JSON-RPC and nothing else, so the addresses a run would print there go to stderr, as does whatever else writes to stdout while it runs: a library, or a program the run starts, and a pipe on stdin is the client's rather than a `kubectl debug -i` session's, so no line on it stops the run: the client closing it does, as a signal would, once that client has sent something on it. A stdin that closes with nothing ever sent (`/dev/null`, or one closed from the start) has no client on it, and the run keeps serving MCP over HTTP, as does a run whose stdout can't be held for the client, which says so in its log. The tunnel's MCP server at `/_tunneld/mcp` is there either way. **Default off.** |
 | `-s`, `--silent` | `TUNNELD_SILENT` | Print only the address on stdout, once the tunnel is up, and none of tunneld's own lines on stderr: no banner, origin lines, spinner or stop hint, and no frame or tab. Errors, logs and `--qr` still reach stderr; a program's output goes where it would without `-s`, and nowhere on a terminal. See [Output contract](#output-contract). **Default off.** |
 | `-d`, `--detach` | `TUNNELD_DETACH` | Run in the background: the run is started again in a session of its own, and the prompt comes back once its address is out, with a summary on stderr (none with `-s`). The same run already going is handed back instead. Not on Windows. See [In the background](#in-the-background). **Default off.** |
@@ -1200,9 +1116,8 @@ reaches:
   tunneled through https://0tc62f7m9b.tunneld.domain/, at the following
   addresses:
 
-  https://0tc62f7m9b.tunneld.domain/    → multiview
-  https://0tc62f7m9b.tunneld.domain/?0  → http://localhost:3000
-  https://0tc62f7m9b.tunneld.domain/?1  → /bin/bash
+  https://0tc62f7m9b.tunneld.domain/?2877e093  → http://localhost:3000
+  https://0tc62f7m9b.tunneld.domain/?ba2436fc  → /bin/bash
 ```
 
 One origin reads "Your application (/bin/bash) is now available, tunneled
@@ -1403,7 +1318,7 @@ its summary prints.
 ### Password
 
 A tunnel can ask for a password before anything behind it answers: the app,
-the multiview panel, every terminal. Set it in the environment:
+every terminal. Set it in the environment:
 
 ```sh
 TUNNELD_WWW_AUTHENTICATE='Basic pw="$pbkdf2-sha256$i=600000$<salt>$<hash>"' tunneld :3000
@@ -1437,8 +1352,8 @@ What a visitor gets:
   Every wrong one that is checked is logged (`a login`, `via=form` or
   `via=basic`); a right Basic one is not, since an API client sends it on
   every request, and neither is a refusal while an address is held.
-- The login page can't be framed by another site (`frame-ancestors 'self'`;
-  the multiview panel's tiles may show it). The cookie is `__Host-`, so no
+- The login page can't be framed by another site (`frame-ancestors 'self'`).
+  The cookie is `__Host-`, so no
   other tunnel on the shared domain can set one that shadows it, and one the
   app sets under the same name on a longer path doesn't lock a visitor out:
   the first four are tried.
@@ -1567,7 +1482,7 @@ starting or ending a program, or attaching a container, is for the stdio
 client and the secret. An origin one adds still needs its own scheme's scope
 to reach.
 
-A token holding none of these opens nothing, the panel (`/`) included, and is
+A token holding none of these opens nothing, the bare address (`/`) included, and is
 a `403` with
 `WWW-Authenticate: Bearer error="insufficient_scope", scope="tunnel:http", resource_metadata="…"`.
 One routed (`?<id>`) to an origin whose scope it lacks is the same `403`
@@ -1593,7 +1508,6 @@ after construction still lands.
 | `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | *(no flag)* | How long a lifecycle hook may take, from 1 s up to its ceiling: see [Time](./hooks.md#time). |
 | `TUNNELD_PROVIDER` | *(no flag)* | The provider to create against: a host, asked over https, or over http when it is `localhost`. A development and override knob. Default `tunneld.to`. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
-| `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_QR` | `--qr` | Whether to print the address as a QR code on stderr. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_MCP` | `--mcp` | Whether to serve MCP on stdin and stdout. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_SILENT` | `-s`, `--silent` | Whether to print only the address on stdout, and none of tunneld's own lines on stderr. Any value `strconv.ParseBool` accepts. |

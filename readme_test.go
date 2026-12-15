@@ -61,7 +61,7 @@ func TestAcknowledgementsCreditOnlyWhatIsRequired(t *testing.T) {
 // in one place and not the other fails.
 func TestAcknowledgementsPinWhatThePagesLoad(t *testing.T) {
 	var loaded []string
-	for _, page := range []string{"v1alpha1/attach/index.html", "v1alpha1/display/multiview.html"} {
+	for _, page := range []string{"v1alpha1/attach/index.html"} {
 		for _, pin := range matches(jsDelivrPin, read(t, page)) {
 			if !slices.Contains(loaded, pin) {
 				loaded = append(loaded, pin)

@@ -3,8 +3,7 @@
 
 // Package router is what puts several origins behind one tunnel hostname: a
 // loopback server in front of them that decides, per request, which one it
-// reaches, with the multiview panel and the framing-header scrub in front of
-// that — and what a visitor is told when the one it reaches is not listening.
+// reaches — and what a visitor is told when the one it reaches is not listening.
 //
 // Every rule here is tunneld's convention and no tunnel's concern — the bare
 // ?<id> parameter the panel's tiles and the reported addresses carry, and the
@@ -113,8 +112,7 @@ var unreachableTmpl = template.Must(template.New("unreachable").Parse(unreachabl
 // included, so tunneld's /_tunneld/ control path answers on every tunnel.
 // What it routes is the run's,
 // handed over in the options it takes, as Display's Open is: the origins,
-// which say where each is dialed and which one owns WebSockets, what the
-// display's Panel answered to put in front, and the run's logger.
+// which say where each is dialed, and the run's logger.
 //
 // Unanswered dials each http and https origin once and says which indexes
 // nothing answered on, so the run can report that the address is up and the
@@ -142,10 +140,6 @@ type RouterImpl struct {
 	// origins is what a request can reach, in the order the operator gave
 	// them: index n is origin n, dialed at its Dialable address.
 	origins v1.Origins
-	// wrap wraps the routing handler: the display's panel and its framing
-	// scrub, which answer or reshape a request before any origin is chosen.
-	// Nil is nothing in front.
-	wrap func(http.Handler) http.Handler
 	// requests is the request log, nil for none: see WithRequestLog.
 	requests *requests
 	log      v1.Logger
@@ -226,12 +220,6 @@ func New(opts ...Option) *RouterImpl {
 // WithOrigins sets the origins to route between, in the operator's order.
 func WithOrigins(origins v1.Origins) Option {
 	return func(r *RouterImpl) { r.origins = origins }
-}
-
-// WithWrap sets what wraps the routing handler — the display's Panel — or
-// nothing, when nil.
-func WithWrap(wrap func(http.Handler) http.Handler) Option {
-	return func(r *RouterImpl) { r.wrap = wrap }
 }
 
 // WithMcp puts m's Handler at ControlPath+"mcp" on the router's mux, behind
@@ -428,10 +416,9 @@ func WithLog(log v1.Logger) Option {
 	}
 }
 
-// Origins and Wrap read back what the options set, for a caller standing in
-// for a router that wants to see what it was handed without standing one up.
-func (r *RouterImpl) Origins() v1.Origins                   { return r.origins }
-func (r *RouterImpl) Wrap() func(http.Handler) http.Handler { return r.wrap }
+// Origins reads back what WithOrigins set, for a caller standing in for a
+// router that wants to see what it was handed without standing one up.
+func (r *RouterImpl) Origins() v1.Origins { return r.origins }
 
 // Unanswered dials each http and https origin in origins once and answers
 // with the index of every one nothing answered on — nothing listening, no
@@ -505,7 +492,7 @@ func (r *RouterImpl) Unanswered(ctx context.Context, origins v1.Origins) []int {
 func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error) {
 	route := *r
 	v1.Apply(&route, opts...)
-	origins, front, log := route.origins, route.wrap, route.log
+	origins, log := route.origins, route.log
 	l, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		return nil, fmt.Errorf("router: listen: %w", err)
@@ -523,9 +510,6 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	})
 	if origins != nil {
 		site = logged(route.requests, route.proxy(site))
-		if front != nil && origins.Len() > 0 {
-			site = front(site)
-		}
 	}
 	route.env.mu.Lock()
 	gate := route.env.auth
@@ -624,7 +608,7 @@ func (r *RouterImpl) status(next http.Handler) http.Handler {
 		if r.origins != nil {
 			all := r.origins.All()
 			for _, o := range all {
-				out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(machine.Tunnel, o, len(all))})
+				out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(machine.Tunnel, o)})
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")

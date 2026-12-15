@@ -14,7 +14,7 @@ npx tunneld
 ```
 
 <!-- TODO(#180): a screen recording goes here: the frame coming up in a tab,
-     the wheel, ^K r and a phone reading it, a panel with two tiles. -->
+     the wheel, ^K r and a phone reading it. -->
 
 ## Try it
 
@@ -26,7 +26,7 @@ npx tunneld :3000
 
 ```
 tunneld v0.0.68 (built go1.26.5, cache 99053a798931fe97)
-https://0t8qsb6pq3.tunneld.domain/
+https://0t8qsb6pq3.tunneld.domain/?2877e093
   -> http://localhost:3000
 Press Ctrl+C to stop the tunnel...
 ```
@@ -109,16 +109,15 @@ web, so you, your phone, and anyone you send the address to type into one
 session.
 
 ```
-╭─ exec:///usr/local/bin/claude ─────────────────────────────────── https://0t8qsb6pq3.tunneld.domain/ ╮
+╭─ exec:///usr/local/bin/claude ────────────────────────── https://0t8qsb6pq3.tunneld.domain/?2cc205ec ╮
 │ >                                                                                                    │
 │                                                                                                      │
 ╰─ ^K  commands ─ tunneld v0.0.68 (built go1.26.5) ───────────────────── my-laptop (2 viewers) [102×2] ╯
 ```
 
-**Several origins** (`npx tunneld :3000 bash`): the address opens a panel with
-one tile per origin, the app in one and the shell's terminal in the other. Each
-tile also has an address of its own, a short ID after a `?` (`?2877e093`),
-for sending just that one.
+**Several origins** (`npx tunneld :3000 bash`): one address each, a short ID
+after a `?` (`?2877e093`), the app's and the shell's terminal's, for sending
+just that one.
 
 **A phone:** press <kbd>Ctrl</kbd>+<kbd>K</kbd> then <kbd>r</kbd> in any frame
 and the address shows up as a QR code. Point the camera at it.
@@ -209,7 +208,6 @@ flag has a `TUNNELD_*` environment variable, and the flag wins.
 | Flag | Variable | |
 | --- | --- | --- |
 | `--no-cache` | `TUNNELD_NO_CACHE` | A fresh address every run. |
-| `--multiview=false` | `TUNNELD_MULTIVIEW` | No panel; each origin keeps only its own `?n` address. |
 | `--qr` | `TUNNELD_QR` | Print your address as a QR code too, and open no tab. Scan it with your phone. |
 | `-s` | `TUNNELD_SILENT` | Print only your address, once the tunnel is up, for a script: `read -r url < <(tunneld -s :3000)`. |
 | `-d` | `TUNNELD_DETACH` | Run in the background and give the prompt back once the address is out. See [In the background](#in-the-background). |

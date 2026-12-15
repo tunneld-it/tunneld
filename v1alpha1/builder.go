@@ -28,7 +28,6 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/console"
-	"github.com/tunneld-it/tunneld/v1alpha1/display"
 	"github.com/tunneld-it/tunneld/v1alpha1/lifecycle"
 	"github.com/tunneld-it/tunneld/v1alpha1/logs"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp"
@@ -68,9 +67,8 @@ func WithLogLevel(level string) Option {
 }
 
 // WithOpen settles whether a public URL is opened in a browser once the tunnel
-// is live — the multiview panel when there is one, otherwise the default
-// origin. Exactly one page is opened either way, since a fan of tabs is rarely
-// what anyone wanted.
+// is live: the default origin's. Exactly one page is opened, since a fan of
+// tabs is rarely what anyone wanted.
 //
 // Unset, and that is the ordinary case, the run works it out: see opening. The
 // signals it reads are the ones a person would — a terminal to have been
@@ -83,14 +81,6 @@ func WithLogLevel(level string) Option {
 // however interactive its own streams look.
 func WithOpen(open bool) Option {
 	return func(b *BuilderImpl) { b.open = &open }
-}
-
-// WithMultiview sets whether the tunnel's own address answers with a panel
-// framing every origin. It does nothing with a single origin, which has
-// nothing to sit beside and keeps the bare address for itself. Unset, the
-// behaviour is v1.DefaultMultiview.
-func WithMultiview(multiview bool) Option {
-	return func(b *BuilderImpl) { b.multiview = multiview }
 }
 
 // WithQR seeds whether a run prints its address as a QR code on stderr once
@@ -198,7 +188,6 @@ func splitList(value string) []string {
 var flagEnv = map[string]string{
 	"no-cache":  v1.NoCacheEnv,
 	"log-level": v1.LogEnv,
-	"multiview": v1.MultiviewEnv,
 
 	"qr":        v1.QREnv,
 	"mcp":       v1.MCPEnv,
@@ -344,8 +333,6 @@ to stderr. More: https://github.com/tunneld-it/tunneld#readme`
 			"don't cache the tunnel's token: create a fresh hostname every run [$"+v1.NoCacheEnv+"]")
 		cmd.Flags().StringVar(&b.logLevel, "log-level", b.logLevel,
 			"tunnel log level on stderr: debug, info, warn, error (default: silent) [$"+v1.LogEnv+"]")
-		cmd.Flags().BoolVar(&b.multiview, "multiview", b.multiview,
-			"answer the tunnel's own URL with a panel framing every origin [$"+v1.MultiviewEnv+"]")
 		cmd.Flags().BoolVar(&b.qr, "qr", b.qr,
 			"print the address as a QR code on stderr once the tunnel is up [$"+v1.QREnv+"]")
 		cmd.Flags().BoolVar(&b.mcp, "mcp", b.mcp,
@@ -709,12 +696,9 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// lines reach stderr behind a prefix naming it — a program's or
 	// container's output, a line per request for an address — as docker
 	// compose up shows its services. Not for an MCP run, whose client reads
-	// stderr as a log, and not with the multiview panel up for somebody at a
-	// terminal, who watches the origins there. Set before any program starts,
-	// so nothing is missed.
-	panel := b.multiview && origins.Len() > 1 && display.IsInteractive(cmd)
+	// stderr as a log. Set before any program starts, so nothing is missed.
 	var requested []string
-	if !b.mcp && !panel && b.console.For(attached, cmd) == nil {
+	if !b.mcp && b.console.For(attached, cmd) == nil {
 		served, dialed := composePrefixes(origins, console.IsTerminal(stderr))
 		attached.Mirror(stderr, served)
 		requested = dialed
@@ -744,7 +728,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// leave it serving with no tunnel to end it.
 	local, err := b.router.Route(ctx,
 		router.WithOrigins(origins),
-		router.WithWrap(b.display.Panel(b.multiview, origins, log)),
 		router.WithRequestLog(stderr, requested),
 		// The run's cached token on the control path: the cache keeps the
 		// origins it was loaded under, above, and saved under once the
@@ -803,7 +786,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		run.WithCache(token),
 		run.WithTracking(b.tracking()),
 		run.WithDisplay(b.display),
-		run.WithMultiview(b.multiview),
 		run.WithConsole(b.console),
 		run.WithRouter(b.router),
 		run.WithQR(b.qr),
@@ -969,13 +951,12 @@ func (b *BuilderImpl) logger() (*slog.Logger, error) {
 // settled.
 func (b *BuilderImpl) tracking() map[string]string {
 	out := map[string]string{
-		v1.ProviderEnv:  b.provider(),
-		v1.LogEnv:       b.logLevel,
-		v1.MultiviewEnv: strconv.FormatBool(b.multiview),
-		v1.NoCacheEnv:   strconv.FormatBool(b.noCache),
-		v1.QREnv:        strconv.FormatBool(b.qr),
-		v1.MCPEnv:       strconv.FormatBool(b.mcp),
-		v1.SilentEnv:    strconv.FormatBool(b.silent),
+		v1.ProviderEnv: b.provider(),
+		v1.LogEnv:      b.logLevel,
+		v1.NoCacheEnv:  strconv.FormatBool(b.noCache),
+		v1.QREnv:       strconv.FormatBool(b.qr),
+		v1.MCPEnv:      strconv.FormatBool(b.mcp),
+		v1.SilentEnv:   strconv.FormatBool(b.silent),
 	}
 	// Facts about the run rather than knobs, so they carry no v1 constant and
 	// nothing reads them back: which build wrote the file, and where it was
@@ -999,8 +980,8 @@ func (b *BuilderImpl) tracking() map[string]string {
 	// The command line, raw and space-joined, argv[0] and all: the settled
 	// knobs above say what the run resolved to, and this says what somebody
 	// actually typed to get it —
-	// which is the difference between "multiview was on" and "they passed
-	// --multiview", and the only line that survives an embedding program
+	// which is the difference between "QR was on" and "they passed --qr",
+	// and the only line that survives an embedding program
 	// mounting tunneld under its own verb.
 	//
 	// Not quoted or escaped per argument, because a shell already ate one

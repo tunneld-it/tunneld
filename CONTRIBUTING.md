@@ -21,7 +21,7 @@ Deep-link by filename; line numbers will drift.
 | Version resolution + build banner              | [`v1alpha1/version.go`](./v1alpha1/version.go)                   |
 | Origins, their key, the options that build one, `Parse`, `Resolve` and `servedSchemes` | [`v1alpha1/origins/`](./v1alpha1/origins) |
 | Spec cache, one file per run (`Cache`)         | [`v1alpha1/cache/`](./v1alpha1/cache)                            |
-| Choosing a tab or a console, browser launch, multiview panel, framing headers, template (`Display`) | [`v1alpha1/display/`](./v1alpha1/display) |
+| Choosing a tab or a console, browser launch, the QR code (`Display`) | [`v1alpha1/display/`](./v1alpha1/display) |
 | Several origins behind one loopback address: `?<id>` or the first, the page for an origin nothing answers on, and the MCP server `WithMcp` puts on the control path (`Router`) | [`v1alpha1/router/`](./v1alpha1/router) |
 | A run's tunnel from its spec to its end: the create request, the addresses and the map, the browser or the console, the save, the wait (`Run`) | [`v1alpha1/run/`](./v1alpha1/run) |
 | `Target`, `Targets`, `Server`, the terminal frame, `Terminal` (a session as an agent types into and reads it), and the `Attacher` implementation | [`v1alpha1/attach/`](./v1alpha1/attach) |
@@ -124,8 +124,8 @@ and each implementation's tunables alike, and a package with no tunables still
 takes the variadic so adding one changes no caller. An option is a plain
 function, so it can be applied anywhere a setter used to be called: `New`
 seeds its own defaults with the same `With*` options a caller passes —
-`WithMultiview(v1.DefaultMultiview)` goes through the same `v1.Apply` path as
-a caller's own `WithMultiview(false)`.
+`WithDisplay(display.New())` goes through the same `v1.Apply` path as a
+caller's own `WithDisplay`.
 
 **Command assembles once.** `Command` is guarded by `commandOnce` (see
 [`v1alpha1/v1alpha1.go`](./v1alpha1/v1alpha1.go)) and that is correctness, not
@@ -355,41 +355,17 @@ Easy to get wrong from the diff alone:
   body; the marker because the page asks after the origin with a `HEAD` and
   has to tell tunneld's 503 from the app's own. Anything else stays the bare
   502 — something is listening — and nothing from the request is read into
-  either answer. The page reloads itself, so the multiview panel leaves it
-  alone: the panel retries a gateway's status, and 503 is not one, which is
-  what keeps two things from reloading one tile. The router never writes to
+  either answer. The page reloads itself. The router never writes to
   the console: it logs every failed dial at warn. `Router.Unanswered` dials
   the http origins once the tunnel is up, and the builder logs what it finds;
   showing either to the person who ran the command is the builder's, from one
   place, still to do (#209).
-- **The panel answers the tunnel's bare address, and every condition narrowing
-  that is load-bearing.** `Display.Panel` answers only path `/`,
-  an *empty* query, a top-level document, and no same-host referer. Drop the
-  path check and the panel swallows every `/app.js` an origin serves; loosen
-  the query check to "no routing index" and an OAuth callback at `/?code=…`
-  lands on a page of frames; drop the Sec-Fetch check and it draws itself
-  inside its own tiles; drop the referer check and a `fetch` from an origin
-  page gets HTML. See [`v1alpha1/display`](./v1alpha1/display).
-- **The framing-header removal must stay narrowed to the panel's own frames.**
-  The unframer drops `X-Frame-Options` and CSP's `frame-ancestors` so a tile
-  is not blank, and it runs only on a request the panel reads as a tile,
-  gated on `Sec-Fetch-Dest` being a frame *and* `Sec-Fetch-Site` being
-  `same-origin`. Widening either condition would strip a real protection from
-  top-level visits or hand another site the ability to frame somebody's
-  tunnel. Everything else in a policy is preserved directive by directive;
-  the scrub happens in `WriteHeader`, because headers are immutable after the
-  first write.
-- **The page's CSS is layout only.** Colour, type, borders and radius come
-  from Basecoat; the CDN build ships component classes without Tailwind's
-  utilities, so the rule of thumb is that a style earns its place only when no
-  class can supply it. Both CDN URLs carry a subresource-integrity digest —
-  recompute it (`openssl dgst -sha384 -binary <file> | openssl base64 -A`) when
-  bumping the version, or the page silently loses its stylesheet.
-- **The default origin is its `?<id>`, not a bare URL, whenever there is more
-  than one.** Every printed address names its origin, so it stays right when
-  the first is removed and another takes the bare address. A lone origin has
-  nothing to route between and keeps the plain URL — which is why `publicURL`
-  takes the origin count.
+- **Every address names its origin's `?<id>`**, the first's and a lone
+  origin's included: what is printed, opened, drawn for `--qr`, told to a
+  program and answered over MCP. The bare address is whichever origin is
+  first, which changes when one is shared or unshared; an ID does not. Only a
+  run with no origin has the plain URL — which is why `publicURL` takes the
+  list.
 - **A running tunnel splits its report across both streams**: each public
   address goes to stdout, one per line and nothing else, and the origin that
   address reaches goes to stderr beneath it, along with the banner and every

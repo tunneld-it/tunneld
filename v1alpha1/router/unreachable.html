@@ -117,8 +117,8 @@
   // the origin answering — a redirect included, which is opaque here and
   // reloads into the browser following it. A 503 alone could be the
   // origin's own, and waiting on that would hide an app that is up. A
-  // gateway's status is the tunnel between rather than the origin, the same
-  // statuses the multiview panel retries on, so it waits through those too.
+  // gateway's status is the tunnel between rather than the origin, so it
+  // waits through those too.
   //
   // Nothing is asked while the page is hidden — a tab behind others, a phone
   // with its screen off — and it asks at once when it is looked at again.

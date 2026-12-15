@@ -101,14 +101,15 @@ func TestOriginList(t *testing.T) {
 	}
 }
 
-// TestOriginListAddresses pins a run of one origin, at the bare address, and
+// TestOriginListAddresses pins a run of one origin, at its ?<id>, and
 // a run of none, an empty list rather than null, so a client reads "none"
 // rather than "unknown".
 func TestOriginListAddresses(t *testing.T) {
 	tracked := cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}))
-	_, body := tooltest.Call(t, Tool, tool.Context{Origins: tooltest.Origins(t, "exec:///bin/sh"), Cache: tracked}, nil, `{}`)
-	if r := result(t, body); r.StructuredContent == nil || len(r.StructuredContent.Origins) != 1 || r.StructuredContent.Origins[0].Address != "https://0tabc.tunneld.domain/" {
-		t.Errorf("origin_list of one origin = %s, want it at the bare address", body)
+	one := tooltest.Origins(t, "exec:///bin/sh")
+	_, body := tooltest.Call(t, Tool, tool.Context{Origins: one, Cache: tracked}, nil, `{}`)
+	if r := result(t, body); r.StructuredContent == nil || len(r.StructuredContent.Origins) != 1 || r.StructuredContent.Origins[0].Address != "https://0tabc.tunneld.domain/?"+one.At(0).ID() {
+		t.Errorf("origin_list of one origin = %s, want it at its ?<id>", body)
 	}
 	_, body = tooltest.Call(t, Tool, tool.Context{Origins: tooltest.Origins(t), Cache: tracked}, nil, `{}`)
 	if !strings.Contains(body, `"origins":[]`) {

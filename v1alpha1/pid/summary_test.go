@@ -19,8 +19,9 @@ import (
 
 // TestSummary pins what a run left in the background is handed back with,
 // as the npm launcher printed it: its directory, pid and log, then what it
-// shares, wrapped, and where each origin answers; the multiview line with a
-// panel; less with no cached settings; already for a run that was going.
+// shares, wrapped, and where each origin answers, a file's old
+// TUNNELD_MULTIVIEW ignored; less with no cached settings; already for a run
+// that was going.
 func TestSummary(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("paths spelled with / and quoting for a POSIX shell")
@@ -48,12 +49,12 @@ func TestSummary(t *testing.T) {
 				"  Your application (/bin/bash -l) is now available, tunneled through",
 				"  https://t.example/, at the following address:",
 				"",
-				"  https://t.example/  → /bin/bash -l",
+				"  " + address("https://t.example/", 0, "exec:///bin/bash?arg=-l") + "  → /bin/bash -l",
 				"",
 				"",
 			},
 		},
-		"several, with the panel": {
+		"several, from a file that had the panel": {
 			Run{Pid: 42, Env: map[string]string{
 				"TUNNELD_HOSTNAME": "t.example", "TUNNELD_MULTIVIEW": "true",
 				"TUNNELD_ORIGINS": "http://localhost:3000,exec:///usr/bin/claude?arg=--resume",
@@ -67,7 +68,6 @@ func TestSummary(t *testing.T) {
 				"  Your applications (http://localhost:3000, /usr/bin/claude --resume) are now",
 				"  available, tunneled through https://t.example/, at the following addresses:",
 				"",
-				"  https://t.example/           → multiview",
 				"  " + web + "  → http://localhost:3000",
 				"  " + claude + "  → /usr/bin/claude --resume",
 				"",
@@ -138,22 +138,22 @@ func TestSummaryNarrow(t *testing.T) {
 	}
 }
 
-// TestAddresses pins what a run is printed as on stdout: the bare address for
-// one origin or a panel, each one's ?<id> for several, nothing without
-// settings; with origin_add's, each one's ?<id> once there are several, after
-// the panel for those it does not frame.
+// TestAddresses pins what a run is printed as on stdout: each origin's ?<id>,
+// one alone included, nothing without settings; with
+// origin_add's, each one's ?<id> once there are several, and a file's old
+// TUNNELD_MULTIVIEW ignored.
 func TestAddresses(t *testing.T) {
 	at := func(i int, raw string) string { return address("https://t.example/", i, raw) }
 	for name, tc := range map[string]struct {
 		env  map[string]string
 		want []string
 	}{
-		"one":              {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}, []string{"https://t.example/"}},
+		"one":              {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}, []string{at(0, "http://localhost:3000")}},
 		"several":          {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b"}, []string{at(0, "a"), at(1, "b")}},
-		"the panel":        {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/"}},
+		"the panel":        {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "a"), at(1, "b")}},
 		"nothing":          {nil, nil},
 		"one, added":       {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/sh", "TUNNELD_ADDED_ORIGINS": "b,c", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "exec:///bin/sh"), at(1, "b"), at(2, "c")}},
-		"the panel, added": {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{"https://t.example/", at(2, "c")}},
+		"the panel, added": {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "a"), at(1, "b"), at(2, "c")}},
 	} {
 		if got := Addresses(Run{Env: tc.env}); !slices.Equal(got, tc.want) {
 			t.Errorf("%s: Addresses = %q, want %q", name, got, tc.want)

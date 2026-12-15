@@ -85,7 +85,6 @@ func WithOrigin(origins ...string) Option          // origins, in order; appends
 func WithCacheDir(dir string) Option               // cache tokens, and the hooks' command records, here instead of the user's cache directory; beats TUNNELD_CACHE_DIR
 func WithLogLevel(level string) Option             // debug|info|warn|error on stderr
 func WithOpen(open bool) Option                    // force the browser decision; unset means derived
-func WithMultiview(multiview bool) Option          // frame the origins together; default true
 func WithQR(qr bool) Option                        // the address as a QR code on stderr; default false
 func WithMCP(serve bool) Option                    // MCP on stdin and stdout, for the client that started the run; default false
 func WithStdout(w io.Writer) Option                // help text, the version command, public addresses
@@ -187,11 +186,9 @@ const LogEnv               = "TUNNELD_LOG"
 const OriginsEnv           = "TUNNELD_ORIGINS"
 const ProviderEnv          = "TUNNELD_PROVIDER"
 const NoCacheEnv           = "TUNNELD_NO_CACHE"
-const MultiviewEnv         = "TUNNELD_MULTIVIEW"
 const HTTPOriginEnv        = "HTTP_ORIGIN" // set for the programs a run starts
 const CommandName          = "tunneld"
 const DefaultProvider      = "tunneld.to"
-const DefaultMultiview     = true
 const DefaultIdentityProviders = "github"
 const AttachScheme   = "attach"  // attach://dockerd/<container>
 const ExecScheme     = "exec"    // exec:///<path>

@@ -689,7 +689,7 @@ func (a *AuthImpl) render(w http.ResponseWriter, r *http.Request, status int, p 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	// The page is one inline stylesheet, a form posting to itself and a
 	// link. Another site's frame could dress the password field up as
-	// something else; the multiview panel's tiles are this origin's own
+	// something else; a panel's tiles on this host are this origin's own
 	// frames, and a tile that lands here must still show the form.
 	w.Header().Set("Content-Security-Policy",
 		"default-src 'none'; style-src 'unsafe-inline'; form-action 'self'; frame-ancestors 'self'; base-uri 'none'")

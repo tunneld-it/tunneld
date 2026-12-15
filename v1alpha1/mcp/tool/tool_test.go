@@ -235,22 +235,16 @@ func TestMachineWithoutACache(t *testing.T) {
 	}
 }
 
-// TestAddress pins an origin's public address: the bare address for a run of
-// one origin, its ?<id> for a run of more, nothing while the tunnel is
-// unknown.
+// TestAddress pins an origin's public address: its ?<id>, alone or among
+// others, and nothing while the tunnel is unknown.
 func TestAddress(t *testing.T) {
 	zsh := v1.Origin{Index: 2, Scheme: v1.ExecScheme, Ref: "/bin/zsh"}
-	for _, tc := range []struct {
-		tunnel string
-		n      int
-		want   string
-	}{
-		{"0tabc.tunneld.domain", 1, "https://0tabc.tunneld.domain/"},
-		{"0tabc.tunneld.domain", 3, "https://0tabc.tunneld.domain/?" + zsh.ID()},
-		{"", 2, ""},
+	for tunnel, want := range map[string]string{
+		"0tabc.tunneld.domain": "https://0tabc.tunneld.domain/?" + zsh.ID(),
+		"":                     "",
 	} {
-		if got := Address(tc.tunnel, zsh, tc.n); got != tc.want {
-			t.Errorf("Address(%q, zsh, %d) = %q, want %q", tc.tunnel, tc.n, got, tc.want)
+		if got := Address(tunnel, zsh); got != want {
+			t.Errorf("Address(%q, zsh) = %q, want %q", tunnel, got, want)
 		}
 	}
 }

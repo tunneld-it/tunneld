@@ -252,7 +252,7 @@ type frame struct {
 	linger bool
 	ended  bool
 
-	// embedded is this viewer being a tile in the multiview panel, which
+	// embedded is this viewer being a tile in a panel framing it, which
 	// already shows what the provider said, once, in its own bar above every
 	// tile. A frame that drew the bar as well would put the same warning on the
 	// page once per terminal plus the panel's own, so an embedded frame draws
