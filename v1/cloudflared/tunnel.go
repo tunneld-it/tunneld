@@ -91,7 +91,10 @@ func NewTunnel(ctx context.Context, provider string, rules []config.UnvalidatedI
 	})
 
 	// Asked with the tunnel's token, when there's one: that tunnel, as it was, its ingress this one.
-	request, _ := http.NewRequestWithContext(ctx, http.MethodPost, tunnel.provider.String(), bytes.NewReader(ingressJSON))
+	request, err := http.NewRequestWithContext(ctx, http.MethodPost, tunnel.provider.String(), bytes.NewReader(ingressJSON))
+	if err != nil {
+		return nil, err
+	}
 	if token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
@@ -212,7 +215,10 @@ func (t *Tunnel) Client() *http.Client { return t.client }
 
 // Delete deletes the tunnel, by its token, with the headers its answer carried; its edge closes its connections.
 func (t *Tunnel) Delete(ctx context.Context) error {
-	request, _ := http.NewRequestWithContext(ctx, http.MethodDelete, t.provider.String(), nil)
+	request, err := http.NewRequestWithContext(ctx, http.MethodDelete, t.provider.String(), nil)
+	if err != nil {
+		return err
+	}
 	request.Header = t.headers
 	response, err := t.client.Do(request)
 	if err != nil {

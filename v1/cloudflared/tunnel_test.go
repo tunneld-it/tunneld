@@ -52,3 +52,10 @@ func TestAnswer(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A provider that makes no request URL is an error, not a panic.
+func TestNewTunnelRefusesAProviderItCannotAsk(t *testing.T) {
+	if _, err := NewTunnel(context.Background(), "http://127.0.0.1:9", nil, "tunneld/test", ""); err == nil {
+		t.Fatal("NewTunnel(an endpoint URL) = nil error, want the request's")
+	}
+}
