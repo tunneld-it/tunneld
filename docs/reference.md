@@ -1613,7 +1613,7 @@ after construction still lands.
 | `TUNNELD_HOOKS_DIR` | *(no flag)* | The directory whose executables answer a microVM's lifecycle hooks: see [A microVM's hooks](./hooks.md#lifecycle-hooks). Unset, `/etc/tunneld/hooks.d`. |
 | `TUNNELD_HOOKS_PATHS` | *(no flag)* | Lifecycle paths served beside the providers' own, comma-separated. |
 | `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | *(no flag)* | How long a lifecycle hook may take, from 1 s up to its ceiling: see [Time](./hooks.md#time). |
-| `TUNNELD_PROVIDER` | *(no flag)* | The provider to create against: a host, or an endpoint URL with its scheme. A development and override knob. Default `tunneld.to`. |
+| `TUNNELD_PROVIDER` | *(no flag)* | The provider to create against: a host, asked over https, or over http when it is `localhost`. A development and override knob. Default `tunneld.to`. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_MULTIVIEW` | `--multiview` | Whether to serve the multiview panel. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_QR` | `--qr` | Whether to print the address as a QR code on stderr. Any value `strconv.ParseBool` accepts. |

@@ -210,8 +210,9 @@ const (
 	// argument, which is parsed for no separator at all.
 	OriginsEnv = "TUNNELD_ORIGINS"
 
-	// ProviderEnv names the provider to create against: a host, or an endpoint
-	// URL with its scheme. A development and override knob, not a flag.
+	// ProviderEnv names the provider to create against: a host, asked over
+	// https, or over http when it is localhost. A development and override
+	// knob, not a flag.
 	// Unset, the provider is DefaultProvider.
 	ProviderEnv = "TUNNELD_PROVIDER"
 
