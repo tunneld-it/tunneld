@@ -1181,4 +1181,4 @@ package comment by a blank line:
 // Copyright (C) 2006 TunnelD Ltd
 ```
 
-Generated files and u-root's commands (`zz_*`) keep their own notices.
+Generated files keep their own notices.
