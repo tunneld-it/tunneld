@@ -87,12 +87,17 @@ func (o *output) addMark(m mark) {
 
 // typed records a command line typed at offset at, and answers its cursor.
 // Before the shell has marked a prompt there is nothing to follow it by, and
-// nothing is recorded.
-func (o *output) typed(at int64) string {
+// nothing is recorded, unless marks says the program was started marking its
+// commands: the shell reads the line once it is ready, and the marks it then
+// prints follow this one.
+func (o *output) typed(at int64, marks bool) string {
 	o.mu.Lock()
 	defer o.mu.Unlock()
 	cursor := o.cursor(at)
-	if o.prompted {
+	if marks {
+		o.marking = true
+	}
+	if o.prompted || o.marking {
 		o.addMark(mark{kind: 'T', at: at, typed: cursor})
 	}
 	return cursor
@@ -103,7 +108,7 @@ func (o *output) typed(at int64) string {
 func (o *output) command(cursor string) (Command, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.prompted {
+	if !o.prompted && !o.marking {
 		return Command{}, false
 	}
 	for i := len(o.marks) - 1; i >= 0; i-- {
@@ -127,11 +132,11 @@ func (o *output) command(cursor string) (Command, bool) {
 // command started (C), or a line typed by Run, with no end (D) after it. A
 // prompt (A) ends nothing: the shell prints it right after a D, and it can be
 // handed over after the next line is typed. Never, for a shell that has not
-// marked a prompt.
+// marked a prompt and was not started marking its commands.
 func (o *output) running() (Command, bool) {
 	o.mu.Lock()
 	defer o.mu.Unlock()
-	if !o.prompted {
+	if !o.prompted && !o.marking {
 		return Command{}, false
 	}
 	for i := len(o.marks) - 1; i >= 0; i-- {

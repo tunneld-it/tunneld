@@ -162,8 +162,10 @@ type TargetImpl struct {
 	runs int
 
 	// rc is where a shell's marks (integrated) are written, made on the first
-	// run and removed by Close.
-	rc string
+	// run and removed by Close; marks is whether the current run's program
+	// marks its commands, under mu.
+	rc    string
+	marks bool
 
 	// mu guards the running process and its terminal, which exist only
 	// between an attach starting and either end of it finishing. Close can
@@ -271,7 +273,17 @@ func (a *TargetImpl) marked(env []string) ([]string, []string) {
 			a.rc = d
 		}
 	}
-	return integrated(a.rc, a.path, a.args, env)
+	args, env, marks := integrated(a.rc, a.path, a.args, env)
+	a.marks = marks
+	return args, env
+}
+
+// Marks implements attach.Marker: whether the program running now was
+// started marking its commands. Over pipes it never is.
+func (a *TargetImpl) Marks() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.marks && !a.pipes
 }
 
 // endGrace is how long End gives a program to leave on SIGTERM before it is

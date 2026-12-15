@@ -56,16 +56,19 @@ func TestIntegrated(t *testing.T) {
 	} {
 		t.Run(filepath.Base(name), func(t *testing.T) {
 			dir := t.TempDir()
-			args, got := integrated(dir, name, nil, env)
+			args, got, marks := integrated(dir, name, nil, env)
 			check(t, dir, args, got)
+			if want := filepath.Base(name) != "htop"; marks != want {
+				t.Errorf("%s marks = %v, want %v", name, marks, want)
+			}
 		})
 	}
 
-	if args, got := integrated(t.TempDir(), "/bin/bash", []string{"-l"}, env); !slices.Equal(args, []string{"-l"}) || !slices.Equal(got, env) {
-		t.Errorf("bash -l = %q, %q; want it as it is", args, got)
+	if args, got, marks := integrated(t.TempDir(), "/bin/bash", []string{"-l"}, env); !slices.Equal(args, []string{"-l"}) || !slices.Equal(got, env) || marks {
+		t.Errorf("bash -l = %q, %q, marks %v; want it as it is, unmarked", args, got, marks)
 	}
-	if args, _ := integrated("", "/bin/bash", nil, env); len(args) != 0 {
-		t.Errorf("bash with nowhere to write = %q, want it as it is", args)
+	if args, _, marks := integrated("", "/bin/bash", nil, env); len(args) != 0 || marks {
+		t.Errorf("bash with nowhere to write = %q, marks %v; want it as it is, unmarked", args, marks)
 	}
 }
 
@@ -95,7 +98,7 @@ func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
 				}
 			}
 			env := append(envutil.TerminalEnviron(), "HOME="+home, "ENV="+filepath.Join(home, ".shrc"))
-			args, env := integrated(t.TempDir(), path, nil, env)
+			args, env, _ := integrated(t.TempDir(), path, nil, env)
 			if _, ok := lookup(env, unsetEnv); !ok {
 				t.Skipf("%s is not integrated here", path)
 			}

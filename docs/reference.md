@@ -281,7 +281,9 @@ status. A terminal draws none of these. So a `terminal_exec` with a
 `command` is answered with `command_cursor` (where the line went in),
 `running`, and, once it has ended, `exit_code`. Its wait lasts until the
 command ends or `timeout_ms` passes, so the default 500 ms idle doesn't apply
-unless `idle_ms` is given. `terminal_read` and `terminal_wait` with
+unless `idle_ms` is given. That holds for the first line too, typed while the
+shell is still reading its startup files: the shell runs it once its first
+prompt is up, and the answer is that command's. `terminal_read` and `terminal_wait` with
 `cursor: <command_cursor>` read that command's output from the start and
 answer the same three fields, and `terminal_wait` ends when the command does.
 A `command` sent while a command is running is refused, since it would be

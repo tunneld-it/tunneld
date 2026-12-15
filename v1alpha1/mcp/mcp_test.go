@@ -515,6 +515,52 @@ func TestShellsMarkTheirCommands(t *testing.T) {
 	}
 }
 
+// TestALineTypedBeforeThePromptIsACommand pins the first command line typed
+// into a shell that has not drawn its first prompt yet, its startup files
+// still reading: the shell reads the line once it is ready and runs it, and
+// terminal_exec answers it as a command, waiting for it to end and saying how.
+func TestALineTypedBeforeThePromptIsACommand(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no shells to mark")
+	}
+	home := t.TempDir()
+	for name, body := range map[string]string{".bashrc": "sleep 1\n", ".zshrc": "sleep 1\n", ".shrc": "sleep 1\n"} {
+		if err := os.WriteFile(filepath.Join(home, name), []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("ZDOTDIR", "")
+	t.Setenv("ENV", filepath.Join(home, ".shrc"))
+	for _, name := range []string{"bash", "zsh", "dash", "sh"} {
+		path, err := exec.LookPath(name)
+		if err != nil {
+			continue
+		}
+		t.Run(name, func(t *testing.T) {
+			list := origins.New(origins.WithOrigins(tooltest.Origins(t, "exec://"+path).All()...))
+			attached, err := attach.New(attach.WithTargets(shell.New())).Attach(t.Context(), list, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatalf("Attach: %v", err)
+			}
+			defer func() { _ = attached.Close() }()
+			cs := connect(t, New(WithOrigins(list), WithAttached(attached)))
+			res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "terminal_exec", Arguments: map[string]any{
+				"url": "https://0tabc.tunneld.domain/", "command": "sh -c 'exit 7'", "timeout_ms": 10000,
+			}})
+			if err != nil || res.IsError {
+				t.Fatalf("terminal_exec = %+v, %v", res, err)
+			}
+			raw, _ := json.Marshal(res.StructuredContent)
+			var got map[string]any
+			_ = json.Unmarshal(raw, &got)
+			if got["exit_code"] != float64(7) || got["running"] != false || got["command_cursor"] == nil {
+				t.Errorf("sh -c 'exit 7' typed before the prompt = %v, want exit_code 7, not running, a command_cursor", got)
+			}
+		})
+	}
+}
+
 // TestOriginToolsWithoutAToken pins who reaches origin_add and origin_remove
 // without a token: a client on the server's own connection, as stdio is, and
 // one through the HTTP handler with no token, as a call over the tunnel with
