@@ -204,13 +204,11 @@ else is the origins', passed through exactly as it was sent.
 | ---- | ---- | ------- |
 | `GET /_tunneld/ping` | none | `200 pong`: the edge, the tunnel and tunneld are all up, whatever state the origins are in |
 | `GET /_tunneld/.env` | token | the run's cache file as last saved — `TUNNELD_TOKEN` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
-| `POST /_tunneld/mcp` | token, or a token for it from the [owner](#the-owner) or, on an SSO tunnel, a listed person | an [MCP](https://modelcontextprotocol.io) server for agents: see [Agents](#agents) |
+| `POST /_tunneld/mcp` | token, or a token for it from anyone signed in at the provider on an unprotected tunnel or, on an SSO tunnel, a listed person | an [MCP](https://modelcontextprotocol.io) server for agents: see [Agents](#agents) |
 | `GET /_tunneld/client.json` | none | the tunnel's own OAuth client, a [Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/): see [Single Sign-On](#single-sign-on) |
 | `GET /_tunneld/callback` | none | where the provider sends a browser back after it signs in |
-| `POST /_tunneld/token` | none (a subject token in the body) | the owner's [tunnel token](#tunnel-tokens), traded for the provider's subject token ([RFC 8693](https://www.rfc-editor.org/rfc/rfc8693)) |
 
-Everything but `ping`, the login pages, the sign-in's two routes and the
-token exchange needs
+Everything but `ping`, the login pages and the sign-in's two routes needs
 `Authorization: token <secret>`, the running tunnel's secret base64-encoded —
 the encoding the spec's own JSON gives it, so whoever holds the spec holds the
 token. On a tunnel set to [Single Sign-On](#single-sign-on), a listed
@@ -245,9 +243,8 @@ is out of reach, so the gate answers it with tunneld's. A run with
 metadata, with `https://<host>/_tunneld/mcp` as the `resource`. It names
 tunneld's own server, so tunneld answers it and the origin is never asked.
 It exists only where a token can open the MCP server: a tunnel set to
-[Single Sign-On](#single-sign-on), one whose create request named an
-[owner](#the-owner), or one with neither an owner nor any protection. That
-last one takes a token from anyone signed in at the provider, whoever they
+[Single Sign-On](#single-sign-on), or one with no protection. That last
+one takes a token from anyone signed in at the provider, whoever they
 are: its terminals are open in a browser to anyone with the hostname
 already. Such a token acts only on a terminal whose address its holder was
 given; `terminal_sessions`, which would list what the tunnel serves, refuses
@@ -271,8 +268,8 @@ streamable HTTP at `/_tunneld/mcp`. It is for whoever holds the tunnel's
 secret, like everything else under `/_tunneld/`: a password on the tunnel
 does not open it, and the secret opens it whether or not there is a
 password. An access token issued for `https://<host>/_tunneld/mcp` opens it
-too, from the tunnel's [owner](#the-owner) on any tunnel, or from a listed
-person on one set to [Single Sign-On](#single-sign-on). Whether a token is
+too, from anyone signed in at the provider on a tunnel with no protection,
+or from a listed person on one set to [Single Sign-On](#single-sign-on). Whether a token is
 issued for the MCP server at all is the provider's to decide.
 
 A provider's own MCP server may relay calls here, and then its tool
@@ -289,19 +286,6 @@ With a token, the client finds the provider on its own from the `401`:
 ```sh
 claude mcp add --transport http tunneld https://<host>/_tunneld/mcp
 ```
-
-#### The owner
-
-A create answer may name the tunnel's owner: `X-Tunneld-Owner: github:<id>`,
-in the form a provider token's `sub` takes: the account whose credential
-created the tunnel, nobody for an anonymous create request. The credential goes only to
-the default provider, tunneld.to.
-tunneld takes whatever the latest create answered: the owner counts as listed
-for the MCP server on any tunnel, and as listed on a tunnel set to Single
-Sign-On. A password tunnel still asks its owner for the password at the
-gate. The run writes the owner into the cache file as `TUNNELD_OWNER`, for
-whoever opens it, and drops the line when a create request names nobody; the line is
-never read back, and setting `TUNNELD_OWNER` yourself does nothing.
 
 It offers these tools so far:
 
@@ -1532,9 +1516,7 @@ TUNNELD_WWW_AUTHENTICATE='Bearer realm="<host>", sub="github:1234567 github:7654
 at most 100. A provider's status page can write it for you. `sub` is never sent
 to a visitor; the public form is
 `Bearer realm="<host>", resource_metadata="https://<host>/.well-known/oauth-protected-resource", scope="openid profile offline_access tunnel:http"`.
-`Basic` and `Bearer` may be set together: either lets a visitor in. The
-tunnel's [owner](#the-owner), when its create request named one, counts as listed
-without being in `sub`.
+`Basic` and `Bearer` may be set together: either lets a visitor in.
 
 What a visitor gets:
 
@@ -1576,49 +1558,10 @@ What a visitor gets:
 judge and never reaches the app. Sign in in a browser first; with the cookie,
 the app's own `Bearer` passes untouched.
 
-### Tunnel tokens
-
-The tunnel's [owner](#the-owner) can have the tunnel mint a long-lived token
-for scripts and CI jobs, from a provider's status page. It works on any protected tunnel, Password, Single Sign-On or both:
-
-```sh
-curl -H "Authorization: Bearer $TOKEN" https://<host>/
-```
-
-- **Creating.** The owner's browser asks the provider for a 60-second subject
-  token, then sends it to `POST /_tunneld/token` as a form:
-  `grant_type=urn:ietf:params:oauth:grant-type:token-exchange`,
-  `subject_token`, `subject_token_type=urn:ietf:params:oauth:token-type:access_token`
-  and `expires_in`, one of `604800`, `2592000`, `5184000`, `7776000` (7, 30,
-  60, 90 days) or `0` for none. A tunnel token reaches the app alone: its
-  [scope](#scopes) is `tunnel:http`, and a `scope` asking for anything else
-  is `invalid_scope`. tunneld checks the subject token against the
-  provider's published keys: issued by the provider, to the provider itself
-  (`client_id`), with scope `tunnel:token` (which no OAuth client can ask
-  for), for this hostname, naming the owner. The answer is RFC 8693's:
-  `access_token`, `issued_token_type`, `token_type: Bearer`,
-  `scope: tunnel:http` and, unless there is none, `expires_in`. A refusal is `400` with an RFC 6749 error; a tunnel
-  with no secret yet a `503` with `Retry-After: 2`; the provider unreachable
-  a `503` with `Retry-After: 30`. CORS answers the provider's origin only.
-  Nothing is stored, here or at the provider.
-- **The token** is a JWT (`EdDSA`, `typ` `at+jwt`): `iss` and `aud`
-  `https://<host>`, `sub` the owner, `client_id` the tunnel's own, `scope`,
-  `iat`, `exp` unless it has no expiry, and a random `jti`. It is signed with an
-  Ed25519 key derived from the tunnel's secret (HKDF-SHA256, info
-  `tunneld token key`).
-- **At the gate**, a Bearer token whose `iss` is the tunnel itself is checked
-  with that key: unexpired, for the owner the create request named. A good one reaches
-  what its [scopes](#scopes) reach, without `Authorization` (on Single
-  Sign-On, with `X-Tunneld-Sub` naming the owner); a bad one is a `401`;
-  before the run has a secret, a `503` with `Retry-After: 2`.
-- **Revoking.** There is no list and no per-token revoke: a new secret
-  (a provider's reset) changes the key, which ends every token the
-  tunnel ever created, and every sign-in.
-
 ### Scopes
 
-A token, the provider's or a [tunnel token](#tunnel-tokens), reaches an
-origin only holding the scope of the origin's scheme:
+A token from the provider reaches an origin only holding the scope of the
+origin's scheme:
 
 | Scope | Reaches |
 |---|---|
@@ -1669,7 +1612,6 @@ after construction still lands.
 | `TUNNELD_KILL` | `-k`, `--kill` | Whether to stop the runs registered on this machine and exit. Any value `strconv.ParseBool` accepts. Not on Windows. |
 | `TUNNELD_PREFLIGHT` | `--preflight` | Whether to check the network and exit instead of running. Any value `strconv.ParseBool` accepts. |
 | `HTTP_ORIGIN` | *(no flag)* | Written, never read: set for the programs a run starts to the tunnel's origin, `https://<hostname>`; see [Programs](#programs). |
-| `TUNNELD_OWNER` | *(no flag)* | Written, never read: the tunnel's owner as its latest create named it; see [The owner](#the-owner). Absent when the create request named nobody. |
 | `TUNNELD_WWW_AUTHENTICATE` | *(no flag)* | Password protection or Single Sign-On; see [Protection](#protection). Environment only: a command line is readable by every user on the machine. Set and empty means public, deliberately. Unset once read, and left out of the environment of every program the run starts, so none inherits it. |
 
 Binding is [spf13/viper](https://github.com/spf13/viper), one instance per

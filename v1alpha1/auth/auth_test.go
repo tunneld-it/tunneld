@@ -144,12 +144,6 @@ func (o *oidcOf) VerifyID(_ context.Context, token, clientID, nonce string) (oid
 	return oidc.IDClaims{Subject: o.sub, PreferredUsername: o.username}, nil
 }
 
-// owned is a with owner as the tunnel's owner, as its create request named it.
-func owned(a *AuthImpl, owner string) *AuthImpl {
-	WithOwner(func() string { return owner })(a)
-	return a
-}
-
 // pwAuth is an auth set to the password value that asks o.
 func pwAuth(t *testing.T, o *oidcOf) *AuthImpl {
 	t.Helper()
@@ -214,7 +208,6 @@ func TestUnauthorized(t *testing.T) {
 		"a bearer at mcp, sso":  {ssoAuth(t, fakeOidc()), "/_tunneld/mcp", "bearer x", mcp + `, error="invalid_token"`},
 		"a bearer at mcp":       {protected(t), "/_tunneld/mcp", "bearer x", root + `, error="invalid_token"`},
 		"a bearer at mcp, open": {New(), "/_tunneld/mcp", "bearer x", mcp + `, error="invalid_token"`},
-		"the mcp server, owned": {owned(New(), "github:9"), "/_tunneld/mcp", "", mcp},
 		"a token, not bearer":   {New(), "/_tunneld/.env", "token x", root},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -270,8 +263,7 @@ func TestProtectedResource(t *testing.T) {
 		})
 	}
 	// The MCP server's metadata only where a token can open it: on a tunnel
-	// set to Single Sign-On, one the create request named an owner for, or one with
-	// neither an owner nor any protection. Anywhere else a client would sign
+	// set to Single Sign-On, or one with no protection. Anywhere else a client would sign
 	// in for a token the tunnel then refuses.
 	req := httptest.NewRequest("GET", MCPMetadataPath, nil)
 	req.Host = "h.example"
@@ -286,23 +278,15 @@ func TestProtectedResource(t *testing.T) {
 	if got := mcp["scopes_supported"]; !reflect.DeepEqual(got, []any{"openid", "profile", "offline_access", "tunnel:exec", "tunnel:origins"}) {
 		t.Errorf("MCP scopes_supported = %v, want tunnel:exec and tunnel:origins beside the sign-in's", got)
 	}
-	// Or wherever the create request named an owner, whose token opens it on any tunnel.
 	rec = httptest.NewRecorder()
-	owned(protected(t), "github:9").ResourceMetadata(rec, req)
+	New().ResourceMetadata(rec, req)
 	if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"resource":"https://h.example/_tunneld/mcp"`) {
-		t.Errorf("an owned tunnel's MCP metadata = %d %q, want the MCP server's", rec.Code, rec.Body)
-	}
-	for name, a := range map[string]*AuthImpl{"public": New(), "owned by nobody": owned(New(), "")} {
-		rec := httptest.NewRecorder()
-		a.ResourceMetadata(rec, req)
-		if rec.Code != 200 || !strings.Contains(rec.Body.String(), `"resource":"https://h.example/_tunneld/mcp"`) {
-			t.Errorf("%s: MCP metadata = %d %q, want the MCP server's", name, rec.Code, rec.Body)
-		}
+		t.Errorf("public: MCP metadata = %d %q, want the MCP server's", rec.Code, rec.Body)
 	}
 	rec = httptest.NewRecorder()
 	protected(t).ResourceMetadata(rec, req)
 	if rec.Code != 404 || rec.Body.Len() != 0 {
-		t.Errorf("password, no owner: MCP metadata = %d %q, want a bare 404", rec.Code, rec.Body)
+		t.Errorf("password: MCP metadata = %d %q, want a bare 404", rec.Code, rec.Body)
 	}
 	if _, ok := New().Handlers("/_tunneld/")["/_tunneld/.well-known/oauth-protected-resource"]; ok {
 		t.Error("the metadata is under the control path too; want it at the root alone")
@@ -782,24 +766,19 @@ func TestBearer(t *testing.T) {
 		err      error
 	}{
 		// Unowned and public: anyone the provider vouches for.
-		"public":           {New(WithOidc(fakeOidc())), "Bearer listed", site, "github:1", true, nil},
-		"public, anyone":   {New(WithOidc(fakeOidc())), "Bearer unlisted", site, "github:9", true, nil},
-		"public, bad":      {New(WithOidc(fakeOidc())), "Bearer g00d", site, "", false, ErrInvalidToken},
-		"basic only":       {protected(t), "Bearer listed", site, "", false, nil},
-		"no credential":    {ssoAuth(t, fakeOidc()), "", site, "", false, nil},
-		"the secret":       {ssoAuth(t, fakeOidc()), "token czNjcjN0", site, "", false, nil},
-		"listed":           {ssoAuth(t, fakeOidc()), "Bearer listed", site, "github:1", true, nil},
-		"scheme lowercase": {ssoAuth(t, fakeOidc()), "bearer listed", site, "github:1", true, nil},
-		"not listed":       {ssoAuth(t, fakeOidc()), "Bearer unlisted", site, "github:9", false, ErrNotListed},
-		"another resource": {ssoAuth(t, fakeOidc()), "Bearer listed", site + "/_tunneld/mcp", "", false, ErrInvalidToken},
-		"not a token":      {ssoAuth(t, fakeOidc()), "Bearer g00d", site, "", false, ErrInvalidToken},
-		"the issuer down":  {ssoAuth(t, down), "Bearer listed", site, "", false, ErrUnavailable},
-		// The owner the create request named counts as listed, on any tunnel.
-		"the owner, public":   {owned(New(WithOidc(fakeOidc())), "github:9"), "Bearer unlisted", site, "github:9", true, nil},
-		"the owner, password": {owned(pwAuth(t, fakeOidc()), "github:2"), "Bearer also", site + "/_tunneld/mcp", "github:2", true, nil},
-		"the owner, sso":      {owned(ssoAuth(t, fakeOidc()), "github:9"), "Bearer unlisted", site, "github:9", true, nil},
-		"not the owner":       {owned(New(WithOidc(fakeOidc())), "github:9"), "Bearer listed", site, "github:1", false, ErrNotListed},
-		"owned by nobody":     {owned(New(WithOidc(fakeOidc())), ""), "Bearer unlisted", site, "github:9", true, nil},
+		"public":            {New(WithOidc(fakeOidc())), "Bearer listed", site, "github:1", true, nil},
+		"public, anyone":    {New(WithOidc(fakeOidc())), "Bearer unlisted", site, "github:9", true, nil},
+		"public, bad":       {New(WithOidc(fakeOidc())), "Bearer g00d", site, "", false, ErrInvalidToken},
+		"basic only":        {protected(t), "Bearer listed", site, "", false, nil},
+		"no credential":     {ssoAuth(t, fakeOidc()), "", site, "", false, nil},
+		"the secret":        {ssoAuth(t, fakeOidc()), "token czNjcjN0", site, "", false, nil},
+		"listed":            {ssoAuth(t, fakeOidc()), "Bearer listed", site, "github:1", true, nil},
+		"scheme lowercase":  {ssoAuth(t, fakeOidc()), "bearer listed", site, "github:1", true, nil},
+		"not listed":        {ssoAuth(t, fakeOidc()), "Bearer unlisted", site, "github:9", false, ErrNotListed},
+		"another resource":  {ssoAuth(t, fakeOidc()), "Bearer listed", site + "/_tunneld/mcp", "", false, ErrInvalidToken},
+		"not a token":       {ssoAuth(t, fakeOidc()), "Bearer g00d", site, "", false, ErrInvalidToken},
+		"the issuer down":   {ssoAuth(t, down), "Bearer listed", site, "", false, ErrUnavailable},
+		"a password tunnel": {pwAuth(t, fakeOidc()), "Bearer also", site + "/_tunneld/mcp", "", false, nil},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got, ok, err := ask(tc.a, tc.auth, tc.resource)
@@ -815,8 +794,6 @@ func TestBearer(t *testing.T) {
 			unowned bool
 		}{
 			"unowned, public": {New(WithOidc(fakeOidc())), "Bearer unlisted", true},
-			"owned by nobody": {owned(New(WithOidc(fakeOidc())), ""), "Bearer unlisted", true},
-			"the owner":       {owned(New(WithOidc(fakeOidc())), "github:9"), "Bearer unlisted", false},
 			"listed":          {ssoAuth(t, fakeOidc()), "Bearer listed", false},
 		} {
 			got, ok, err := ask(tc.a, tc.auth, site)
@@ -826,7 +803,7 @@ func TestBearer(t *testing.T) {
 		}
 	})
 	t.Run("an exchanged token says its client, scopes, who acts and its sign-in", func(t *testing.T) {
-		got, ok, err := ask(owned(pwAuth(t, fakeOidc()), "github:2"), "Bearer exchanged", site+"/_tunneld/mcp")
+		got, ok, err := ask(New(WithOidc(fakeOidc())), "Bearer exchanged", site+"/_tunneld/mcp")
 		want := Access{Sub: "github:2", ClientID: fakeIssuer, Scopes: []string{"tunnel:attach", "tunnel:exec"}, Actor: "https://claude.ai/client.json", Grant: "grant-1"}
 		if !ok || err != nil || got.Sub != want.Sub || got.ClientID != want.ClientID || got.Actor != want.Actor || got.Grant != want.Grant || !slices.Equal(got.Scopes, want.Scopes) {
 			t.Errorf("Bearer = %+v, %v, %v; want %+v", got, ok, err, want)
@@ -949,23 +926,6 @@ func TestBearerGate(t *testing.T) {
 		rec := serve(b.Handler(origin()), req(""))
 		if got := rec.Header().Get("WWW-Authenticate"); got != `Basic realm="h.tunneld.domain", charset="UTF-8", `+public {
 			t.Errorf("WWW-Authenticate = %q", got)
-		}
-	})
-	t.Run("the owner passes as if listed, token or cookie", func(t *testing.T) {
-		g := owned(ssoAuth(t, fakeOidc()), "github:9").Handler(origin())
-		if rec := serve(g, req("Bearer unlisted")); rec.Code != 200 || rec.Header().Get("X-Sub") != "github:9" {
-			t.Errorf("the owner's token: %d, sub %q; want 200 github:9", rec.Code, rec.Header().Get("X-Sub"))
-		}
-		r := req("")
-		r.AddCookie(&http.Cookie{Name: CookieName, Value: mintCookie(cookieKey([]byte("s3cr3t")), "bearer", "github:9", ssoValue, a.now())})
-		if rec := serve(g, r); rec.Code != 200 || rec.Header().Get("X-Sub") != "github:9" {
-			t.Errorf("the owner's cookie: %d, sub %q; want 200 github:9", rec.Code, rec.Header().Get("X-Sub"))
-		}
-	})
-	t.Run("a password tunnel's owner still needs the password", func(t *testing.T) {
-		g := owned(pwAuth(t, fakeOidc()), "github:9").Handler(origin())
-		if rec := serve(g, req("Bearer unlisted")); rec.Code != 401 {
-			t.Errorf("the owner's token at a password tunnel's gate = %d, want 401", rec.Code)
 		}
 	})
 	t.Run("a cookie keeps an origin's own Bearer", func(t *testing.T) {

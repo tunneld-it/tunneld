@@ -281,34 +281,6 @@ func TestSecret(t *testing.T) {
 	}
 }
 
-// TestOwner pins the tunnel's owner: what the latest save was given, which
-// the run takes from the create request's answer. The file says it as TUNNELD_OWNER,
-// for whoever opens it, and drops the line when a save names nobody: the
-// owner is whatever the provider last said, nothing kept from before.
-func TestOwner(t *testing.T) {
-	c, o, path := fixed(t, "http://localhost:3000")
-	if c.Owner() != "" {
-		t.Errorf("Owner() before a save = %q, want none", c.Owner())
-	}
-	line := v1.OwnerEnv + "='github:7'"
-	c.Save(cache.WithOrigins(o), cache.WithSpec(envelope), cache.WithOwner("github:7"), cache.WithLog(discard()))
-	body, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if c.Owner() != "github:7" || !strings.Contains(string(body), line+"\n") || !strings.Contains(c.String(), line+"\n") {
-		t.Errorf("Owner() = %q, file:\n%s\nwant github:7 and %s", c.Owner(), body, line)
-	}
-	c.Save(cache.WithOwner(""))
-	body, err = os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read: %v", err)
-	}
-	if c.Owner() != "" || strings.Contains(string(body), v1.OwnerEnv) {
-		t.Errorf("after a save naming nobody, Owner() = %q, file:\n%s\nwant none, and no %s line", c.Owner(), body, v1.OwnerEnv)
-	}
-}
-
 // TestKey pins that Key is the key of the run the cache is for: nothing
 // before it has been given origins, then theirs, following the last call
 // that named some.

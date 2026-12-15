@@ -1919,19 +1919,13 @@ func TestAuth(t *testing.T) {
 		t.Errorf("OPTIONS with no Access-Control-Request-Method = %d, want 401", bare.StatusCode)
 	}
 	if ping := preflight("https://tunneld.to", "/_tunneld/ping"); ping.Header.Get("Access-Control-Allow-Origin") != "" {
-		t.Error("CORS answered on a path other than .env and token")
+		t.Error("CORS answered on a path other than .env")
 	}
-	if tok := preflight("https://tunneld.to", "/_tunneld/token"); tok.StatusCode != 204 ||
-		tok.Header.Get("Access-Control-Allow-Origin") != "https://tunneld.to" ||
-		!strings.Contains(tok.Header.Get("Access-Control-Allow-Methods"), "POST") {
-		t.Errorf("preflight for token: %d %v", tok.StatusCode, tok.Header)
+	if tok := preflight("https://tunneld.to", "/_tunneld/token"); tok.Header.Get("Access-Control-Allow-Origin") != "" {
+		t.Error("CORS answered for /_tunneld/token, which nothing serves")
 	}
-	if tok := preflight("https://evil.example", "/_tunneld/token"); tok.Header.Get("Access-Control-Allow-Origin") != "" {
-		t.Error("token answered CORS for another origin")
-	}
-	// Public: the exchange's own checks answer, never the guard's 401.
-	if resp, _ := ask(t, "POST", base+"/_tunneld/token", ""); resp.StatusCode == 401 {
-		t.Error("the guard stood in front of /_tunneld/token")
+	if resp, _ := ask(t, "POST", base+"/_tunneld/token", ""); resp.StatusCode != 401 {
+		t.Errorf("POST /_tunneld/token = %d, want the guard's 401: it is not a public path", resp.StatusCode)
 	}
 	// Every answer to a PATCH from the provider's origin, a 401 included.
 	req, _ := http.NewRequest("PATCH", env, nil)

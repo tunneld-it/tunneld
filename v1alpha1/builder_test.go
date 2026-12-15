@@ -505,7 +505,6 @@ type fakeCache struct {
 	tracking map[string]string
 	secret   []byte
 	key      string
-	owner    string
 	onSave   func()
 	order    *[]string
 	// specs is what Spec hands out, nil for a cache that never has a new
@@ -627,7 +626,6 @@ func (f *fakeCache) Load(...cache.Option) string { return f.cached }
 // Secret is the secret the fake was saved with, and Key the key of the
 // origins it was saved under.
 func (f *fakeCache) Secret() []byte         { return f.secret }
-func (f *fakeCache) Owner() string          { return f.owner }
 func (f *fakeCache) Get(name string) string { return f.tracking[name] }
 func (f *fakeCache) Key() string            { return f.key }
 
@@ -657,7 +655,7 @@ func (f *fakeCache) Save(opts ...cache.Option) {
 			f.spec = m[1]
 		}
 	}
-	f.saved, f.tracking, f.secret, f.key, f.owner = true, c.Tracking(), c.Secret(), c.Key(), c.Owner()
+	f.saved, f.tracking, f.secret, f.key = true, c.Tracking(), c.Secret(), c.Key()
 	if f.specs != nil && echoed {
 		select {
 		case <-f.specs:
@@ -4507,25 +4505,6 @@ func TestTheDefaultAuthNamesTheProvider(t *testing.T) {
 				t.Errorf("metadata = %s, want %s", rec.Body.String(), tc.want)
 			}
 		})
-	}
-}
-
-// TestTheDefaultAuthReadsTheOwner pins the default auth's owner: the one the
-// run's cache last saved, read when asked, so a new tunnel's owner is the one
-// that counts. Seen through the MCP server's metadata, which only a tunnel a
-// token can open publishes: behind a password, one with an owner.
-func TestTheDefaultAuthReadsTheOwner(t *testing.T) {
-	for owner, want := range map[string]int{"github:7": 200, "": 404} {
-		b := New()
-		b.runCache = &fakeCache{owner: owner}
-		if err := b.auth.Set(`Basic pw="$pbkdf2-sha256$i=100000$dHVubmVsLnBpenphL3YwMg$SwD1pS+RqRBIgMZ4nJP7ZDAi5GjNdYnIu59/gU6LefI"`); err != nil {
-			t.Fatal(err)
-		}
-		rec := httptest.NewRecorder()
-		b.auth.ResourceMetadata(rec, httptest.NewRequest("GET", auth.MCPMetadataPath, nil))
-		if rec.Code != want {
-			t.Errorf("owner %q: MCP metadata = %d, want %d", owner, rec.Code, want)
-		}
 	}
 }
 

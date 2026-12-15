@@ -66,9 +66,7 @@ const ext = ".env"
 // the cache takes, the run's own saves among them: a new one while the run
 // waits is a new tunnel. Bearer is whether a request's Bearer credential is a
 // live, unused grant the cache issued on GET .env, for the router to let that
-// one PATCH through. Owner is who the create request said owns the running tunnel, as
-// the run last saved it, "" for nobody: whose token the auth admits to the
-// MCP server. Mutable is what the file said about a variable a PATCH may
+// one PATCH through. Mutable is what the file said about a variable a PATCH may
 // change, set says whether it said anything at all (an empty line is a
 // choice); SetMutable records what the builder settled, for the file. Get is
 // a tracking line as the run's file holds it (HOSTNAME, PID, PWD...), from
@@ -82,7 +80,6 @@ type Cache interface {
 	Key() string
 	Spec() <-chan string
 	Bearer(r *http.Request) (sub string, ok bool, err error)
-	Owner() string
 	Mutable(name string) (string, bool)
 	SetMutable(name, value string)
 	Get(name string) string
@@ -125,9 +122,7 @@ type CacheImpl struct {
 	// tunnel. Kept in memory only, never written: the file's spec already
 	// carries it, inside its envelope.
 	secret []byte
-	// owner is who the create request said owns the running tunnel, "" for nobody.
-	owner string
-	log   v1.Logger
+	log    v1.Logger
 	// auth answers a PATCH refused for its grant, so the 401 says what a
 	// client may do about it.
 	auth auth.Auth
@@ -271,12 +266,6 @@ func WithSecret(secret []byte) Option {
 	}
 }
 
-// WithOwner sets the running tunnel's owner, as its create request answered it: ""
-// for nobody, which drops the file's TUNNELD_OWNER line.
-func WithOwner(owner string) Option {
-	return func(c *CacheImpl) { c.owner = owner }
-}
-
 // WithMutable registers how name, one of MUTABLE_VARS other than the spec,
 // is checked and applied: validate is pure; apply commits and cannot fail
 // once validate has passed. A PATCH naming a variable with nothing
@@ -319,21 +308,12 @@ func (None) Secret() []byte                             { return nil }
 func (None) Key() string                                { return "" }
 func (None) Bearer(*http.Request) (string, bool, error) { return "", false, nil }
 func (None) Mutable(string) (string, bool)              { return "", false }
-func (None) Owner() string                              { return "" }
 func (None) SetMutable(string, string)                  {}
 func (None) Get(string) string                          { return "" }
 func (None) Path(v1.Origins) string                     { return "" }
 
 // Spec is never a new spec: a run with caching off keeps its tunnel.
 func (None) Spec() <-chan string { return nil }
-
-// Owner is who the create request said owns the running tunnel, as the run last saved
-// it; "" before then, and when the create request named nobody.
-func (c *CacheImpl) Owner() string {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	return c.owner
-}
 
 // Bearer reports whether r carries a live, unused grant as its Bearer
 // credential, in auth.Auth's Bearer's shape. It does not use it: the PATCH
@@ -872,10 +852,6 @@ func (c *CacheImpl) renderFor(served bool) string {
 		return ""
 	}
 	lines := []string{assign(tunnel.TokenEnv, c.spec)}
-	// Never read back: the owner is the latest create's answer, not the file's.
-	if c.owner != "" {
-		lines = append(lines, assign(v1.OwnerEnv, c.owner))
-	}
 
 	// Everything the run settled on, after the one line that does something.
 	// Sorted, so the same run twice writes the same file and a diff between

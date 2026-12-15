@@ -209,15 +209,6 @@ func (b *BuilderImpl) secret() []byte {
 	return b.runCache.Secret()
 }
 
-// owner is who the create request said owns the running tunnel, as the run last saved
-// it: "" before then, and when it named nobody.
-func (b *BuilderImpl) owner() string {
-	if b.runCache == nil {
-		return ""
-	}
-	return b.runCache.Owner()
-}
-
 // authorizationServer is the provider's issuer: its origin as a URL, with the
 // trailing slash its discovery and tokens name. What the default auth names as
 // the server a token for this tunnel comes from.
@@ -289,12 +280,12 @@ func New(opts ...Option) *BuilderImpl {
 	// the level.
 	log := logs.New()
 
-	// The builder first, so the default auth can read the run's secret and
-	// owner off it: which cache a run uses is only settled in Command.
+	// The builder first, so the default auth can read the run's secret off
+	// it: which cache a run uses is only settled in Command.
 	b := &BuilderImpl{log: log}
 	b = v1.Apply(b,
 		WithMultiview(v1.DefaultMultiview),
-		WithAuth(auth.New(auth.WithSecret(b.secret), auth.WithOwner(b.owner), auth.WithAuthorizationServer(b.authorizationServer), auth.WithLog(log.Logger()))),
+		WithAuth(auth.New(auth.WithSecret(b.secret), auth.WithAuthorizationServer(b.authorizationServer), auth.WithLog(log.Logger()))),
 		WithRun(run.New()),
 		WithTunnelFactory(func(ctx context.Context, spec string, opts ...tunnel.Option) Tunnel {
 			return tunnel.New(ctx, spec, opts...)

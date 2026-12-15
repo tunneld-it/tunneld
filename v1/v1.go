@@ -329,12 +329,6 @@ const (
 	// A PATCH to /_tunneld/.env can change it on a running tunnel.
 	WWWAuthenticateEnv = "TUNNELD_WWW_AUTHENTICATE"
 
-	// OwnerEnv is the line the cache file says the tunnel's owner on, as the
-	// latest create answered it (OwnerHeader), absent when it named nobody.
-	// Written by the run for whoever opens the file, never read: not from
-	// the file, not from the environment.
-	OwnerEnv = "TUNNELD_OWNER"
-
 	// SpecPathEnv is where the run's spec file is, in the environment of
 	// every program it starts: known before the tunnel is, so a program can
 	// read the file once the run has written it, for its hostname among the
@@ -366,13 +360,6 @@ const (
 	// GrantHeader carries a single-use grant to PATCH /_tunneld/.env, on every
 	// answer to GET /_tunneld/.env made with the tunnel secret.
 	GrantHeader = "X-Tunneld-Grant"
-
-	// OwnerHeader is who the provider says owns a tunnel, on its create request answer,
-	// in the form a provider access token's sub takes ("github:<id>"):
-	// absent when the create request named nobody. The owner's token opens the MCP
-	// server on any tunnel, and the owner counts as listed on one set to
-	// Single Sign-On.
-	OwnerHeader = "X-Tunneld-Owner"
 
 	// CommandName is the built command's default name, overridable with
 	// WithName so an embedding program can mount it under its own verb.
