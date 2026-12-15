@@ -79,6 +79,10 @@ const ControlPath = v1.ControlPath
 // unavailable is answering — waiting on it would hide it.
 const unreachableHeader = "X-Tunneld-Unreachable"
 
+// emptyHeader marks tunneld's own answer for a tunnel with no origins, "0":
+// a 503 on its own could be an origin's, or the unreachable one above.
+const emptyHeader = "X-Tunneld-Origins"
+
 // retryAfter is the Retry-After, in seconds, on that answer, and how soon its
 // page first asks again. About as long as a dev server takes to bind once it
 // is started, so somebody who starts it after the link went out is not left
@@ -508,6 +512,7 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	// answers; every other request is a 503 until one is added. 503 and not
 	// 404: the address is right and will serve, and the edge caches a 404.
 	var site http.Handler = http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set(emptyHeader, "0")
 		http.Error(w, "tunneld: nothing is exposed here yet", http.StatusServiceUnavailable)
 	})
 	if origins != nil {

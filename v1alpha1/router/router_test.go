@@ -172,8 +172,8 @@ func TestRouteNothingStillServes(t *testing.T) {
 				t.Fatalf("GET /: %v", err)
 			}
 			_ = res.Body.Close()
-			if res.StatusCode != http.StatusServiceUnavailable {
-				t.Errorf("GET / = %d, want 503", res.StatusCode)
+			if res.StatusCode != http.StatusServiceUnavailable || res.Header.Get(emptyHeader) != "0" {
+				t.Errorf("GET / = %d, %s %q; want 503, marked 0", res.StatusCode, emptyHeader, res.Header.Get(emptyHeader))
 			}
 		})
 	}
