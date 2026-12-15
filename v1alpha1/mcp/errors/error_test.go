@@ -65,6 +65,8 @@ func TestAnswers(t *testing.T) {
 		check("ErrExec", r, reply.Refusal, reply == types.Reply{Refusal: reply.Refusal}, e, want)
 		r, added, e := ErrOriginAdd(err)
 		check("ErrOriginAdd", r, added.Refusal, reflect.DeepEqual(added, types.Origin{Refusal: added.Refusal}), e, want)
+		r, listed, e := ErrOriginList(err)
+		check("ErrOriginList", r, listed.Refusal, listed.Origins == nil, e, want)
 		r, removed, e := ErrOriginRemove(err)
 		check("ErrOriginRemove", r, removed.Refusal, reflect.DeepEqual(removed, types.Origin{Refusal: removed.Refusal}), e, want)
 		r, read, e := ErrRead(err)

@@ -63,6 +63,14 @@ type Sessions struct {
 	Refusal  *refusals.Detail  `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
 }
 
+// Origins is what origin_list answers: the machine, and every origin of the
+// run as a session.
+type Origins struct {
+	Machine v1types.Machine   `json:"machine"`
+	Origins []v1types.Session `json:"origins"`
+	Refusal *refusals.Detail  `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
+}
+
 // Attributes is what a terminal_exec or terminal_wait span says of r: the
 // output's size, how the wait ended, and how the command, the program and a
 // refusal stood. Never the text.
@@ -100,6 +108,11 @@ func (s Screen) Attributes() []attribute.KeyValue {
 // Attributes is what a terminal_sessions span says of s: how many.
 func (s Sessions) Attributes() []attribute.KeyValue {
 	return append([]attribute.KeyValue{attribute.Int("tunneld.sessions.count", len(s.Sessions))}, refusal(s.Refusal)...)
+}
+
+// Attributes is what an origin_list span says of o: how many.
+func (o Origins) Attributes() []attribute.KeyValue {
+	return append([]attribute.KeyValue{attribute.Int("tunneld.origins.count", len(o.Origins))}, refusal(o.Refusal)...)
 }
 
 // Attributes is what an origin_add or origin_remove span says of o: the

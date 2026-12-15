@@ -42,6 +42,12 @@ func ErrOriginAdd(err error) (*sdk.CallToolResult, types.Origin, error) {
 	return r, types.Origin{Refusal: detail}, err
 }
 
+// ErrOriginList is err as origin_list's answer.
+func ErrOriginList(err error) (*sdk.CallToolResult, types.Origins, error) {
+	r, detail, err := answer(err)
+	return r, types.Origins{Refusal: detail}, err
+}
+
 // ErrOriginRemove is err as origin_remove's answer.
 func ErrOriginRemove(err error) (*sdk.CallToolResult, types.Origin, error) {
 	r, detail, err := answer(err)
