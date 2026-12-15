@@ -236,27 +236,25 @@ Self-contained programs in [`examples/`](../examples):
 | Example | Demonstrates |
 | ------- | ------------ |
 | `basic` | Smallest complete wiring — serve on `:3000`, expose it, open a browser. |
-| `multi-origin` | Two local services behind one hostname, reachable via `?n`. |
+| `multi-origin` | Two local services behind one hostname, each reachable at its `?<id>`. |
 | `attach` | A container's terminal on the public hostname. Starts the container too; needs a Docker daemon. |
 | `shell` | A local program's terminal on the public hostname. Runs `zsh`. |
-| `workspace` | A Streamlit app, its process's terminal and a Claude Code session side by side. Needs `uvx` and `claude`. |
 
 Each starts the origins it exposes, so nothing else needs to be running —
 `attach` starts its container too, pulling `ghcr.io/cnuss/zsh` if it is not
-already local, `shell` runs its program when the first viewer opens the
-page, and `workspace` runs `uvx` and `claude`, which have to be installed. All five
-block until interrupted:
+already local, and `shell` runs its program when the first viewer opens the
+page. All four block until interrupted:
 
 ```sh
 make run basic
 make run multi-origin
 make run attach
 make run shell
-make run workspace
 ```
 
 `multi-origin` is the one to try in a browser — it serves a different page on
-`:3000` and `:4000`, so switching between `/` and `/?1` shows the routing.
+`:3000` and `:4000`, so switching between `/` and the second origin's `?<id>`
+shows the routing.
 
 The seeded origins are only defaults, so every tunneld flag still works — but
 pass them through `go run`, since make would read a leading `--` as one of its

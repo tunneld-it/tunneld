@@ -7,14 +7,14 @@
 // public hostname, so a frontend on :3000 and an API on :4000 share a name
 // without a tunnel per port:
 //
-//	https://<host>/     -> both, framed side by side
-//	https://<host>/?0   -> http://localhost:3000
-//	https://<host>/?1   -> http://localhost:4000
+//	https://<host>/           -> both, framed side by side
+//	https://<host>/?2877e093  -> http://localhost:3000
+//	https://<host>/?44180eaf  -> http://localhost:4000
 //
-// The index is a routing directive the tunnel consumes; it never reaches the
+// The ID is a routing directive the tunnel consumes; it never reaches the
 // origin. The bare address belongs to the panel, which is why each origin has
-// an index of its own — and why reaching one with query parameters of its own
-// means keeping the index alongside them, as /?0&page=1.
+// an ID of its own — and why reaching one with query parameters of its own
+// means keeping the ID alongside them, as /?2877e093&page=1.
 //
 // Run it with --multiview=false to hand the bare address back to the default
 // origin and see the same two services without the panel.
