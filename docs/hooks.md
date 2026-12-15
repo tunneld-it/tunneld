@@ -161,14 +161,14 @@ buf curl --protocol connect --schema proto \
   https://<hostname>/_tunneld/tunneld.hooks.v1.HooksService/Run
 ```
 
-From JavaScript or TypeScript, `@tunnel-pizza/tunneld-proto` is the service
+From JavaScript or TypeScript, `@tunneld-it/tunneld-proto` is the service
 generated for `@bufbuild/protobuf` v2 and Connect, published with each release
 at tunneld's version:
 
 ```ts
 import { createClient } from "@connectrpc/connect";
 import { createConnectTransport } from "@connectrpc/connect-web";
-import { HooksService } from "@tunnel-pizza/tunneld-proto";
+import { HooksService } from "@tunneld-it/tunneld-proto";
 
 const client = createClient(HooksService, createConnectTransport({
   baseUrl: `https://${hostname}/_tunneld`,

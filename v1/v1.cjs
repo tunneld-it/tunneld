@@ -4,7 +4,7 @@
 // The Go binary is the whole program; this file finds the build for the host
 // and hands it the process. Two places to look, in order:
 //
-//   1. A platform package, @tunnel-pizza/tunneld-<platform>-<arch>: one per
+//   1. A platform package, @tunneld-it/tunneld-<platform>-<arch>: one per
 //      platform, each holding a single binary and declaring os/cpu so npm
 //      installs only the one that matches the host. They are listed as
 //      optionalDependencies of this package, pinned to the same version.
@@ -37,7 +37,7 @@ const fs = require("fs");
 const { constants } = require("os");
 const path = require("path");
 
-const PACKAGE_PREFIX = "@tunnel-pizza/tunneld";
+const PACKAGE_PREFIX = "@tunneld-it/tunneld";
 const BINARY_NAME = "tunneld";
 const WRAPPER_NAME = require("../package.json").name;
 

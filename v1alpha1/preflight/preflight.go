@@ -166,7 +166,7 @@ func asset(goos, goarch string) string {
 
 func npmPackage(goos, goarch string) string {
 	if name := platform(goos, goarch); name != "" {
-		return "@tunnel-pizza/tunneld-" + name
+		return "@tunneld-it/tunneld-" + name
 	}
 	return ""
 }

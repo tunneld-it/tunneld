@@ -84,7 +84,7 @@ jobs:
           while :; do
             missing=()
             for p in $PLATFORMS; do
-              name="@tunnel-pizza/tunneld-$p"
+              name="@tunneld-it/tunneld-$p"
               npm view "$name@$v" dist.integrity >/dev/null 2>&1 || missing+=("$name@$v")
             done
             [ ${#missing[@]} -eq 0 ] && break
@@ -122,15 +122,15 @@ jobs:
           npm pkg set description="$DESCRIPTION"
           n=0
           for p in $PLATFORMS; do
-            npm pkg set "optionalDependencies.@tunnel-pizza/tunneld-$p=$v"
+            npm pkg set "optionalDependencies.@tunneld-it/tunneld-$p=$v"
             n=$((n + 1))
           done
           npm install --package-lock-only --ignore-scripts --no-audit --no-fund
           npm shrinkwrap
-          test "$(jq '[.packages | keys[] | select(startswith("node_modules/@tunnel-pizza/tunneld-"))] | length' npm-shrinkwrap.json)" -eq "$n"
+          test "$(jq '[.packages | keys[] | select(startswith("node_modules/@tunneld-it/tunneld-"))] | length' npm-shrinkwrap.json)" -eq "$n"
           npm publish --ignore-scripts --tag "${{ inputs.dist_tag }}" --provenance
 
-      # @tunnel-pizza/tunneld-proto at the same version: the hooks service's
+      # @tunneld-it/tunneld-proto at the same version: the hooks service's
       # generated JavaScript and declarations (make npm-proto), for a caller
       # of HooksService. After tunneld, so it never holds tunneld back; a
       # version npm already has, or a tag from before gen/es, is skipped.
@@ -144,8 +144,8 @@ jobs:
             echo "$TAG has no gen/es: nothing to publish"
             exit 0
           fi
-          if npm view "@tunnel-pizza/tunneld-proto@$v" version >/dev/null 2>&1; then
-            echo "@tunnel-pizza/tunneld-proto@$v is already published"
+          if npm view "@tunneld-it/tunneld-proto@$v" version >/dev/null 2>&1; then
+            echo "@tunneld-it/tunneld-proto@$v is already published"
             exit 0
           fi
           make npm-proto VERSION="$TAG"
