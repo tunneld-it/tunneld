@@ -404,7 +404,7 @@ func (p *Preflight) pingClient() *http.Client {
 func (p *Preflight) askPing(ctx context.Context, method string) (*http.Response, error) {
 	client := p.pingClient()
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, method, "https://"+p.provider+pingPath, nil)
+	req, err := http.NewRequestWithContext(ctx, method, p.origin()+pingPath, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -499,7 +499,7 @@ func (p *Preflight) signIn(ctx context.Context) Check {
 	c := Check{Name: "sign-in"}
 	client := p.pingClient()
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://"+p.provider+"/cloudflared", strings.NewReader("{}"))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.origin()+"/cloudflared", strings.NewReader("{}"))
 	if err != nil {
 		c.Detail = err.Error()
 		return c
@@ -571,10 +571,10 @@ func (p *Preflight) getJSON(ctx context.Context, client *http.Client, target str
 // there. An answer that is not the provider's is something in the way.
 func (p *Preflight) relay(ctx context.Context) Check {
 	c := Check{Name: "relay"}
-	target := "wss://" + p.provider + "/cloudflared"
+	target := strings.Replace(p.origin(), "http", "ws", 1) + "/cloudflared"
 	client := p.pingClient()
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+p.provider+"/cloudflared?tunnel=preflight", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.origin()+"/cloudflared?tunnel=preflight", nil)
 	if err != nil {
 		c.Detail = err.Error()
 		return c
@@ -638,6 +638,15 @@ func issuer(cert *x509.Certificate) string {
 		name += " (" + cert.Issuer.Organization[0] + ")"
 	}
 	return fmt.Sprintf("%q", strings.TrimSpace(name))
+}
+
+// origin is the provider as a run asks it, scheme and host: https, but http
+// on localhost, any port, as the create request has it.
+func (p *Preflight) origin() string {
+	if hostOf(p.provider) == "localhost" {
+		return "http://" + p.provider
+	}
+	return "https://" + p.provider
 }
 
 func hostOf(hostport string) string {

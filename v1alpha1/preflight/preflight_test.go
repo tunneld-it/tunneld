@@ -197,6 +197,32 @@ func TestRelay(t *testing.T) {
 	}
 }
 
+// TestALocalProviderIsPlainHTTP pins the rule the create request has: a
+// provider on localhost, any port, is asked over http and its relay over ws.
+func TestALocalProviderIsPlainHTTP(t *testing.T) {
+	var server *httptest.Server
+	server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/cloudflared":
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+server.URL+`/.well-known/oauth-protected-resource"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case "/.well-known/oauth-protected-resource":
+			fmt.Fprintf(w, `{"authorization_servers":[%q]}`, server.URL+"/")
+		case "/.well-known/oauth-authorization-server":
+			fmt.Fprintf(w, `{"token_endpoint":%q}`, server.URL+"/token")
+		}
+	}))
+	t.Cleanup(server.Close)
+	p := local(t, httptest.NewTLSServer(http.HandlerFunc(ok)))
+	p.provider = "localhost:" + server.URL[strings.LastIndex(server.URL, ":")+1:]
+	if c := p.signIn(context.Background()); !c.OK {
+		t.Errorf("sign-in at a local provider = %q, want it over http", c.Detail)
+	}
+	if c := p.relay(context.Background()); !c.OK || !strings.HasPrefix(c.Detail, "ws://localhost:") {
+		t.Errorf("relay at a local provider = ok %v %q, want ws://", c.OK, c.Detail)
+	}
+}
+
 // TestRunSettlesTheRoute pins the verdict: the relay when the create
 // request, the sign-in and the relay all get through, and none otherwise,
 // naming what failed.

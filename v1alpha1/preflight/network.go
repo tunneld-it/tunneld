@@ -92,7 +92,7 @@ func (p *Preflight) withoutProxy(ctx context.Context) Check {
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
 	defer client.CloseIdleConnections()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://"+p.provider+pingPath, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.origin()+pingPath, nil)
 	if err != nil {
 		c.OK = false
 		c.Detail = err.Error()
@@ -105,7 +105,7 @@ func (p *Preflight) withoutProxy(ctx context.Context) Check {
 	}
 	resp.Body.Close()
 	c.Direct = true
-	c.Detail = "https://" + p.provider + pingPath + " answers " + resp.Status + " without the proxy too"
+	c.Detail = p.origin() + pingPath + " answers " + resp.Status + " without the proxy too"
 	return c
 }
 
