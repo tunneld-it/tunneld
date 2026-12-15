@@ -1964,20 +1964,36 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	t.Run("the router outlives the run until the tunnel ends", func(t *testing.T) {
+	// A run told to stop returns once its tunnel has drained, not before: an
+	// answer still on its way out would otherwise go down with the process.
+	// The router serves the drain and is cancelled once the tunnel ends.
+	t.Run("a stopped run returns once its tunnel has drained", func(t *testing.T) {
 		tun := live(public)
 		tun.lingers = true
 		h := newRunHarness(t, tun, ":3000", ":4000")
 		ctx, cancel := context.WithCancel(t.Context())
 		h.cache.onSave = cancel
 
-		if err := h.run(t, ctx); err != nil {
-			t.Fatalf("run() = %v", err)
+		returned := make(chan error, 1)
+		go func() { returned <- h.run(t, ctx) }()
+		<-ctx.Done()
+		select {
+		case err := <-returned:
+			t.Fatalf("run() = %v while its tunnel was still draining, want it to wait", err)
+		case <-time.After(200 * time.Millisecond):
 		}
 		if err := h.router.ctx.Err(); err != nil {
-			t.Fatalf("router's context ended with the run (%v), want it serving until the tunnel ends", err)
+			t.Fatalf("router's context ended while the tunnel drained (%v), want it serving", err)
 		}
 		tun.end()
+		select {
+		case err := <-returned:
+			if err != nil {
+				t.Fatalf("run() = %v, want nil", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("run() did not return once its tunnel ended")
+		}
 		select {
 		case <-h.router.ctx.Done():
 		case <-time.After(5 * time.Second):

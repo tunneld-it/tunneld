@@ -190,17 +190,17 @@ func WithSilent(on bool) Option { return func(r *RunImpl) { r.silent = on } }
 // Run is one run's tunnel, from its token to its end: create, up, wait — and
 // again from the top whenever a new token or a new set of origins arrives
 // while it waits, the tunnel it has stopped and drained before the next is
-// created. It returns nil for a run told to stop — a signal, or a viewer
-// asking — and the tunnel's error when one fails to come up or ends on its
-// own.
+// created. It returns once its last tunnel has drained: nil for a run told
+// to stop — a signal, a viewer asking, or DELETE of the control path — and
+// the tunnel's error when one fails to come up or ends on its own.
 func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 	run := *r
 	v1.Apply(&run, opts...)
 	run.piped = run.lifecycle != nil && run.lifecycle.Piped()
 
-	// The router outlives the run while its tunnel drains — a request still
-	// in flight through the tunnel is still being answered by it — so it
-	// comes down once the run is over and whichever tunnel is live then has
+	// The router serves while the run's tunnel drains — a request still in
+	// flight through the tunnel is still being answered by it — so it comes
+	// down once the run is over and whichever tunnel is live then has
 	// drained.
 	var mu sync.Mutex
 	var live tunnel.Tunnel
@@ -279,7 +279,11 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 		next, reopen, err := run.wait(ctx, tun, saved)
 		if !reopen {
+			// Returned once the tunnel has drained, not when it is told to:
+			// an answer still on its way out, a DELETE's 202 included,
+			// would otherwise go down with the process.
 			stop()
+			<-tun.Done()
 			return err
 		}
 
