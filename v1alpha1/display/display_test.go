@@ -537,39 +537,16 @@ func TestStripFraming(t *testing.T) {
 	}
 }
 
-// TestTileRestoresTheReferer pins that a framed origin's Referrer-Policy is
-// dropped, which is what keeps its own assets routable.
-//
-// The tunnel routes a subresource to the origin that asked for it by reading
-// the Referer its document set. An origin sending no-referrer — ordinary
-// hardening, and what xpra's HTML5 client does — leaves every asset it
-// requests with nothing to route by, so they fall back to a cookie that is
-// last-write-wins across tiles and are served by whichever origin was framed
-// most recently. The tile renders as unstyled markup, and the 404s come from
-// an origin that genuinely does not have those files, so nothing says the
-// routing went wrong.
-//
-// Dropping the header rather than rewriting it is deliberate: the browser
-// default already sends the full URL for the same-origin requests this is
-// about. The narrowing to the panel's own frames is the panel's, covered by
-// TestIsPanelFrame — a top-level visit keeps whatever the origin sent.
-func TestTileRestoresTheReferer(t *testing.T) {
-	for _, policy := range []string{"no-referrer", "origin", "same-origin"} {
-		t.Run(policy, func(t *testing.T) {
-			rec := httptest.NewRecorder()
-			u := &asTile{ResponseWriter: rec}
-			u.Header().Set("Referrer-Policy", policy)
-			u.Header().Set("X-Content-Type-Options", "nosniff")
-			u.WriteHeader(http.StatusOK)
-
-			if got := rec.Header().Get("Referrer-Policy"); got != "" {
-				t.Errorf("Referrer-Policy = %q, want it removed so assets keep a Referer", got)
-			}
-			// Still none of our business.
-			if got := rec.Header().Get("X-Content-Type-Options"); got != "nosniff" {
-				t.Errorf("X-Content-Type-Options = %q, want it untouched", got)
-			}
-		})
+// TestTileKeepsTheReferrerPolicy pins that a framed origin's Referrer-Policy
+// reaches the browser as the origin sent it: routing reads no Referer, so
+// the scrub has no reason to undo an origin's hardening.
+func TestTileKeepsTheReferrerPolicy(t *testing.T) {
+	rec := httptest.NewRecorder()
+	u := &asTile{ResponseWriter: rec}
+	u.Header().Set("Referrer-Policy", "no-referrer")
+	u.WriteHeader(http.StatusOK)
+	if got := rec.Header().Get("Referrer-Policy"); got != "no-referrer" {
+		t.Errorf("Referrer-Policy = %q, want the origin's no-referrer", got)
 	}
 }
 

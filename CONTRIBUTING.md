@@ -22,7 +22,7 @@ Deep-link by filename; line numbers will drift.
 | Origins, their key, the options that build one, `Parse`, `Resolve` and `servedSchemes` | [`v1alpha1/origins/`](./v1alpha1/origins) |
 | Spec cache, one file per run (`Cache`)         | [`v1alpha1/cache/`](./v1alpha1/cache)                            |
 | Choosing a tab or a console, browser launch, multiview panel, framing headers, template (`Display`) | [`v1alpha1/display/`](./v1alpha1/display) |
-| Several origins behind one loopback address: `?<id>`, Referer, the sticky cookie, the page for an origin nothing answers on, and the MCP server `WithMcp` puts on the control path (`Router`) | [`v1alpha1/router/`](./v1alpha1/router) |
+| Several origins behind one loopback address: `?<id>` or the first, the page for an origin nothing answers on, and the MCP server `WithMcp` puts on the control path (`Router`) | [`v1alpha1/router/`](./v1alpha1/router) |
 | A run's tunnel from its spec to its end: the create request, the addresses and the map, the browser or the console, the save, the wait (`Run`) | [`v1alpha1/run/`](./v1alpha1/run) |
 | `Target`, `Targets`, `Server`, the terminal frame, `Terminal` (a session as an agent types into and reads it), and the `Attacher` implementation | [`v1alpha1/attach/`](./v1alpha1/attach) |
 | Docker provider of `Target` and `Targets`      | [`v1alpha1/attach/docker/`](./v1alpha1/attach/docker)            |
@@ -336,10 +336,9 @@ Easy to get wrong from the diff alone:
   the router's loopback address, a lone origin's run included — and every
   rule that picks an origin lives in
   [`v1alpha1/router`](./v1alpha1/router), with the panel in front of it
-  (#176). A request or WebSocket handshake that names no origin goes to the
-  default, `v1.DefaultOrigin`: the first port, else the first origin, worked
-  out per request; for a socket that is documented as the limit rather than
-  guessed around. The router
+  (#176). The router reads a request's `?<id>` and nothing else: one that
+  names no origin, a WebSocket handshake included, goes to the first, with no
+  Referer, cookie or remembered path to guess from. The router
   lives until the tunnel's `Done`, not the run's
   context: the tunnel drains what the edge sent it for a grace period, and
   each of those requests comes through the router. `/_tunneld/` is tunneld's
@@ -387,11 +386,10 @@ Easy to get wrong from the diff alone:
   recompute it (`openssl dgst -sha384 -binary <file> | openssl base64 -A`) when
   bumping the version, or the page silently loses its stylesheet.
 - **The default origin is its `?<id>`, not a bare URL, whenever there is more
-  than one.** Routing falls back to the referring page and then to a sticky
-  cookie, so a plain address stops reaching the default origin once a browser
-  has visited another. Only an explicit ID clears a previous choice. A lone origin has nothing to
-  route between and keeps the plain URL — which is why `publicURL` takes the
-  origin count.
+  than one.** Every printed address names its origin, so it stays right when
+  the first is removed and another takes the bare address. A lone origin has
+  nothing to route between and keeps the plain URL — which is why `publicURL`
+  takes the origin count.
 - **A running tunnel splits its report across both streams**: each public
   address goes to stdout, one per line and nothing else, and the origin that
   address reaches goes to stderr beneath it, along with the banner and every
@@ -488,10 +486,9 @@ naming one from there is an import cycle.
 
 Two things there will bite if you change them without knowing why:
 
-- **The page builds its socket URL as `"/attach" + location.search`.** A
-  websocket handshake carries no `Referer`, so the router cannot route it as a
-  subresource, and one that names no origin goes to the default origin. Drop
-  the suffix and every container tile's socket reaches that.
+- **The page builds its socket URL as `"/attach" + location.search`.** The
+  router routes by `?<id>` alone, and a socket that names no origin goes to
+  the first. Drop the suffix and every container tile's socket reaches that.
 - **`attach.AttacherImpl.Attach` serves an origin in place.** It records the
   loopback address on the origins with `Serve`, by the origin's `Index`, so
   `Dial(origin)` answers that address in place of its URI, and the origin

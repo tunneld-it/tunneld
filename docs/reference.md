@@ -41,8 +41,8 @@ id, or a Compose service name. See [Containers](#containers). An
 by running the program on a pseudo-terminal — and a bare argument this machine
 can run is that origin written short, so `tunneld htop` exposes htop rather
 than a hostname that resolves nowhere. See [Programs](#programs). A request,
-or a WebSocket handshake, that names no origin goes to the first port: see
-[WebSockets](#websockets).
+or a WebSocket handshake, that names no origin goes to the first: see
+[Several origins on one address](#several-origins-on-one-address).
 
 ### Remote origins
 
@@ -113,13 +113,8 @@ its own `Cache-Control` keeps exactly what it set.
 
 ## Several origins on one address
 
-Pass one argument per local service. They share one public hostname. The
-default, what a request naming no origin reaches, is **the first port**, an
-address the tunnel dials, wherever it is listed, else the first origin: in
-`tunneld 'npm run dev' :3000 claude :4000` it is `:3000`, and in
-`tunneld bash` it is `bash`. It is worked out as each request arrives, so with
-`:3000` unshared, `:4000` takes it. Each origin answers on a **bare
-`?<id>`** parameter, its ID:
+Pass one argument per local service. They share one public hostname: the first
+is the default, and each one answers on a **bare `?<id>`** parameter, its ID:
 eight hex characters, the CRC-32 of its place among the run's origins, its
 scheme, its provider, its reference and its arguments.
 
@@ -149,37 +144,24 @@ https://0t8qsb6pq3.tunneld.domain/?44180eaf
 The parameter is a routing directive tunneld's router consumes — a loopback
 server in front of the origins, which is what the tunnel forwards to — so it
 never reaches the origin. A *valued* parameter (`?44180eaf=x`), or a bare one
-that names no origin (`?1`), stays ordinary application data. A browser then
-sticks to whichever origin it landed on: subresources follow their document's
-URL via `Referer`, and a top-level visit to an origin's `?<id>` is remembered
-with a cookie. So a frontend on `:3000` and an API on `:4000` both work behind
-a single hostname, without one tunnel per port.
+that names no origin (`?1`), stays ordinary application data.
 
-**Getting back to the default origin takes its `?<id>`, not a bare `/`.**
-Stickiness cuts both ways: once a browser has visited another origin, a link to
-`/` carries no ID of its own, so it routes by the referring page's — and the
-cookie still names the other origin besides. Only an explicit ID clears a
-previous choice, routing and rewriting the cookie in one move.
-
-That is why the map above prints the default origin's `?<id>` rather than a
-bare URL: every address stays correct however much you have clicked around. A
-single origin has nothing to route between and prints the plain URL.
+**A request that names no origin goes to the first.** Nothing else is read: no
+`Referer`, no cookie, no memory of the page a request came from. So an origin's
+page reached by its `?<id>` loads its own scripts, styles and API calls from
+the first origin unless it names its `?<id>` on them too, and removing the
+first origin hands the bare address to the next. The map above prints every
+origin's `?<id>`, the first's included, and a single origin has nothing to
+route between and prints the plain URL.
 
 ### WebSockets
 
-**Every WebSocket handshake that names no origin goes to the default, the
-first port.** A
-handshake carries nothing else that says which origin it belongs to: it has no
-`Referer` — that header is not part of the handshake — so the routing that
-works for ordinary subresources cannot work for a socket, and the sticky
-cookie is a per-browser guess a socket is not routed by.
-
-So list an app whose own sockets matter as the first port — a dev server's
-hot reload, a Streamlit or Jupyter page — a program before it changing
-nothing:
+**Every WebSocket handshake that names no origin goes to the first**, as any
+other request does. So list first an app whose own sockets matter — a dev
+server's hot reload, a Streamlit or Jupyter page:
 
 ```sh
-tunneld 'npm run dev' :5173 :4000
+tunneld :5173 :4000
 ```
 
 An app you control can carry the ID itself, by building the socket URL from the

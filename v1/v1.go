@@ -382,9 +382,9 @@ const (
 // an index of its own.
 const DefaultMultiview = true
 
-// Origins is the local origins a run exposes, in order: DefaultOrigin's is
-// the bare address's, and every one answers on a bare ?<id> routing
-// parameter, its Origin.ID.
+// Origins is the local origins a run exposes, in order: the first is the
+// default and every one answers on a bare ?<id> routing parameter, its
+// Origin.ID.
 //
 // A type rather than a []*url.URL, because the list answers questions no
 // slice can: Key is what identifies this run's tunnel, and it is the name its
@@ -422,22 +422,6 @@ type Origins interface {
 	// Append added, and only that. The others keep their Index, and so
 	// their ID and their address.
 	Remove(id string) (Origin, error)
-}
-
-// DefaultOrigin is the place in all of the origin a request that names none
-// reaches, the bare address's: the first port, an address the tunnel dials,
-// wherever it is listed, else the first origin. Worked out from the list as it
-// stands, so a port removed hands the bare address to the next. -1 for none.
-func DefaultOrigin(all []Origin) int {
-	if len(all) == 0 {
-		return -1
-	}
-	for i, o := range all {
-		if o.Scheme == HttpScheme {
-			return i
-		}
-	}
-	return 0
 }
 
 // Origin, Scheme and Provider are the origin package's, aliased so a caller

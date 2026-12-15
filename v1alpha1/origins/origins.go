@@ -233,7 +233,7 @@ func (o *OriginsImpl) From(raw string) (v1.Origin, error) {
 		}
 		return v1.Origin{}, fmt.Errorf("%w: %q names no origin of this run", v1.ErrInvalidOrigin, raw)
 	}
-	return clone(o.origins[v1.DefaultOrigin(o.origins)]), nil
+	return clone(o.origins[0]), nil
 }
 
 // clone is origin with nothing shared: its Args, its Headers, its Env and its

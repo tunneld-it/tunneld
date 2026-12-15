@@ -79,8 +79,7 @@ func run() tool.RunFunc[In, types.Shared] {
 		// the one thing that can still fail, goes first, so a refusal shares
 		// nothing. It is served on loopback first and added with that
 		// address, so the router never dials it before it answers; the port
-		// after it is dialed where it is. Order says nothing about the bare
-		// address, which is the first port's wherever it is listed.
+		// after it is dialed where it is.
 		var added []v1.Origin
 		if program != nil {
 			if c.Attached == nil {

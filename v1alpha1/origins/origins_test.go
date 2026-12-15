@@ -451,12 +451,3 @@ func TestRemove(t *testing.T) {
 		t.Errorf("Dial(a removed served origin) = %s, want its URI, the server forgotten", at)
 	}
 }
-
-// TestFromTheBareAddress pins From reading an address with no ?<id> as the
-// router does: the default origin, the first port over a program before it.
-func TestFromTheBareAddress(t *testing.T) {
-	list := New(WithOrigins(NewOrigin(must(t, "exec:///bin/sh")), NewOrigin(must(t, "http://localhost:3000"))))
-	if got, err := list.From("https://0tabc.tunneld.domain/"); err != nil || got.Ref != "localhost:3000" {
-		t.Errorf("From(the bare address) = %+v, %v; want the first port", got, err)
-	}
-}

@@ -464,11 +464,7 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 		}
 		fmt.Fprintln(w, line)
 	}
-	addr := public.String()
-	if def := v1.DefaultOrigin(all); def >= 0 {
-		addr = publicURL(public, all, def)
-	}
-	addr = cmp.Or(view, addr)
+	addr := cmp.Or(view, publicURL(public, all, 0))
 	if !r.silent && r.screen == nil {
 		switch {
 		case view != "":
@@ -507,8 +503,7 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	// this function's: it is handed the attached origins and this command's own
 	// streams and says nil when there is nothing to draw or nowhere to draw
 	// it. One page, never a fan of tabs — the panel when there is one, since
-	// it reaches every origin, and otherwise the default origin itself: the
-	// first port, else the first origin.
+	// it reaches every origin, and otherwise the default origin itself.
 	//
 	// Reported after the addresses, so what a person came for is on the
 	// screen before a frame takes it, and left behind when that frame ends: a
@@ -731,11 +726,8 @@ const openEnv = "OPEN"
 // origin.
 //
 // The default origin is explicit too, as its ?<id>, whenever there is more
-// than one. A bare URL routes by the referring page and then by the sticky
-// cookie, so once a browser has visited another origin's address a plain one
-// no longer reaches the first — only an explicit ID clears a previous choice.
-// An address that stops working after someone clicks around is worse than a
-// longer one.
+// than one: the bare URL is whichever origin is first, and that changes when
+// the first is removed.
 //
 // A lone origin, or none, has nothing to route between, and gives the plain
 // URL with no parameter at all.

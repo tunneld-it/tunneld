@@ -157,16 +157,13 @@ default. Each one after it answers on a bare `?n`, where `n` is its position:
 npx tunneld :3000 :4000
 ```
 
-A browser sticks with the origin it landed on, so a frontend on `:3000` and
-its API on `:4000` both work behind a single address. The bare address is the
-first port's, wherever it is listed; to get back to it after visiting another,
-use its own address rather than a bare `/`.
-
-A WebSocket that names no origin goes to that first port too, so list as the
-first port a dev server that opens its own (live reload, say):
+Each origin answers on its own address, the `?<id>` tunneld prints for it,
+and anything that names none, a WebSocket included, goes to the first. So list
+first the app a bare address should open, and a dev server that opens its own
+sockets (live reload, say):
 
 ```sh
-npx tunneld 'npm run dev' :5173 :4000
+npx tunneld :5173 :4000
 ```
 
 The details, and why they are the way they are, are in

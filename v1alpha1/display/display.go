@@ -362,10 +362,9 @@ func (*DisplayImpl) QR(addr string) ([]string, error) {
 	return attach.QRLines(addr, qr.M)
 }
 
-// asTile drops the headers that stop an origin working inside a panel frame:
-// the ones that refuse framing, and the one that suppresses the Referer its
-// own assets are routed by. It scrubs at WriteHeader rather than after the
-// fact because headers are immutable once written.
+// asTile drops the headers that stop an origin working inside a panel frame,
+// the ones that refuse framing. It scrubs at WriteHeader rather than after
+// the fact because headers are immutable once written.
 type asTile struct {
 	http.ResponseWriter
 	written bool
@@ -381,26 +380,6 @@ func (u *asTile) WriteHeader(code int) {
 		u.written = true
 
 		h := u.Header()
-
-		// Remove Referrer-Policy, so the framed document goes back to the
-		// browser default and its own subresources carry a Referer again.
-		//
-		// That Referer is not decoration: it is how the tunnel routes an
-		// asset to the origin that asked for it. An origin sending
-		// no-referrer — ordinary hardening, and what xpra's client does —
-		// leaves every asset it requests with nothing to route by, so they
-		// fall back to a cookie that is last-write-wins across tiles and get
-		// served by whichever origin was framed most recently. The tile then
-		// renders as unstyled markup, and the 404s come from an origin that
-		// genuinely does not have those files, so nothing anywhere says the
-		// routing went wrong.
-		//
-		// Dropped rather than rewritten because the browser default,
-		// strict-origin-when-cross-origin, already sends the full URL for the
-		// same-origin requests this is about and nothing more than the origin
-		// for anything else. Narrowed the same way as the framing headers
-		// below: only the panel's own frames, never a top-level visit.
-		h.Del("Referrer-Policy")
 
 		// Remove X-Frame-Options and CSP's frame-ancestors, and nothing else.
 		// Both are dropped because frame-ancestors supersedes X-Frame-Options

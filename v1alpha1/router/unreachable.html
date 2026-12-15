@@ -9,7 +9,7 @@
 <meta name="robots" content="noindex, nofollow">
 <!-- No Referer from anything this page loads or opens: the hostname is the
      tunnel's only credential. Its one request of its own, the question
-     below, routes by the ?n in the page's own URL, never by a Referer. -->
+     below, routes by the ?<id> in the page's own URL. -->
 <meta name="referrer" content="no-referrer">
 <title>Nothing is running on {{.Where}} yet…</title>
 <!-- Without script the page still comes back by itself, only slower and by
@@ -109,8 +109,8 @@
   // time. The page holds still while it waits, so nothing flickers and a
   // phone left on it spends a request, not a render; the one reload is the
   // one that shows the app. That reload is location.reload(): the same path
-  // and query — the ?n that routed here routes it again, and the sticky
-  // cookie is sent as it was — and no entry in the history, so Back still
+  // and query — the ?<id> that routed here routes it again — and no entry in
+  // the history, so Back still
   // leaves where it did.
   //
   // tunneld marks its own answer with a header, so anything without it is

@@ -670,8 +670,8 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	}
 
 	// Several origins share one hostname, and which one a request reaches is
-	// decided here rather than in the tunnel: the router serves ?<id>, the
-	// Referer and the cookie on a loopback address, with the
+	// decided here rather than in the tunnel: the router serves ?<id> on a
+	// loopback address, with the
 	// panel in front of it when there is one, and the tunnel forwards to that
 	// one address. A lone origin is routed too — nothing to choose between, but
 	// tunneld's /_tunneld/ control path answers on every tunnel.
