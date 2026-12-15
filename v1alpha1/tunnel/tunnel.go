@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package tunnel puts the router on a public hostname: a tunnel the provider
 // creates at its /cloudflared, served by cloudflared's own supervisor and
 // orchestrator (package cloudflared) until its context ends.

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package refusals is every reason an MCP tool refuses a call: what went
 // wrong, and what to do instead, each a text for the model to read, and the
 // same as a Detail, for a client that writes its own. A check or a tool's

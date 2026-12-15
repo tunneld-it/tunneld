@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package shell serves a local program as an attachable target.
 //
 // It sits beside attach/docker as the second answer to "this origin is not an

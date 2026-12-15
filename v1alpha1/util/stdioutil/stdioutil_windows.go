@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package stdioutil holds this process's standard streams for a protocol
 // spoken over them, such as an MCP client's JSON-RPC on stdout.
 package stdioutil

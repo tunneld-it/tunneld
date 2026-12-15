@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package hooks is tunneld's side of a microVM's hooks, on a listener of its
 // own: HooksService, running commands, reading their output, and reading and
 // writing files, as gRPC (Connect), for the VM's caller; and the provider's

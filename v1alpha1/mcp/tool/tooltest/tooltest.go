@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package tooltest stands one tool up on a server of its own, served over
 // streamable HTTP the way the run serves it, for that tool's tests.
 package tooltest

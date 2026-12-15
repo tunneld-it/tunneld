@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package lifecycle is a run's stage: the points a run passes from its log
 // file opening to its end, and who holds the process at each. The run and the
 // builder say where it is; the lifecycle serves a microVM's hooks and holds

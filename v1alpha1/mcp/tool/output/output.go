@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package output is waiting on a terminal's output, which terminal_wait and
 // terminal_exec share: when a wait stops (For), and the wait itself (Wait).
 package output

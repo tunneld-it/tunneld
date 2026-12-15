@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package attach serves a browser terminal for one attachable thing as an
 // ordinary HTTP origin.
 //

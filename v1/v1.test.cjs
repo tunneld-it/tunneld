@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Tests for v1.cjs, the npm launcher, under node's own runner: make test runs them.
 //
 // The launcher is exercised two ways. misread is a function and is called

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 //go:build unix
 
 // Package stdioutil holds this process's standard streams for a protocol

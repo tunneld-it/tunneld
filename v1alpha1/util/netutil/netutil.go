@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package netutil answers questions about the network namespace a run is in,
 // read from /proc.
 package netutil

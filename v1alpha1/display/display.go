@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package display puts a public address in front of a person, and decides
 // which way to do that: a browser tab, or the console the run was started from.
 // It also serves what a tab lands on when a tunnel carries more than one

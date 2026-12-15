@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package origins is the local origins a run exposes: the list, and the key
 // that says which tunnel they are.
 //

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package tool is what every MCP tool shares: its shape, an sdk.Tool and
 // the handler that runs it, the run it reads, the terminal a call names and
 // the one log line a call leaves. Each tool is its own package under

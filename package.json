@@ -30,7 +30,7 @@
     "type": "git",
     "url": "git+https://github.com/tunneld-it/tunneld.git"
   },
-  "license": "FSL-1.1-MIT",
+  "license": "GPL-2.0-or-later",
   "author": "Scaffoldly <legal@scaffold.ly> (https://github.com/scaffoldly)",
   "type": "commonjs",
   "bin": {

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package mcp is the MCP server tunneld serves to agents: one per run, over
 // streamable HTTP on the control path and, asked, over stdio too, knowing
 // every origin of the run by

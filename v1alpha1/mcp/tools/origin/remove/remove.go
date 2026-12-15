@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package remove is the origin_remove tool: an origin taken off the running
 // tunnel, its index left a hole.
 package remove

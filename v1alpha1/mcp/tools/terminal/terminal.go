@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package terminal is the terminal_ tools: what a run's terminals are, and
 // acting on one.
 package terminal

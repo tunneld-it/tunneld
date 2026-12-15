@@ -10,6 +10,6 @@
   },
   "homepage": "https://tunneld.it",
   "repository": "https://github.com/tunneld-it/tunneld",
-  "license": "FSL-1.1-MIT",
+  "license": "GPL-2.0-or-later",
   "mcpServers": "./mcp.json"
 }

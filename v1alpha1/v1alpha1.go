@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Package v1alpha1 is the current implementation behind the v1.Builder
 // interface: the command builder, the tunnel it runs, and the version
 // resolution behind the build banner. Application code constructs from here

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 package shell
 
 // settings is a terminal's settings in Linux's layout and values, whatever

@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Command attach exposes a container's terminal through a tunnel.
 //
 // It starts the container too — nothing else needs to be running — and puts a

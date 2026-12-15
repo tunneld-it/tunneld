@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+// Copyright (C) 2006 TunnelD Ltd
+
 // Command noshell runs tunneld the way a machine with no shell of its own does
 // — a minimal container image, a scrubbed environment — and so exposes the
 // shell built into tunneld as a browser terminal. It blocks until interrupted.
