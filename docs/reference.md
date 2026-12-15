@@ -323,7 +323,6 @@ it with no arguments. The person's own startup file is read first each time:
 - fish: `--init-command` with `fish_prompt` and `fish_preexec` handlers
 - sh, dash, ksh, mksh, ash: `ENV` naming a file that reads your own `$ENV`,
   then carries the end mark and `$?` in `PS1`
-- the built-in Elvish shell: your own `rc.elv`, then `edit:` hooks
 
 A shell with no hook before a command (the POSIX shells, bash before 4.4)
 marks no start, so a command a person types there isn't seen as running,
@@ -785,7 +784,7 @@ tunneld
 
 exposes a shell — the one origin every run can have, needing no port to be
 listening: `$SHELL`, else the first of `zsh`, `fish`, `bash`, `ksh`, `mksh`,
-`dash`, `ash` and `sh` on `$PATH`, else the shell built into tunneld. The most
+`dash`, `ash` and `sh` on `$PATH`. The most
 a person can do at a prompt comes first, so an image with both `bash` and
 `dash` (Debian, Ubuntu) gives `bash`. It is the ordinary program path, so the terminal is
 drawn on your console as well:
@@ -797,7 +796,9 @@ https://0t8qsb6pq3.tunneld.domain/
 
 An argument, `TUNNELD_ORIGINS`, or a seed from an embedding program all outrank
 it. A `$SHELL` naming a program that is not there is passed over, with a warning
-naming it, rather than read as an address.
+naming it, rather than read as an address. A machine with none of those shells,
+such as a container image without one, has no shell to serve: the run serves
+no origin, as `tunneld -` does, and warns.
 
 ```sh
 tunneld -
@@ -832,25 +833,6 @@ With `-i` and no `-t`, stdin is a pipe and none of the streams is a terminal,
 but kubectl relays them onto yours: the spinner still turns while the tunnel
 comes up, and since Ctrl+C there ends kubectl and leaves the tunnel running,
 the run is stopped with Enter instead, which the hint says.
-
-The built-in shell is [Elvish](https://elv.sh), for a machine with no shell of
-its own — a container image with none of those shells, a scrubbed environment. It
-is tunneld's own executable run again as the shell, so it is served like any
-program, on a pseudo-terminal where Ctrl-C ends what is running and not the
-shell. It has its own line editor (history, completion, the arrow keys) and its
-own language, which is not POSIX: `export`, `$(…)` and `&&` are spelled
-differently. History lasts as long as the session; nothing is stored. Not on
-Windows, which has no pseudo-terminal to serve it on: there, a run with no
-shell of its own serves no origin, as `tunneld -` does.
-
-It brings commands with it: every one of [u-root](https://github.com/u-root/u-root)'s
-that builds for the system — `ls`, `cat`, `grep`, `find`, `tar`, `wget`
-and well over a hundred more on Linux, fewer on macOS, where the ones
-that drive Linux itself (`mount`, `ip`, `insmod`) do not build. They go at the
-end of the shell's `$PATH`, so a command the machine has is the one that runs
-and these only fill what is missing. Each is tunneld's own executable again,
-under the command's name, from a temporary directory that is removed when the
-shell exits.
 
 ## The console you started it from
 

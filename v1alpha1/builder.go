@@ -23,7 +23,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"github.com/tunneld-it/tunneld/v0exp1"
 	v1 "github.com/tunneld-it/tunneld/v1"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
@@ -1094,13 +1093,10 @@ func (b *BuilderImpl) auto() *origins.OriginsImpl {
 	return detected
 }
 
-// shell is the shell a run with nothing else to expose exposes: $SHELL,
-// else the first of shell.Shells on $PATH, else the one built into tunneld
-// (v0exp1.Experimental().Builtin().Origin), so a run with no origin always has
-// one — a container image that sets no $SHELL, a scrubbed CI environment, a
-// $SHELL inherited from a host that names a shell the image does not have.
-// The built-in one is an experiment, and a nil Builtin is that experiment
-// turned off: the chain then ends at sh.
+// shell is the shell a run with nothing else to expose exposes: $SHELL, else
+// the first of shell.Shells on $PATH — for a container image that sets no
+// $SHELL, a scrubbed CI environment, a $SHELL inherited from a host that names
+// a shell the image does not have.
 //
 // Each shell passed over says why on the log, and the one chosen says which it
 // is: a shell nobody named is the one choice here somebody will want
@@ -1126,18 +1122,8 @@ func (b *BuilderImpl) shell(log v1.Logger) *origins.OriginsImpl {
 		}
 		log.Debug("no shell of that name on $PATH", "shell", name)
 	}
-	builtin := v0exp1.Experimental().Builtin()
-	if builtin == nil {
-		log.Warn("not exposing a shell", "reason", "there is none on this machine, and the built-in one is turned off")
-		return nil
-	}
-	origin, err := builtin.Origin()
-	if err != nil {
-		log.Warn("not exposing a shell", "reason", err)
-		return nil
-	}
-	log.Info("no origin given and no shell on this machine; exposing the shell built into tunneld", "shell", origin.URL())
-	return origins.Parse(log, []string{origin.URL().String()})
+	log.Warn("not exposing a shell", "reason", "there is none on this machine")
+	return nil
 }
 
 func (b *BuilderImpl) pod(log v1.Logger) *origins.OriginsImpl {

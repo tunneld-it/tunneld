@@ -39,7 +39,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"github.com/tunneld-it/tunneld/v0exp1"
 	v1 "github.com/tunneld-it/tunneld/v1"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
@@ -2232,8 +2231,8 @@ func TestRunIsTheOtherDoor(t *testing.T) {
 }
 
 // TestOriginsFallsBackToTheShell covers the answer to being given nothing:
-// a shell, which every run can have. $SHELL first, then bash and sh on $PATH,
-// then the one built into tunneld. Each is resolved before it is adopted,
+// a shell. $SHELL first, then bash and sh on $PATH, and none when there is
+// none. Each is resolved before it is adopted,
 // because the parse loop's fallback for an unresolvable word is to read it as
 // an address — so an unrunnable $SHELL has to be passed over, not become a
 // proxy to localhost.
@@ -2255,33 +2254,21 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 		return path
 	}
 	exec := func(path string) []*url.URL { return []*url.URL{{Scheme: string(v1.ExecScheme), Path: path}} }
-	// On Windows there is no built-in shell to fall back to, and with the
-	// experiment turned off there is none anywhere, so the chain ends with
-	// nothing, as it did before there was one.
-	var builtinURL *url.URL
-	if builtin := v0exp1.Experimental().Builtin(); builtin != nil {
-		if origin, err := builtin.Origin(); err == nil {
-			builtinURL = origin.URL()
-		} else if runtime.GOOS != "windows" {
-			t.Fatalf("v0exp1.Experimental().Builtin().Origin() = %v", err)
-		}
-	}
-
 	for _, tc := range []struct {
 		name    string
 		onPath  []string // fake shells on $PATH
 		shell   string   // $SHELL: a fake's name, a path that is not there, or ""
 		args    []string
 		env     string // TUNNELD_ORIGINS
-		want    string // the fake chosen, "builtin", ":3000", or "" for none
+		want    string // the fake chosen, ":3000", or "" for none
 		mention string
 	}{
 		{"a runnable $SHELL is the origin", []string{"zsh", "bash", "sh"}, "zsh", nil, "", "zsh", ""},
 		{"an unrunnable $SHELL is passed over for bash", []string{"bash", "sh"}, "missing", nil, "", "bash", "not exposing $SHELL"},
 		{"no $SHELL is bash", []string{"bash", "sh"}, "", nil, "", "bash", ""},
 		{"no bash is sh", []string{"sh"}, "", nil, "", "sh", ""},
-		{"no shell at all is the built-in one, parsed like any origin", nil, "", nil, "", "builtin", "interpolated into"},
-		{"an unrunnable $SHELL and nothing else is the built-in one", nil, "missing", nil, "", "builtin", "not exposing $SHELL"},
+		{"no shell at all is none", nil, "", nil, "", "", "not exposing a shell"},
+		{"an unrunnable $SHELL and nothing else is none", nil, "missing", nil, "", "", "not exposing $SHELL"},
 		{"an argument outranks it", []string{"bash"}, "", []string{":3000"}, "", ":3000", ""},
 		{"- outranks it and serves nothing", []string{"zsh"}, "zsh", []string{"-"}, "", "", "not serving the run's own terminal"},
 		{"- in the environment outranks it", []string{"zsh"}, "zsh", nil, "-", "", "not serving the run's own terminal"},
@@ -2315,10 +2302,6 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 			case "":
 			case ":3000":
 				want = []*url.URL{{Scheme: "http", Host: "localhost:3000"}}
-			case "builtin":
-				if builtinURL != nil {
-					want = []*url.URL{builtinURL}
-				}
 			default:
 				resolved, ok := origins.Resolve(paths[tc.want])
 				if !ok {
@@ -2334,10 +2317,10 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 			}) {
 				t.Errorf("Origins() = %v, want %v", got, want)
 			}
-			if tc.mention != "" && (len(want) > 0 || tc.want == "") && !strings.Contains(stderr.String(), tc.mention) {
+			if tc.mention != "" && !strings.Contains(stderr.String(), tc.mention) {
 				t.Errorf("stderr %q does not mention %q", stderr.String(), tc.mention)
 			}
-			if tc.want == "" && strings.Contains(stderr.String(), "autodetect: starting") {
+			if dash := slices.Contains(tc.args, "-") || tc.env == "-"; dash && strings.Contains(stderr.String(), "autodetect: starting") {
 				t.Errorf("stderr %q: autodetect ran", stderr.String())
 			}
 		})

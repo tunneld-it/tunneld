@@ -33,8 +33,6 @@ Deep-link by filename; line numbers will drift.
 | What every MCP tool shares, what each answers and how it refuses, and one package per tool | [`v1alpha1/mcp/tool/`](./v1alpha1/mcp/tool), [`v1alpha1/mcp/types/`](./v1alpha1/mcp/types), [`v1alpha1/mcp/errors/`](./v1alpha1/mcp/errors) and its [`refusals/`](./v1alpha1/mcp/errors/refusals), [`v1alpha1/mcp/tools/`](./v1alpha1/mcp/tools) |
 | An MCP run's stdout held for its client alone: fd 1 copied for the transport, pointed at stderr | [`v1alpha1/util/stdioutil/`](./v1alpha1/util/stdioutil) |
 | Where a run's spec, `.pid` and `.log` go: `$TUNNELD_CACHE_DIR`, else `<user cache dir>/tunneld` | [`v1alpha1/util/cacheutil/`](./v1alpha1/util/cacheutil) |
-| Experiments: the only way in to what lives under `v0exp1/internal/` | [`v0exp1/v0exp1.go`](./v0exp1/v0exp1.go) |
-| The shell built in for a machine with none (Elvish), and the commands it brings (u-root) | [`v0exp1/internal/shell/builtin/`](./v0exp1/internal/shell/builtin) |
 | Ring of tunneld's own log lines (`logs.Log`)   | [`v1alpha1/logs/`](./v1alpha1/logs)                             |
 | Password protection: the challenge, PBKDF2 checks, the cookie, the login page (`Auth`) | [`v1alpha1/auth/`](./v1alpha1/auth) |
 | Drawing a served terminal on the local console  | [`v1alpha1/console/`](./v1alpha1/console)                        |
@@ -661,8 +659,8 @@ Two things there will bite if you change them without knowing why:
   `armGrace`, and the tick carries the arming it belongs to so a spent one
   cannot disarm the next.
 - **Zero origins means `auto`: `$SHELL`, resolved before it is
-  adopted.** There is no knob: a bare run always has an origin, the chain
-  ending at the shell built into tunneld. `e2e` strips `SHELL` in
+  adopted.** `-` is the one way past it; otherwise the chain ends at `sh` on
+  `$PATH`, and a machine with no shell serves no origin. `e2e` strips `SHELL` in
   `strippedEnv` so a case does not inherit a developer's. The parse
   loop's fallback for a word it cannot resolve is to read it as an address, so
   an unrunnable `$SHELL` would become a proxy to `http://localhost/bin/nope` —
