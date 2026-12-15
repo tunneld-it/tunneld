@@ -264,12 +264,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
-	// A record id, at startup or in a run payload, creates its hostname back:
-	// no cached spec hints the create request (envutil.ApplyRecordID).
 	spec := run.spec
-	if os.Getenv(v1.RecordIDEnv) != "" {
-		spec = ""
-	}
 	for {
 		tun, stop := run.create(ctx, spec)
 		mu.Lock()

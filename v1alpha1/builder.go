@@ -36,7 +36,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/run"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/netutil"
 	"golang.org/x/term"
 )
@@ -825,8 +824,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 // call does nothing — and a flag the command line set is skipped by the same
 // test, which is the precedence rule itself.
 func (b *BuilderImpl) applyEnv(cmd *cobra.Command) error {
-	// A record id's short circuit, before the flags read NoCacheEnv below.
-	envutil.ApplyRecordID()
 	env := b.environment()
 	var err error
 	cmd.Flags().VisitAll(func(f *pflag.Flag) {

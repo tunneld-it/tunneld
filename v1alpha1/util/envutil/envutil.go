@@ -13,9 +13,8 @@ import (
 
 // Environ is tunneld's environment for a program it starts, without the
 // tunnel's password, which a viewer at the program could try passwords
-// against offline, the tunnel's spec, which holds its secret and its
-// identity's token, or a record id; nor the hooks'
-// address, which a tunneld it starts would try to bind again. Matched
+// against offline, or the tunnel's spec, which holds its secret and its
+// identity's token; nor the hooks' address, which a tunneld it starts would try to bind again. Matched
 // without case, as Windows reads names. A program running as the same user
 // can still read tunneld's own from /proc/<pid>/environ.
 func Environ() []string {
@@ -49,7 +48,7 @@ func TerminalHidden() []string {
 func hides(name string) bool {
 	_, hid := hidden.Load(name)
 	return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) ||
-		strings.EqualFold(name, v1.RecordIDEnv) || name == v1.HooksAddrEnv
+		name == v1.HooksAddrEnv
 }
 
 // hidesFromTerminal is whether TerminalEnviron leaves name out.
@@ -74,16 +73,6 @@ func identifier(name string) bool {
 		}
 	}
 	return name != ""
-}
-
-// ApplyRecordID is TUNNELD_RECORD_ID's short circuit, from a provider that
-// knows the run's environment: set, the cache is off. Unset, it touches
-// nothing. Called at startup and again once a run payload's env is set.
-func ApplyRecordID() {
-	if os.Getenv(v1.RecordIDEnv) == "" {
-		return
-	}
-	_ = os.Setenv(v1.NoCacheEnv, "1")
 }
 
 // hidden is every name Hide was given.

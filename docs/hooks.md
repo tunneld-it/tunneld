@@ -217,14 +217,12 @@ And:
 **The `run` payload can hand tunneld environment.** The string a microVM is
 run with (`run-microvm --run-hook-payload`) arrives in `run`'s body. tunneld
 reads it as the base64 of JSON with an `env` object of names to string
-values, and sets each name in its own environment before the first create request. The
-create reads them, so a value known only once a microVM runs
-(`LIBTUNNEL__CLOUDFLARE_RECORD_ID`, the record its hostname is resumed by) is
-in the first create request rather than in a second that replaces it, and the image
-never changes:
+values, and sets each name in its own environment before the first create
+request, so a value known only once a microVM runs reaches tunneld and the
+hook's scripts, and the image never changes:
 
 ```sh
-payload=$(printf '%s' '{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc123"}}' | base64)
+payload=$(printf '%s' '{"env":{"APP_MODE":"demo"}}' | base64)
 aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payload"
 ```
 
@@ -236,13 +234,8 @@ aws lambda-microvms run-microvm --image-identifier … --run-hook-payload "$payl
 - **Every name in `env`** is set, as it is, before the `run` hook's scripts
   start, so they see it. Other keys in the JSON are left alone.
 - **Names starting `LIBTUNNEL_` or `TUNNELD_`** are tunneld's own: they're
-  kept from the programs it starts (origins, `Exec`, hooks.d scripts), but for
-  `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, which hooks.d scripts see. Any other name
-  in `env` reaches them.
-- **`TUNNELD_RECORD_ID` in `env`** short-circuits as it does at startup
-  ([reference](./reference.md#environment)): the first create request is by that
-  record (`LIBTUNNEL__CLOUDFLARE_RECORD_ID`), with no cached spec as a hint
-  and no wait for DNS, and the tunnel is up at its first edge connection.
+  kept from the programs it starts (origins, `Exec`, hooks.d scripts). Any
+  other name in `env` reaches them.
 - **Only the first `run` counts.** A second one's `env` is ignored, since the
   tunnel already exists.
 - **A payload that won't decode, isn't such JSON, or has no `env`,** sets
@@ -328,11 +321,8 @@ its `#!` line says what runs it. Each script gets:
     `run-microvm --run-hook-payload`. A field that isn't a string sets
     nothing, and one over 64 KiB arrives on stdin only, since Linux takes no
     longer string in an environment; tunneld's log warns which;
-  - `TUNNELD_HOOKS_ADDR`, so a script can reach the hooks' listener, and
-    `LIBTUNNEL__CLOUDFLARE_RECORD_ID`, the tunnel's record, the `run`
-    payload's included. No other program tunneld starts sees either. The
-    record ID finds the tunnel: whoever holds it can resume it, so a script
-    shouldn't log it where others can read it.
+  - `TUNNELD_HOOKS_ADDR`, so a script can reach the hooks' listener. No
+    other program tunneld starts sees it.
 
   What else it has:
   - **Kept from it:** the tunnel's password (`TUNNELD_WWW_AUTHENTICATE`) and

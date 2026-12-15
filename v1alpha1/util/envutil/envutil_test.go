@@ -21,7 +21,6 @@ func TestEnviron(t *testing.T) {
 	t.Setenv(tunnel.TokenEnv, `{"backend":"cloudflare"}`)
 	t.Setenv(tunnel.HostnameEnv, "0t8qsb6pq3.tunneld.domain")
 	t.Setenv(v1.HooksAddrEnv, ":32768")
-	t.Setenv(v1.RecordIDEnv, "rec-1")
 	t.Setenv("TUNNELD_ENV_FIXTURE", "kept")
 	got := Environ()
 	for _, want := range []string{"TUNNELD_ENV_FIXTURE=kept", tunnel.HostnameEnv + "=0t8qsb6pq3.tunneld.domain"} {
@@ -31,7 +30,7 @@ func TestEnviron(t *testing.T) {
 	}
 	for _, kv := range got {
 		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) ||
-			strings.EqualFold(name, v1.RecordIDEnv) || name == v1.HooksAddrEnv {
+			name == v1.HooksAddrEnv {
 			t.Errorf("Environ() kept %q", kv)
 		}
 	}
@@ -51,7 +50,6 @@ func TestEnviron(t *testing.T) {
 // unset.
 func TestTerminalEnviron(t *testing.T) {
 	t.Setenv(v1.ProviderEnv, "prov")
-	t.Setenv(v1.RecordIDEnv, "rec")
 	t.Setenv(tunnel.HostnameEnv, "host")
 	t.Setenv("LIBTUNNEL_ENV_FIXTURE", "0")
 	t.Setenv(v1.SpecPathEnv, "/spec.env")
@@ -63,7 +61,7 @@ func TestTerminalEnviron(t *testing.T) {
 			t.Errorf("TerminalEnviron() lost %q", want)
 		}
 	}
-	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
+	for _, name := range []string{v1.ProviderEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
 		if strings.Contains(terminal, name+"=") {
 			t.Errorf("TerminalEnviron() kept %s", name)
 		}
@@ -75,7 +73,7 @@ func TestTerminalEnviron(t *testing.T) {
 		}
 	}
 	hidden := TerminalHidden()
-	for _, name := range []string{v1.ProviderEnv, v1.RecordIDEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
+	for _, name := range []string{v1.ProviderEnv, tunnel.HostnameEnv, "LIBTUNNEL_ENV_FIXTURE", "TUNNELD_ENV_FIXTURE"} {
 		if !slices.Contains(hidden, name) {
 			t.Errorf("TerminalHidden() = %q, missing %s", hidden, name)
 		}
@@ -97,29 +95,6 @@ func TestHide(t *testing.T) {
 	}
 	if os.Getenv("TUNNELD_TEST_HIDDEN") != "secret" {
 		t.Error("Hide unset the variable, want it kept for tunneld itself")
-	}
-}
-
-// TestApplyRecordID pins TUNNELD_RECORD_ID's short circuit: set, the record
-// is the engine's and the cache is off; unset, neither is touched.
-func TestApplyRecordID(t *testing.T) {
-	for _, record := range []string{"rec-1", ""} {
-		t.Run("record "+record, func(t *testing.T) {
-			t.Setenv(v1.RecordIDEnv, record)
-			for _, name := range []string{v1.NoCacheEnv} {
-				t.Setenv(name, "")
-			}
-			ApplyRecordID()
-			want := map[string]string{v1.NoCacheEnv: "1"}
-			for name, value := range want {
-				if record == "" {
-					value = ""
-				}
-				if got := os.Getenv(name); got != value {
-					t.Errorf("%s = %q, want %q", name, got, value)
-				}
-			}
-		})
 	}
 }
 

@@ -2867,7 +2867,7 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 		h.router.onRoute = func() { close(routed) }
 		v1.Apply(h.b, WithHooks(fake),
 			WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
-				atCreate = os.Getenv("LIBTUNNEL__TEST_RECORD_ID")
+				atCreate = os.Getenv("LIBTUNNEL__TEST_PAYLOAD")
 				created <- struct{}{}
 				return h.tunnels[0].start(ctx, spec)
 			}))
@@ -2896,15 +2896,15 @@ func TestRunWaitsForItsHooks(t *testing.T) {
 			t.Error("created before Run")
 		case <-time.After(200 * time.Millisecond):
 		}
-		t.Setenv("LIBTUNNEL__TEST_RECORD_ID", "")
-		if err := start(t.Context(), map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc"}); err != nil {
+		t.Setenv("LIBTUNNEL__TEST_PAYLOAD", "")
+		if err := start(t.Context(), map[string]string{"LIBTUNNEL__TEST_PAYLOAD": "abc"}); err != nil {
 			t.Fatalf("Run = %v", err)
 		}
 		if err := <-done; err != nil {
 			t.Fatalf("run() = %v", err)
 		}
 		if atCreate != "abc" {
-			t.Errorf("the create request saw LIBTUNNEL__TEST_RECORD_ID = %q, want the env Run was handed", atCreate)
+			t.Errorf("the create request saw LIBTUNNEL__TEST_PAYLOAD = %q, want the env Run was handed", atCreate)
 		}
 		if len(created) != 1 {
 			t.Errorf("after Run: created %d, want one create request", len(created))
@@ -4083,25 +4083,6 @@ func TestApplyEnvSeededDefault(t *testing.T) {
 	}
 }
 
-// TestApplyEnvRecordID pins TUNNELD_RECORD_ID: set, the cache is off, as
-// --no-cache has it; unset, it is left on.
-func TestApplyEnvRecordID(t *testing.T) {
-	for _, record := range []string{"rec-1", ""} {
-		t.Run("record "+record, func(t *testing.T) {
-			t.Setenv(v1.RecordIDEnv, record)
-			t.Setenv(v1.NoCacheEnv, "")
-			b := New()
-			cmd := b.Command()
-			if err := b.applyEnv(cmd); err != nil {
-				t.Fatalf("applyEnv: %v", err)
-			}
-			if b.noCache != (record != "") {
-				t.Errorf("no cache = %v, want %v", b.noCache, record != "")
-			}
-		})
-	}
-}
-
 // TestApplyEnvIsPerBuilder pins that the binding is a viper instance per
 // builder, not the package global: two commands in one process must not share
 // a key space, or an embedded tunneld would inherit its host's configuration.
@@ -4516,50 +4497,6 @@ func urlsOf(origins v1.Origins) []*url.URL {
 		out[i] = all[i].URL()
 	}
 	return out
-}
-
-// TestPayloadRecordIDCreates pins a run payload's TUNNELD_RECORD_ID: no
-// cached spec hints the create request; without one, the cached spec does,
-// as before.
-func TestPayloadRecordIDCreates(t *testing.T) {
-	for name, record := range map[string]string{"a payload record": "rec-payload", "none": ""} {
-		t.Run(name, func(t *testing.T) {
-			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan struct{})}
-			h := newRunHarness(t, fake, "http://localhost:3000")
-			for _, name := range []string{v1.RecordIDEnv, v1.HTTPOriginEnv} {
-				t.Setenv(name, "")
-			}
-			h.cache.cached = "cached-spec"
-			var created string
-			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
-			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
-				fake.start(ctx, spec)
-				created = fake.hint
-				return fake
-			}))
-			ctx, cancel := context.WithCancel(t.Context())
-			defer cancel()
-			h.cache.onSave = cancel
-			done := make(chan error, 1)
-			go func() { done <- h.run(t, ctx) }()
-			start := <-hk.handed
-			env := map[string]string{}
-			if record != "" {
-				env[v1.RecordIDEnv] = record
-			}
-			go func() { _ = start(t.Context(), env) }()
-			if err := <-done; err != nil {
-				t.Fatalf("run() = %v", err)
-			}
-			want := "cached-spec"
-			if record != "" {
-				want = ""
-			}
-			if created != want {
-				t.Errorf("created with spec %q, want %q", created, want)
-			}
-		})
-	}
 }
 
 // TestPayloadOriginWins pins a run payload's HTTP_ORIGIN kept once the tunnel

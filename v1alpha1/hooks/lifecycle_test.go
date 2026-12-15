@@ -728,8 +728,8 @@ func TestRunEnv(t *testing.T) {
 		b, _ := json.Marshal(map[string]string{"microvmId": "mvm-1", "runHookPayload": payload})
 		return string(b)
 	}
-	const payload = `{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"abc","TUNNELD_X":"t","APP":"x"},"secrets":{"TOKEN":"s"}}`
-	want := map[string]string{"LIBTUNNEL__CLOUDFLARE_RECORD_ID": "abc", "TUNNELD_X": "t", "APP": "x"}
+	const payload = `{"env":{"LIBTUNNEL__TEST_PAYLOAD":"abc","TUNNELD_X":"t","APP":"x"},"secrets":{"TOKEN":"s"}}`
+	want := map[string]string{"LIBTUNNEL__TEST_PAYLOAD": "abc", "TUNNELD_X": "t", "APP": "x"}
 	for name, tc := range map[string]struct {
 		body string
 		want map[string]string
@@ -776,7 +776,7 @@ func TestRunEnv(t *testing.T) {
 	// and run still answers 200; a usable one says nothing.
 	var logged lockedBuffer
 	s = serve(t, WithHooksDir(t.TempDir()), WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
-	if code, _ := post(t, s, "run", envelope(`{"env":{"LIBTUNNEL__CLOUDFLARE_RECORD_ID":"SENTINEL-VALUE"}}`)); code != 200 {
+	if code, _ := post(t, s, "run", envelope(`{"env":{"LIBTUNNEL__TEST_PAYLOAD":"SENTINEL-VALUE"}}`)); code != 200 {
 		t.Errorf("run with an unusable payload = %d, want 200", code)
 	}
 	if got := logged.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "runHookPayload is not base64") || strings.Contains(got, "SENTINEL") {

@@ -55,7 +55,7 @@ func TestLifecycleImpl(t *testing.T) {
 // from the programs it starts and the rest passed on, a name the environment
 // won't take skipped; and a later Run's never.
 func TestRunSetsEnv(t *testing.T) {
-	for _, name := range []string{"LIBTUNNEL__TEST_RECORD_ID", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD", "APP_TEST_SECOND"} {
+	for _, name := range []string{"LIBTUNNEL__TEST_PAYLOAD", "TUNNELD_TEST_PAYLOAD", "APP_TEST_PAYLOAD", "APP_TEST_SECOND"} {
 		t.Setenv(name, "")
 	}
 	t.Setenv("HTTP_ORIGIN", "")
@@ -64,23 +64,23 @@ func TestRunSetsEnv(t *testing.T) {
 		t.Errorf("Origin before Run = %q, want none", l.Origin())
 	}
 	_ = l.Run(t.Context(), map[string]string{
-		"LIBTUNNEL__TEST_RECORD_ID": "abc",
-		"TUNNELD_TEST_PAYLOAD":      "t",
-		"APP_TEST_PAYLOAD":          "a",
-		"BAD=NAME":                  "x",
-		"HTTP_ORIGIN":               "http://name.localhost:8787",
+		"LIBTUNNEL__TEST_PAYLOAD": "abc",
+		"TUNNELD_TEST_PAYLOAD":    "t",
+		"APP_TEST_PAYLOAD":        "a",
+		"BAD=NAME":                "x",
+		"HTTP_ORIGIN":             "http://name.localhost:8787",
 	})
 	_ = l.Run(t.Context(), map[string]string{"APP_TEST_SECOND": "x", "HTTP_ORIGIN": "https://second.example"})
 	if l.Origin() != "http://name.localhost:8787" {
 		t.Errorf("Origin = %q, want the first payload's", l.Origin())
 	}
-	for name, want := range map[string]string{"LIBTUNNEL__TEST_RECORD_ID": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a", "APP_TEST_SECOND": ""} {
+	for name, want := range map[string]string{"LIBTUNNEL__TEST_PAYLOAD": "abc", "TUNNELD_TEST_PAYLOAD": "t", "APP_TEST_PAYLOAD": "a", "APP_TEST_SECOND": ""} {
 		if got := os.Getenv(name); got != want {
 			t.Errorf("%s = %q, want %q", name, got, want)
 		}
 	}
 	env := strings.Join(envutil.Environ(), "\n")
-	if strings.Contains(env, "LIBTUNNEL__TEST_RECORD_ID=") || strings.Contains(env, "TUNNELD_TEST_PAYLOAD=") || !strings.Contains(env, "APP_TEST_PAYLOAD=a") {
+	if strings.Contains(env, "LIBTUNNEL__TEST_PAYLOAD=") || strings.Contains(env, "TUNNELD_TEST_PAYLOAD=") || !strings.Contains(env, "APP_TEST_PAYLOAD=a") {
 		t.Errorf("programs' environment = %q, want LIBTUNNEL_ and TUNNELD_ hidden, the rest passed on", env)
 	}
 
@@ -94,23 +94,6 @@ func TestRunSetsEnv(t *testing.T) {
 	_ = New().Run(t.Context(), bulk)
 	if got := os.Getenv("APP_TEST_BULK_4999"); got != "set" {
 		t.Errorf("APP_TEST_BULK_4999 = %q as Run returned, want it set", got)
-	}
-}
-
-// TestRunShortCircuitsARecordID pins a run payload's TUNNELD_RECORD_ID
-// mapped as one at startup is, before the run creates: the engine's record id,
-// and the cache off.
-func TestRunShortCircuitsARecordID(t *testing.T) {
-	for _, name := range []string{v1.RecordIDEnv, v1.NoCacheEnv} {
-		t.Setenv(name, "")
-	}
-	l := New()
-	_ = l.Run(t.Context(), map[string]string{v1.RecordIDEnv: "rec-payload"})
-	<-l.Started()
-	for name, want := range map[string]string{v1.NoCacheEnv: "1"} {
-		if got := os.Getenv(name); got != want {
-			t.Errorf("%s = %q once started, want %q", name, got, want)
-		}
 	}
 }
 
