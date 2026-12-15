@@ -3,6 +3,7 @@ package v1alpha1
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -53,6 +54,18 @@ import (
 // execute runs a built command with args, capturing both streams. Every case
 // here is an offline one — the command fails during validation, before the
 // tunnel is ever dialed — so the tests never touch the network.
+
+// loopback is what a test asks the router through: its listener is TLS
+// under a self-signed certificate, which loopback skips checking on a
+// loopback address and nowhere else.
+var loopback = &http.Client{Transport: &http.Transport{
+	DialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+		host, _, _ := net.SplitHostPort(addr)
+		ip := net.ParseIP(host)
+		return (&tls.Dialer{Config: &tls.Config{ServerName: host, InsecureSkipVerify: ip != nil && ip.IsLoopback()}}).DialContext(ctx, network, addr)
+	},
+}}
+
 func execute(t *testing.T, b v1.Builder, args ...string) (stdout, stderr string, err error) {
 	t.Helper()
 	var out, errOut bytes.Buffer
@@ -1770,7 +1783,7 @@ func TestRun(t *testing.T) {
 		// The token the fake tunnel's secret makes: what an operator
 		// holding the run's spec would send.
 		req.Header.Set("Authorization", "token "+base64.StdEncoding.EncodeToString([]byte("secret-of-foo.tunneld.domain")))
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := loopback.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1804,7 +1817,7 @@ func TestRun(t *testing.T) {
 			if token != "" {
 				req.Header.Set("Authorization", token)
 			}
-			resp, err := http.DefaultClient.Do(req)
+			resp, err := loopback.Do(req)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -1840,7 +1853,7 @@ func TestRun(t *testing.T) {
 		req.Header.Set("Authorization", "token "+base64.StdEncoding.EncodeToString([]byte("secret-of-foo.tunneld.domain")))
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
-		resp, err := http.DefaultClient.Do(req)
+		resp, err := loopback.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1856,7 +1869,7 @@ func TestRun(t *testing.T) {
 		req.Header.Set("Content-Type", "application/json")
 		req.Header.Set("Accept", "application/json, text/event-stream")
 		req.Header.Set("Mcp-Protocol-Version", "2025-06-18")
-		resp2, err := http.DefaultClient.Do(req)
+		resp2, err := loopback.Do(req)
 		if err != nil {
 			t.Fatal(err)
 		}

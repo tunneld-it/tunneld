@@ -17,6 +17,9 @@ package router
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
@@ -28,6 +31,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httputil"
@@ -514,13 +518,34 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	site = gate.Handler(metadata(site, gate))
 	control := route.cors(route.authorize(route.mux))
 	routing, stop := context.WithCancel(context.WithoutCancel(ctx))
-	// HTTP/2 without TLS beside HTTP/1.1: the tunnel sends HooksService
-	// over it (see WithHooks), and everything else over HTTP/1.1.
+	// TLS, under a self-signed certificate the tunnel does not check, so
+	// HTTP/2 is offered beside HTTP/1.1: the tunnel sends HooksService over
+	// it (see WithHooks), and everything else over HTTP/1.1. It never leaves
+	// loopback.
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		_ = l.Close()
+		stop()
+		return nil, fmt.Errorf("router: key: %w", err)
+	}
+	certificate := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(10, 0, 0),
+		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, certificate, certificate, &key.PublicKey, key)
+	if err != nil {
+		_ = l.Close()
+		stop()
+		return nil, fmt.Errorf("router: certificate: %w", err)
+	}
 	protocols := new(http.Protocols)
 	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true)
+	protocols.SetHTTP2(true)
 	srv := &http.Server{
 		Protocols: protocols,
+		TLSConfig: &tls.Config{Certificates: []tls.Certificate{{Certificate: [][]byte{der}, PrivateKey: key}}},
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w = &unstored{ResponseWriter: w}
 			if strings.HasPrefix(r.URL.Path, ControlPath) {
@@ -536,9 +561,9 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 	route.live.mu.Lock()
 	route.live.stops = append(route.live.stops, stop)
 	route.live.mu.Unlock()
-	go func() { _ = srv.Serve(l) }()
+	go func() { _ = srv.ServeTLS(l, "", "") }()
 
-	local := &url.URL{Scheme: "http", Host: l.Addr().String()}
+	local := &url.URL{Scheme: "https", Host: l.Addr().String()}
 	n := 0
 	if origins != nil {
 		n = origins.Len()

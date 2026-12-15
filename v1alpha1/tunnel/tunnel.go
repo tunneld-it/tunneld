@@ -11,9 +11,12 @@ import (
 	"errors"
 	"log/slog"
 	"net/url"
+	"regexp"
 	"sync"
 
+	"github.com/cloudflare/cloudflared/config"
 	"github.com/cloudflare/cloudflared/connection"
+	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel/cloudflared"
 )
@@ -112,7 +115,16 @@ func (t *TunnelImpl) serve(ctx context.Context) error {
 	if t.local == nil {
 		return errors.New("tunnel: no local URL")
 	}
-	tunnel, err := cloudflared.NewTunnel(ctx, cmp.Or(t.provider, v1.DefaultProvider), t.local, t.userAgent, t.token)
+	// The router's one loopback TLS listener, its certificate self-signed:
+	// HooksService over HTTP/2, everything else as cloudflared sends it.
+	origin := (&url.URL{Scheme: t.local.Scheme, Host: t.local.Host}).String()
+	yes := true
+	rules := []config.UnvalidatedIngressRule{
+		{Path: "^" + regexp.QuoteMeta(v1.ControlPath+hooksv1connect.HooksServiceName+"/"), Service: origin,
+			OriginRequest: config.OriginRequestConfig{Http2Origin: &yes, NoTLSVerify: &yes}},
+		{Service: origin, OriginRequest: config.OriginRequestConfig{NoTLSVerify: &yes}},
+	}
+	tunnel, err := cloudflared.NewTunnel(ctx, cmp.Or(t.provider, v1.DefaultProvider), rules, t.userAgent, t.token)
 	if err != nil {
 		return err
 	}

@@ -66,7 +66,7 @@ type Tunnel struct {
 	} `json:"orchestrator"`
 }
 
-// NewTunnel is a new tunnel to what listener serves, over HTTP, from provider ("tunneld.to", or "localhost:8787" for
+// NewTunnel is a new tunnel to the ingress rules' services, from provider ("tunneld.to", or "localhost:8787" for
 // npm run local's Worker), as tunneld asks for one: the ingress it wants, as cloudflared's remote configuration before
 // it's validated. Asked without a token, the provider's 401 names its metadata (RFC 6750); that names the authorization
 // server (RFC 9728), whose metadata names its token endpoint (RFC 8414); and there, GET with the resource is an anonymous
@@ -74,7 +74,7 @@ type Tunnel struct {
 // everything else the supervisor and orchestrator run on, decoded onto cloudflared's types, with its headers (Headers),
 // whose Authorization is the tunnel's own token, cloudflared's TunnelToken: every request after carries it, and so
 // would a POST resuming the tunnel after a restart, in place of signing in.
-func NewTunnel(ctx context.Context, provider string, local *url.URL, product string, token string) (*Tunnel, error) {
+func NewTunnel(ctx context.Context, provider string, rules []config.UnvalidatedIngressRule, product string, token string) (*Tunnel, error) {
 	// The provider's /cloudflared: https, but http on localhost, any port, where npm run local's Worker serves no TLS.
 	tunnel := &Tunnel{
 		provider: &url.URL{Scheme: "https", Host: provider, Path: "/cloudflared"},
@@ -84,7 +84,7 @@ func NewTunnel(ctx context.Context, provider string, local *url.URL, product str
 		tunnel.provider.Scheme = "http"
 	}
 	ingressJSON, _ := json.Marshal(ingress.RemoteConfigJSON{
-		IngressRules: []config.UnvalidatedIngressRule{{Service: "http://" + local.Host}},
+		IngressRules: rules,
 	})
 
 	// Asked with the tunnel's token, when there's one: that tunnel, as it was, its ingress this one.
