@@ -134,8 +134,9 @@ func get(t *testing.T, client *http.Client, req *http.Request) (*http.Response, 
 
 // TestRouteALoneOriginIsRouted pins that one origin with nothing in front of
 // it is routed like any other run, so tunneld's control path answers on every
-// tunnel — and that it gets none of the routing: a bare parameter is
-// the application's own and reaches it untouched.
+// tunnel — and that its own ?<id>, which every address names, is consumed as
+// with several, while a bare parameter naming no origin is the application's
+// own and reaches it untouched.
 func TestRouteALoneOriginIsRouted(t *testing.T) {
 	list := listOf(t, echo(t, "solo"))
 	r := New()
@@ -148,7 +149,8 @@ func TestRouteALoneOriginIsRouted(t *testing.T) {
 		t.Fatalf("Route() = %v, the origin itself; want the router in front of it", got)
 	}
 	base := strings.TrimSuffix(got.String(), "/")
-	for path, want := range map[string]string{"/?1&x": "solo|1&x", "/_tunneld/ping": "pong"} {
+	id := list.At(0).ID()
+	for path, want := range map[string]string{"/?1&x": "solo|1&x", "/?" + id: "solo|", "/?" + id + "&x=y": "solo|x=y", "/_tunneld/ping": "pong"} {
 		req, _ := http.NewRequest(http.MethodGet, base+path, nil)
 		if _, body := get(t, loopback, req); body != want {
 			t.Errorf("GET %s = %q, want %q", path, body, want)

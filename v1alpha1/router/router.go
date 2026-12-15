@@ -967,13 +967,12 @@ func (r *RouterImpl) Cancel() {
 // — status, headers, body untouched — and dialing https origins without
 // verifying them, the way the tunnel engine dials an origin it is handed.
 //
-// With more than one origin a request goes to the origin its bare query
-// parameter names by ID (?3f9a01c2, empty value, dropped from the forwarded
-// query), and anything else, a WebSocket handshake included, to the first.
+// A request goes to the origin its bare query parameter names by ID
+// (?3f9a01c2, empty value, dropped from the forwarded query, a lone origin's
+// too), and anything else, a WebSocket handshake included, to the first.
 // Nothing else is followed: no Referer, no cookie, no memory of a page, so
 // an address that names no origin always reaches the same one. A bare
-// parameter naming no origin is the application's own, and a single origin
-// skips all of it.
+// parameter naming no origin is the application's own.
 //
 // The inbound Host is kept: an origin may key on it, and the stdlib default
 // would rewrite it to the origin's own host.
@@ -1012,15 +1011,13 @@ func (r *RouterImpl) proxy(empty http.Handler) http.Handler {
 	// query to forward with the routing segments dropped.
 	pick := func(in *http.Request) (routed, bool) {
 		dialed, all := current()
-		switch len(all) {
-		case 0:
+		if len(all) == 0 {
 			return routed{}, false
-		case 1:
-			return routed{origin: all[0], dial: dialed[0], query: in.URL.RawQuery}, true
 		}
 		// A segment naming an origin's ID is the routing directive: valued
 		// ones ("x=1") carry '=' and name none. The first wins; every
-		// routing segment is dropped from the forward.
+		// routing segment is dropped from the forward, a lone origin's too,
+		// since every address names its origin.
 		ix, picked := 0, false
 		kept := make([]string, 0, 4)
 		for seg := range strings.SplitSeq(in.URL.RawQuery, "&") {
@@ -1034,7 +1031,7 @@ func (r *RouterImpl) proxy(empty http.Handler) http.Handler {
 				kept = append(kept, seg)
 			}
 		}
-		return routed{origin: all[ix], dial: dialed[ix], several: true, query: strings.Join(kept, "&")}, true
+		return routed{origin: all[ix], dial: dialed[ix], several: len(all) > 1, query: strings.Join(kept, "&")}, true
 	}
 	rp := &httputil.ReverseProxy{
 		Transport: transport(),
