@@ -306,10 +306,10 @@ tunneld is a thin layer over other people's work. Thank you to:
   (`k8s.io/cri-streaming`): Kubernetes' streaming library, which every terminal
   tunneld serves, a container's or a program's, is attached through.
 - **[coder/websocket](https://github.com/coder/websocket)**
-  (`nhooyr.io/websocket`, its former name) and
-  **[gorilla/websocket](https://github.com/gorilla/websocket)**
-  (`github.com/gorilla/websocket`): the WebSockets. coder's arrives through
-  cloudflared. gorilla's is tunneld's own direct dependency, which its tests
+  (`github.com/coder/websocket`, and `nhooyr.io/websocket`, its former name)
+  and **[gorilla/websocket](https://github.com/gorilla/websocket)**
+  (`github.com/gorilla/websocket`): the WebSockets. coder's carries each
+  tunnel connection to the provider's relay. gorilla's is what tunneld's tests
   dial a terminal with, and cloudflared links it too.
 - **[Charm](https://charm.land)**: [Bubble Tea](https://github.com/charmbracelet/bubbletea)
   (`charm.land/bubbletea/v2`), [Ultraviolet](https://github.com/charmbracelet/ultraviolet)
@@ -353,6 +353,8 @@ And the rest of what tunneld requires directly:
 | [`github.com/moby/moby/client`](https://github.com/moby/moby), [`github.com/moby/moby/api`](https://github.com/moby/moby), [`github.com/containerd/errdefs`](https://github.com/containerd/errdefs) | `attach://dockerd`. |
 | [`github.com/spf13/cobra`](https://github.com/spf13/cobra), [`github.com/spf13/pflag`](https://github.com/spf13/pflag), [`github.com/spf13/viper`](https://github.com/spf13/viper) | The command line and its environment. |
 | [`github.com/yuin/goldmark`](https://github.com/yuin/goldmark) | Messages of the day. |
+| [`golang.org/x/oauth2`](https://pkg.go.dev/golang.org/x/oauth2) | The provider's sign-in token, refreshed as it expires. |
+| [`github.com/rs/zerolog`](https://github.com/rs/zerolog), [`github.com/prometheus/client_golang`](https://github.com/prometheus/client_golang) | The logger and metrics cloudflared's supervisor is built with. |
 | [`rsc.io/qr`](https://github.com/rsc/qr) | The QR code a phone reads. |
 | [`github.com/shirou/gopsutil/v4`](https://github.com/shirou/gopsutil) | How much memory is free, which sizes the terminal's history. |
 | [`github.com/go-jose/go-jose/v4`](https://github.com/go-jose/go-jose) | Checking the tokens the provider signs, for Single Sign-On. |
