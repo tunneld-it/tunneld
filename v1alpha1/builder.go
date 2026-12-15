@@ -339,7 +339,7 @@ to stderr. More: https://github.com/tunnel-pizza/tunneld#readme`
 		// what is unusual about this run, and an embedder configuring a
 		// default should not have to read a negation twice.
 		cmd.Flags().BoolVar(&b.noCache, "no-cache", b.noCache,
-			"don't cache the tunnel spec: create a fresh hostname every run [$"+v1.NoCacheEnv+"]")
+			"don't cache the tunnel's token: create a fresh hostname every run [$"+v1.NoCacheEnv+"]")
 		cmd.Flags().StringVar(&b.logLevel, "log-level", b.logLevel,
 			"tunnel log level on stderr: debug, info, warn, error (default: silent) [$"+v1.LogEnv+"]")
 		cmd.Flags().BoolVar(&b.multiview, "multiview", b.multiview,

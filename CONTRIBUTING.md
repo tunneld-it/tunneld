@@ -1022,7 +1022,7 @@ Don't commit secrets. [`.gitignore`](./.gitignore) covers `.env*`, `.claude/`,
 `*.local`, etc. Keep the `*.local` line broad rather than narrowing it to
 names.
 
-The cached tunnel spec needs no entry. It is credentials, and it lands under
+The cached tunnel token needs no entry. It is credentials, and it lands under
 the user's own cache directory, `<user cache dir>/tunneld/`, unless
 `TUNNELD_CACHE_DIR` names another one (in code, `v1alpha1.WithCacheDir`).
 Don't point either at this checkout. `make clean` removes the default cache

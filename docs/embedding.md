@@ -82,7 +82,7 @@ func NewOrigin(u *url.URL) Origin           // u as an origin: its scheme, provi
 // The builder's options. Each seeds a flag's default, so argv still wins.
 func WithName(name string) Option                  // command name; default "tunneld"
 func WithOrigin(origins ...string) Option          // origins, in order; appends across options
-func WithCacheDir(dir string) Option               // cache specs, and the hooks' command records, here instead of the user's cache directory; beats TUNNELD_CACHE_DIR
+func WithCacheDir(dir string) Option               // cache tokens, and the hooks' command records, here instead of the user's cache directory; beats TUNNELD_CACHE_DIR
 func WithLogLevel(level string) Option             // debug|info|warn|error on stderr
 func WithOpen(open bool) Option                    // force the browser decision; unset means derived
 func WithMultiview(multiview bool) Option          // frame the origins together; default true
@@ -133,7 +133,7 @@ type Builder interface {
 }
 
 // Origins is the list a run exposes, with an identity: Key names the tunnel
-// these origins are, which is what the spec cache files it under.
+// these origins are, which is what the cache files its token under.
 type Origins interface {
     Len() int
     At(i int) Origin

@@ -45,7 +45,7 @@ nothing is opened.
 > A run stopped before `run` comes ends quietly, having created nothing.
 >
 > **Don't build an image with a populated `TUNNELD_CACHE_DIR`.** The cached
-> spec is read while the image builds, so every microVM from it would resume
+> token is read while the image builds, so every microVM from it would resume
 > the same hostname and secret. A fresh image has no cache, and each microVM
 > saves its own once its tunnel is up.
 
@@ -133,7 +133,7 @@ working directory.
 
 The router's listener, the one the tunnel reaches, serves `HooksService` at
 the same `/_tunneld/tunneld.hooks.v1.HooksService/<Method>`, for the provider
-holding the tunnel's spec. It needs `Authorization: token <secret>`, the
+holding the tunnel's token. It needs `Authorization: token <secret>`, the
 tunnel's secret base64-encoded, the same token `/_tunneld/mcp` takes; a
 request without it is refused with a 401, Connect's `unauthenticated`. The
 lifecycle hooks are never on it.
@@ -330,7 +330,7 @@ its `#!` line says what runs it. Each script gets:
     `TUNNELD_` name the `run` payload set.
   - **The image's environment** as it is, `TUNNELD_*` and `LIBTUNNEL_*`
     included, and the `run` payload's other names, from `run`'s scripts on.
-  - **Set by tunneld:** `TUNNELD_ENV` (the run's spec file, when it keeps
+  - **Set by tunneld:** `TUNNELD_ENV` (the run's cache file, when it keeps
     one) from the start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, or a
     `run` payload's, from `run`'s scripts on) and `TUNNELD_HOSTNAME` (the
     hostname).

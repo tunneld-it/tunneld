@@ -209,9 +209,9 @@ else is the origins', passed through exactly as it was sent.
 | `GET /_tunneld/callback` | none | where the provider sends a browser back after it signs in |
 
 Everything but `ping`, the login pages and the sign-in's two routes needs
-`Authorization: token <secret>`, the running tunnel's secret base64-encoded —
-the encoding the spec's own JSON gives it, so whoever holds the spec holds the
-token. On a tunnel set to [Single Sign-On](#single-sign-on), a listed
+`Authorization: token <secret>`, the running tunnel's secret base64-encoded:
+the `s` of its `TUNNELD_TOKEN`, exactly as the token carries it, so whoever
+holds the token holds the secret. On a tunnel set to [Single Sign-On](#single-sign-on), a listed
 person's access token opens it too, `.env` excepted: `.env` takes the secret
 (and, for `PATCH`, a grant) and nothing else, whatever the protection.
 `/_tunneld/mcp` takes only a token issued for it. Without one of these, or
@@ -254,7 +254,7 @@ never sent to sign in for a token the tunnel would refuse, and takes the
 secret instead (see [Agents](#agents)).
 
 Every answer under `/_tunneld/`, a `401` included, carries `X-Cache-Key`: the
-run's cache key, the name of the `<key>.env` its spec is saved in.
+run's cache key, the name of the `<key>.env` its token is saved in.
 
 ```sh
 curl https://<host>/_tunneld/ping
@@ -439,15 +439,15 @@ no provider says, and why the path is absolute.
 
 The program starts with `HTTP_ORIGIN` set to the tunnel's origin,
 `https://<hostname>`, the address its first origin answers on. A cached run
-knows its hostname from the spec it resumes and starts the program at once; an
-uncached one starts it once the tunnel is up and its spec is saved, so the
+knows its hostname from the token it resumes and starts the program at once; an
+uncached one starts it once the tunnel is up and its token is saved, so the
 program never starts without it. If the tunnel comes up on another hostname
-than the cache named (the cached spec was refused and a new one created, or a
-new spec arrived mid-run), the run logs a warning and the program keeps the
+than the cache named (the cached token was refused and a new tunnel created, or
+a new token arrived mid-run), the run logs a warning and the program keeps the
 old value until it is restarted (`Ctrl+K` then `q`, `r`). A signal would not
 do: a running program's environment cannot be changed from outside it.
 
-It also starts with `TUNNELD_ENV` naming the run's spec file, which exists by
+It also starts with `TUNNELD_ENV` naming the run's cache file, which exists by
 then and holds the hostname as `TUNNELD_HOSTNAME` among the run's other
 lines. With no file (`--no-cache`, or no cache directory) `TUNNELD_ENV` is
 unset. Neither variable is ever inherited from a run this one was started
@@ -459,7 +459,7 @@ tunnel's token, its secret included). So a tunneld started in a
 run's terminal creates a tunnel of its own rather than being handed this one.
 That keeps them out of `env` and of what the program starts; a program
 running as the same user can still read tunneld's own environment from
-`/proc/<pid>/environ`, and the run's spec file.
+`/proc/<pid>/environ`, and the run's cache file.
 
 A bare argument that names a program on `$PATH` is that origin written short,
 since a word that resolves to a program is not a hostname anybody meant:
@@ -683,7 +683,7 @@ it last said.
 A narrow window drops what it cannot hold, in order: the build first, then the
 counts, and the keys last. Above the frame, centred and one row each, sit the
 messages the provider sent with the create request, as text with their links by name.
-They can change while the run is up: a spec sent to `/_tunneld/.env` that
+They can change while the run is up: a token sent to `/_tunneld/.env` that
 differs from the running one only in its messages is taken in place, with no
 reconnect, and every frame redraws (and resizes, when the number of rows
 changes). An open multiview panel picks the change up on its next load.
@@ -980,7 +980,7 @@ tunnel's own logs at `--log-level`. With the panel on there is one address, and
 every origin it serves is listed beneath it. Whatever the provider said with the
 create — a note, a warning or a caution — is not printed here: it is shown on
 every terminal frame and above the panel's tiles, where the reader is, every
-run, cached spec or fresh.
+run, cached token or fresh.
 
 On a terminal holding both, with `--multiview=false`, that reads as a map:
 
@@ -996,7 +996,7 @@ https://0t8qsb6pq3.tunneld.domain/?1
 one line.** stdout carries exactly one: the address a browser would open (the
 panel's when there is one, otherwise the default origin's), written once the
 tunnel is up, the moment the stop hint would otherwise be printed, and nothing
-after it for the life of the run, even when a new spec brings up a new tunnel.
+after it for the life of the run, even when a new token brings up a new tunnel.
 stderr loses the banner, the origin lines, the spinner and the stop hint, and
 no frame is drawn and no tab opened. `-s` only takes away; it adds nothing to
 stderr. Errors, the logs at `--log-level` and `--qr`'s code still go there. A
@@ -1088,7 +1088,7 @@ default.**
 
 | Flag | Variable | Effect |
 | ---- | -------- | ------ |
-| `--no-cache` | `TUNNELD_NO_CACHE` | Don't cache the tunnel spec: create a fresh hostname every run. Cached, it goes to `<user cache dir>/tunneld/<key>.env` — one file per working directory and set of origins, where the key names that pairing and the banner prints it. Never the working directory by default: a spec is credentials, and a checkout is the one place they must not land. `TUNNELD_CACHE_DIR` moves it, with the run's `.pid` and `.log`, and has no flag; an embedding program's `v1alpha1.WithCacheDir` beats it. |
+| `--no-cache` | `TUNNELD_NO_CACHE` | Don't cache the tunnel's token: create a fresh hostname every run. Cached, it goes to `<user cache dir>/tunneld/<key>.env` — one file per working directory and set of origins, where the key names that pairing and the banner prints it. Never the working directory by default: a token is credentials, and a checkout is the one place they must not land. `TUNNELD_CACHE_DIR` moves it, with the run's `.pid` and `.log`, and has no flag; an embedding program's `v1alpha1.WithCacheDir` beats it. |
 | `--log-level` | `TUNNELD_LOG` | `debug`\|`info`\|`warn`\|`error` on stderr. Default silent. The run's log file and the terminal's log view keep info and above regardless, and debug too when this asks for it; see [Logs](#logs). |
 | `--multiview` | `TUNNELD_MULTIVIEW` | Answer the tunnel's own address with a panel framing every origin. **Default on**, and inert with a single origin, which keeps the bare address for itself. |
 | `--qr` | `TUNNELD_QR` | Print the address as a QR code on stderr once the tunnel is up, beneath the origins it reaches, and open no browser tab (an embedding program's `WithOpen(true)` still opens one): the one address a browser would open, the panel when there is one, so one code however many origins. Plain half-block text with no escapes, light modules drawn, so it reads right on a dark terminal; on a light one it is inverted, which many cameras still read. Error correction is level M, which recovers about 15% of a code where the frame's level L recovers 7%, for a code that is text and may be copied on its way to a phone; for an address of 34 to 37 characters the two are the same size. Not printed when the console is about to draw a frame, where `Ctrl+K` then `r` is the code. **Default off.** |
@@ -1168,7 +1168,7 @@ Two exceptions:
   go unnoticed:
 
 ```
-tunneld: unable to fetch tunnel spec: … (log: /root/.cache/tunneld/<key>.log)
+tunneld: Post "https://tunneld.to/cloudflared": … (log: /root/.cache/tunneld/<key>.log)
 ```
 
 **tunneld as PID 1** (`ENTRYPOINT ["tunneld"]`, nothing handed off): its exit
@@ -1258,7 +1258,7 @@ refused for:
 ```
 
 `env` and `log` are there when the files are. They are paths, not contents:
-the settings file also holds the cached spec, which never leaves it. Every run
+the settings file also holds the cached token, which never leaves it. Every run
 closes the pipe once it has registered.
 
 `-d` needs a run that registers, which the binary's always does and an
@@ -1280,7 +1280,7 @@ script: each run's `pid` and `key`, then, those it has, its `address`, the
 `addresses` of its origins as a run prints them, its directory as `cwd`, its
 `origins` as served, and the paths of its settings file, `env`, and its
 `log`. Every path is absolute. The settings file's path, never what it
-holds, since the spec is one of the settings:
+holds, since the token is one of the settings:
 
 ```json
 [{"pid":73146,"key":"894bb9b319b7b699","address":"https://0tc62f7m9b.tunneld.domain/","addresses":["https://0tc62f7m9b.tunneld.domain/?0","https://0tc62f7m9b.tunneld.domain/?1"],"cwd":"/Users/me/project","origins":["http://localhost:3000","exec:///bin/bash"],"env":"/Users/me/Library/Caches/tunneld/894bb9b319b7b699.env","log":"/Users/me/Library/Caches/tunneld/894bb9b319b7b699.log"}]
@@ -1305,8 +1305,8 @@ More than one word after it is refused too. A restart is `tunneld -k`, then
 reaped it, as a shell that is PID 1 may not, counts as stopped.
 
 **How `-k` finds a run.** The binary registers every run as `<key>.pid` in the
-cache directory, beside the `<key>.env` its spec is cached in — whether or
-not the spec is, since `--no-cache` is about the hostname and a run that creates
+cache directory, beside the `<key>.env` its token is cached in — whether or
+not the token is, since `--no-cache` is about the hostname and a run that creates
 a fresh one is still a run. It holds the file open for as long as it runs and
 removes it after teardown, and locks it. `-k` signals the pid written in each
 file whose lock is held, and nothing else: the kernel drops the lock however a
@@ -1387,7 +1387,7 @@ of them.
 
 - **stderr** shows what `--log-level` asks for, and nothing by default.
 - **The terminal's log view** (`Ctrl+K` then `l`) keeps the recent lines.
-- **The log file**, `<key>.log` beside the cached spec in
+- **The log file**, `<key>.log` beside the cached token in
   `<user cache dir>/tunneld/`, keeps the whole run. It is opened as soon as
   the run knows its key, and what was logged before that is written in first.
   Each run appends behind a `--- <time> pid <n>` line, so a restart keeps the
@@ -1472,7 +1472,7 @@ Changing it on a running tunnel is a `PATCH` to `/_tunneld/.env`:
   line out; or
 - with a **grant**: every `GET /_tunneld/.env` made with the secret answers an
   `X-Tunneld-Grant`, a single-use token good for a minute that may change only
-  `TUNNELD_WWW_AUTHENTICATE`, never the spec. A provider hands it to the
+  `TUNNELD_WWW_AUTHENTICATE`, never the token. A provider hands it to the
   owner's browser, which PATCHes the tunnel directly with
   `Authorization: Bearer <grant>`, so neither the password nor its hash passes
   through the provider. The answer is `204` with `X-Tunneld-Authenticate`.
@@ -1530,7 +1530,7 @@ What a visitor gets:
   The tunnel signs in as its own OAuth client, `/_tunneld/client.json`, which
   names a key of its own (`private_key_jwt`, one Ed25519 key in `jwks`)
   derived from the tunnel's secret with HKDF-SHA256, so whoever holds the
-  spec holds the key. tunneld signs the sign-in's code exchange with it
+  token holds the key. tunneld signs the sign-in's code exchange with it
   ([RFC 7523](https://www.rfc-editor.org/rfc/rfc7523) §2.2), and the
   provider checks it against that document. Before the run has a secret,
   the document is a `503` with `Retry-After: 2`.
@@ -1594,8 +1594,8 @@ after construction still lands.
 | Variable | Mirrors | Effect |
 | -------- | ------- | ------ |
 | `TUNNELD_ORIGINS` | the arguments | Local origins, comma-separated in the order argv would take them. An origin URL containing a literal comma has to arrive as an argument, which is parsed for no separator. |
-| `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip the spec cache, so every run creates a fresh hostname. Any value `strconv.ParseBool` accepts. |
-| `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached spec, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A spec is credentials, so one inside a checkout is one `git add` can commit. `-k` and `-l` look there too. `make clean` does not remove it. |
+| `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip caching the tunnel's token, so every run creates a fresh hostname. Any value `strconv.ParseBool` accepts. |
+| `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached token, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A token is credentials, so one inside a checkout is one `git add` can commit. `-k` and `-l` look there too. `make clean` does not remove it. |
 | `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768` (IPv6 and IPv4), or `0.0.0.0:32768` (IPv4 alone): see [A microVM's hooks](./hooks.md). Set, the tunnel is created only once the provider's `run` hook comes. Unset, none is opened and the tunnel starts at once. Nothing but what reaches the address guards it. |
 | `TUNNELD_HOOKS_DIR` | *(no flag)* | The directory whose executables answer a microVM's lifecycle hooks: see [A microVM's hooks](./hooks.md#lifecycle-hooks). Unset, `/etc/tunneld/hooks.d`. |
 | `TUNNELD_HOOKS_PATHS` | *(no flag)* | Lifecycle paths served beside the providers' own, comma-separated. |
