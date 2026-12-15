@@ -173,7 +173,9 @@ jobs:
       # one, so a dependency bump rebuilds what moved rather than everything
       # (setup-go's own cache has no fallback: a miss was a cold build, near
       # 11 minutes on macOS Intel). Saved from main only, at the end, so a
-      # pull request spends nothing uploading.
+      # pull request spends nothing uploading. The last fallback is what
+      # setup-go saved, the same two directories under its own key, with the
+      # architecture in lower case.
       - name: go cache paths
         id: go-cache
         run: |
@@ -182,6 +184,7 @@ jobs:
             echo "mod=$(go env GOMODCACHE)"
             echo "key=go-${{ runner.os }}-${{ runner.arch }}-$(go env GOVERSION)-${{ hashFiles('go.sum') }}"
             echo "prefix=go-${{ runner.os }}-${{ runner.arch }}-$(go env GOVERSION)-"
+            echo "setup_go=setup-go-${{ runner.os }}-$(tr '[:upper:]' '[:lower:]' <<<"${{ runner.arch }}")-"
           } >> "$GITHUB_OUTPUT"
 
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -194,6 +197,7 @@ jobs:
           restore-keys: |
             ${{ steps.go-cache.outputs.prefix }}
             go-${{ runner.os }}-${{ runner.arch }}-
+            ${{ steps.go-cache.outputs.setup_go }}
 
       - name: gofmt
         # Linux-only: actions/checkout on Windows normalizes line endings to
