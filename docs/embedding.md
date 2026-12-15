@@ -205,6 +205,13 @@ github.com/tunnel-pizza/tunneld           — package main. Signals → context 
                                             Execute, and nothing else.
 github.com/tunnel-pizza/tunneld/v1        — stable Builder contract, the Err*
                                             sentinels, the env/default constants.
+github.com/tunnel-pizza/tunneld/v1/cloudflared — the /cloudflared client:
+                                            NewTunnel asks the provider for a
+                                            tunnel (or takes one up by its
+                                            token), NewSupervisor runs
+                                            cloudflared's supervisor on it.
+                                            tunneld runs on it, and so does
+                                            tunneld.it's own end-to-end test.
 github.com/tunnel-pizza/tunneld/v1alpha1  — current implementation: command
                                             assembly, the tunnel it runs, the
                                             version resolution. May change

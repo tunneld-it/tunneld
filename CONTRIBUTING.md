@@ -13,6 +13,7 @@ Deep-link by filename; line numbers will drift.
 | Process shell (signals → context → Execute)    | [`main.go`](./main.go)                                           |
 | Stable interface (`Builder`)                   | [`v1/v1.go`](./v1/v1.go)                                         |
 | `Origin`, `Scheme`, `Provider` (aliased in `v1`) | [`v1/origin/`](./v1/origin)                                    |
+| The `/cloudflared` client: a tunnel from the provider and cloudflared's supervisor on it, tunneld's and tunneld.it's own | [`v1/cloudflared/`](./v1/cloudflared) |
 | Shapes in tunneld's answers that need nothing from `v1alpha1` (`Machine`, `Session`) | [`v1/types/`](./v1/types)                                   |
 | `Err*` sentinels + env / default constants     | [`v1/v1.go`](./v1/v1.go)                                         |
 | `New`, `BuilderImpl`, the internal contracts + options | [`v1alpha1/v1alpha1.go`](./v1alpha1/v1alpha1.go)                 |

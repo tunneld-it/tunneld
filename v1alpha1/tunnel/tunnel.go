@@ -18,7 +18,7 @@ import (
 	"github.com/cloudflare/cloudflared/connection"
 	"github.com/tunnel-pizza/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunnel-pizza/tunneld/v1"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel/cloudflared"
+	"github.com/tunnel-pizza/tunneld/v1/cloudflared"
 )
 
 // The lines of a run's cache file that are the tunnel's: the token a run
