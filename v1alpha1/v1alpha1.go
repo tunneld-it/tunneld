@@ -28,7 +28,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/kubernetes"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
@@ -137,11 +136,8 @@ type Console = console.Console
 type Display = display.Display
 
 // WithDisplay replaces what serves the tunnel's bare address and opens it
-// once the tunnel is live. The default is display.New(display.WithMotd(board)):
-// the panel from multiview.html, and the host's browser launched as-is, with
-// board the one motd instance New also gives WithMotd, so the panel shows
-// what the builder learned. A replacement that should show the messages is
-// built with that same board.
+// once the tunnel is live. The default is display.New(): the panel from
+// multiview.html, and the host's browser launched as-is.
 func WithDisplay(display Display) Option {
 	return func(b *BuilderImpl) { b.display = display }
 }
@@ -164,9 +160,6 @@ type Attacher = attach.Attacher
 func WithConsole(c Console) Option {
 	return func(b *BuilderImpl) { b.console = c }
 }
-
-// Motd is motd.Motd.
-type Motd = motd.Motd
 
 // Auth is auth.Auth.
 type Auth = auth.Auth
@@ -191,26 +184,13 @@ func WithHooks(h Hooks) Option {
 
 // Run is one run's tunnel, from its spec to its end: created from the spec,
 // brought up and put in front of everybody — the addresses, the map, the
-// attached origins told where they answer from, the provider's messages, the
-// browser or the console, the save, a waiting launcher handed back — and waited
+// attached origins told where they answer from, the browser or the console, the save, a waiting launcher handed back — and waited
 // on until the run is over. Everything the run settled before its first tunnel,
 // and every collaborator a tunnel is shown through, is handed over with the
 // call. Nil for a run told to stop; the tunnel's error when it fails to come up
 // or ends on its own.
 type Run interface {
 	Run(ctx context.Context, opts ...run.Option) error
-}
-
-// WithMotd replaces what keeps and renders the provider's messages of the day.
-// The default is motd.New(), shared into the attacher and the display; a
-// replacement is shared the same way by whoever builds it:
-//
-//	board := motd.New()
-//	v1alpha1.New(v1alpha1.WithMotd(board),
-//	    v1alpha1.WithDisplay(display.New(display.WithMotd(board))),
-//	    v1alpha1.WithAttacher(attach.New(attach.WithMotd(board), …)))
-func WithMotd(m Motd) Option {
-	return func(b *BuilderImpl) { b.motd = m }
 }
 
 // WithAuth replaces what stands between a visitor and everything the tunnel
@@ -264,12 +244,11 @@ func WithRun(r Run) Option {
 // program. The default is
 //
 //	attach.New(attach.WithTargets(docker.New(), shell.New()), attach.WithBanner(…),
-//	    attach.WithLogs(log), attach.WithMotd(board))
+//	    attach.WithLogs(log))
 //
 // attach serves, and each provider resolves the one scheme it answers. log
-// is the logging New shares with the console and board the motd instance it
-// gives WithMotd; a replacement built without them serves a frame whose logs
-// view is empty and with no messages above it.
+// is the logging New shares with the console; a replacement built without it
+// serves a frame whose logs view is empty.
 func WithAttacher(attacher Attacher) Option {
 	return func(b *BuilderImpl) { b.attacher = attacher }
 }
@@ -283,7 +262,6 @@ var (
 	_ Attacher   = (*attach.AttacherImpl)(nil)
 	_ Router     = (*router.RouterImpl)(nil)
 	_ Console    = (*console.ConsoleImpl)(nil)
-	_ Motd       = (*motd.MotdImpl)(nil)
 	_ Auth       = (*auth.AuthImpl)(nil)
 	_ Hooks      = (*hooks.HooksImpl)(nil)
 	_ Run        = (*run.RunImpl)(nil)
@@ -311,24 +289,18 @@ func New(opts ...Option) *BuilderImpl {
 	// the level.
 	log := logs.New()
 
-	// One board for the three places a message is shown, built before the
-	// builder for the same reason the ring is: the attacher and the display
-	// are constructed here with it, and the builder learns into it later.
-	board := motd.New()
-
 	// The builder first, so the default auth can read the run's secret and
 	// owner off it: which cache a run uses is only settled in Command.
 	b := &BuilderImpl{log: log}
 	b = v1.Apply(b,
 		WithMultiview(v1.DefaultMultiview),
-		WithMotd(board),
 		WithAuth(auth.New(auth.WithSecret(b.secret), auth.WithOwner(b.owner), auth.WithAuthorizationServer(b.authorizationServer), auth.WithLog(log.Logger()))),
 		WithRun(run.New()),
 		WithTunnelFactory(func(ctx context.Context, spec string, opts ...tunnel.Option) Tunnel {
 			return tunnel.New(ctx, spec, opts...)
 		}),
 		WithCache(cache.New()),
-		WithDisplay(display.New(display.WithMotd(board))),
+		WithDisplay(display.New()),
 		WithRouter(router.New()),
 		WithHooks(hooks.New(hooks.WithLog(log.Logger()))),
 		WithKubernetes(kubernetes.New()),
@@ -342,7 +314,6 @@ func New(opts ...Option) *BuilderImpl {
 			// Built here, before a flag has been parsed: no run to name yet.
 			attach.WithBanner(b.banner),
 			attach.WithLogs(log),
-			attach.WithMotd(board),
 		)),
 	)
 	return v1.Apply(b, opts...)
@@ -432,9 +403,6 @@ type BuilderImpl struct {
 	// streams it actually got, and the browser package decides whether it is
 	// what the tunnel gets put in front of.
 	console Console
-
-	// motd keeps what the provider said with the spec for every surface.
-	motd Motd
 
 	// auth stands between a visitor and everything the tunnel serves.
 	auth Auth

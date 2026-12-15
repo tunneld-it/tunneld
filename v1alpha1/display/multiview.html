@@ -32,9 +32,6 @@
     --chip:   #ffaf00;   /* 214 */
     --ink:    #080808;   /* 232 */
     --paper:  #eeeeee;   /* 255 */
-    --note:    #00d7ff;  /* 45 */
-    --warning: #ffaf00;  /* 214 */
-    --caution: #ff0000;  /* 196 */
     /* One cell of the terminal's grid. These are the panel's own guess for a
        page with no terminal on it; when a tile holds one, the script below
        reads the cell that terminal actually settled on and sets these, so a
@@ -65,28 +62,6 @@
   body::-webkit-scrollbar-thumb { background: #333; }
   body::-webkit-scrollbar-thumb:hover { background: var(--hint); }
   body::-webkit-scrollbar-corner { background: transparent; }
-
-  /* The provider's word, in the bar the frame draws on its own top row: one
-     row per message, solid in the colour of how loudly it was said, the
-     text bold in the inverse. Edge to edge and stacked flush. */
-  .motd { flex: none; display: flex; flex-direction: column; }
-  .message {
-    height: var(--row);
-    overflow: hidden;
-    white-space: nowrap;
-    text-overflow: ellipsis;
-    text-align: center;
-    padding: 0 1ch;
-    font-weight: 700;
-    background: #333;
-    color: var(--paper);
-  }
-  .message p { display: inline; margin: 0; }
-  .message .label { margin-right: 1ch; }
-  .message a { color: inherit; text-decoration: underline; }
-  .message-note    { background: var(--note);    color: var(--ink); }
-  .message-warning { background: var(--warning); color: var(--ink); }
-  .message-caution { background: var(--caution); color: var(--paper); }
 
   /* The board: two frames across, each the size the flex line hands it. A
      wrapped flex container with a definite height shares its leftover space
@@ -213,13 +188,6 @@
 </head>
 <body>
 
-{{- if .Messages}}
-<header class="motd">
-  {{- range .Messages}}
-  <div class="message message-{{.Severity}}">{{if .Severity}}<span class="label">{{.Label}}</span> {{end}}{{.HTML}}</div>
-  {{- end}}
-</header>
-{{- end}}
 <main class="grid">
   {{- range .Origins}}
   {{- if .Terminal}}

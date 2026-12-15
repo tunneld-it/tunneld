@@ -156,7 +156,7 @@ func TestString(t *testing.T) {
 // asked for fresh on every GET; a bare 404 before anything is saved; for
 // PATCH, a 400 naming the line for a body that does not parse, a 413 for one
 // too big, a 200 for one that does, the file GET answered included, handing
-// its LIBTUNNEL_SPEC on to Spec, and a 429
+// its TUNNELD_TOKEN on to Spec, and a 429
 // with Retry-After for a second while the first is still being applied; a 405 naming GET for
 // any other method; and never stored on the way, any of them.
 func TestHandlers(t *testing.T) {
@@ -210,11 +210,11 @@ func TestHandlers(t *testing.T) {
 			t.Errorf("PATCH .env, %s = %d %q; want %d naming %q", tc.name, w.Code, w.Body, tc.want, tc.says)
 		}
 	}
-	// What a PATCH hands on is its LIBTUNNEL_SPEC alone, quotes off; a PATCH
+	// What a PATCH hands on is its TUNNELD_TOKEN alone, quotes off; a PATCH
 	// without one hands on nothing.
 	var logged strings.Builder
 	sent := cache.New(cache.WithLog(slog.New(slog.NewTextHandler(&logged, nil))))
-	if w := askOf(sent, http.MethodPatch, "TUNNELD_LOG=debug\nLIBTUNNEL_SPEC='{\"v\":1}'\n"); w.Code != http.StatusOK {
+	if w := askOf(sent, http.MethodPatch, "TUNNELD_LOG=debug\nTUNNELD_TOKEN='{\"v\":1}'\n"); w.Code != http.StatusOK {
 		t.Errorf("PATCH .env with a spec = %d %q, want 200", w.Code, w.Body)
 	}
 	// Said on the log, with what was ignored — and never the spec itself,
@@ -234,10 +234,10 @@ func TestHandlers(t *testing.T) {
 		t.Errorf("PATCH .env without a spec = %d, %d specs waiting; want 200 and none", w.Code, len(sent.Spec()))
 	}
 	waiting := cache.New()
-	if w := askOf(waiting, http.MethodPatch, "LIBTUNNEL_SPEC=first\n"); w.Code != http.StatusOK {
+	if w := askOf(waiting, http.MethodPatch, "TUNNELD_TOKEN=first\n"); w.Code != http.StatusOK {
 		t.Errorf("first PATCH .env = %d %q, want 200", w.Code, w.Body)
 	}
-	if w := askOf(waiting, http.MethodPatch, "LIBTUNNEL_SPEC=second\n"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
+	if w := askOf(waiting, http.MethodPatch, "TUNNELD_TOKEN=second\n"); w.Code != http.StatusTooManyRequests || w.Header().Get("Retry-After") != "1" {
 		t.Errorf("second PATCH .env, the first unapplied = %d %q, Retry-After %q; want 429, Retry-After 1", w.Code, w.Body, w.Header().Get("Retry-After"))
 	}
 	if w := get(); w.Code != http.StatusNotFound || w.Body.Len() != 0 {
@@ -578,7 +578,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 	got := string(body)
 
 	for _, want := range []string{
-		tunnel.SpecEnv + "='" + envelope + "'",
+		tunnel.TokenEnv + "='" + envelope + "'",
 		tunnel.HostnameEnv + "='brave-otter.tunneld.domain'",
 		"PWD='/work/project'",
 		"TUNNELD_ORIGINS='http://localhost:3000'",
@@ -599,7 +599,7 @@ func TestSaveRecordsWhatTheRunWas(t *testing.T) {
 
 	// The spec leads, because it is the only line that does anything. The rest
 	// is sorted, so two files of the same run diff as the same file.
-	if !strings.HasPrefix(got, tunnel.SpecEnv+"=") {
+	if !strings.HasPrefix(got, tunnel.TokenEnv+"=") {
 		t.Errorf("cache file does not open with the spec:\n%s", got)
 	}
 	tracking := strings.Split(strings.TrimSpace(got), "\n")[1:]
@@ -733,7 +733,7 @@ func TestMutables(t *testing.T) {
 	// A spec plus the variable while the spec slot is full: 429, nothing applied.
 	c.Save(cache.WithSpec(envelope)) // fills the slot again
 	before := len(*applied)
-	if rec := call(c, "PATCH", "", "LIBTUNNEL_SPEC='"+envelope+"'\n"+line); rec.Code != 429 || len(*applied) != before {
+	if rec := call(c, "PATCH", "", "TUNNELD_TOKEN='"+envelope+"'\n"+line); rec.Code != 429 || len(*applied) != before {
 		t.Errorf("busy = %d, applied %d; want 429, none", rec.Code, len(*applied)-before)
 	}
 }
@@ -759,7 +759,7 @@ func TestLoadReadsMutables(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			dir := t.TempDir()
 			o := run(t, "http://localhost:3000")
-			write(t, dir, o, "LIBTUNNEL_SPEC='"+envelope+"'\n"+tc.line)
+			write(t, dir, o, "TUNNELD_TOKEN='"+envelope+"'\n"+tc.line)
 			c := cache.New(cache.WithDir(dir))
 			c.Load(cache.WithOrigins(o))
 			if v, set := c.Mutable(v1.WWWAuthenticateEnv); v != tc.want || set != tc.wantSet {
@@ -787,8 +787,8 @@ func TestGrants(t *testing.T) {
 	if !granted(c, "bearer "+grant) || granted(c, "token "+grant) || granted(c, "Bearer") {
 		t.Error("the grant read under another spelling of the scheme")
 	}
-	if rec := call(c, "PATCH", "Bearer "+grant, "LIBTUNNEL_SPEC='x'"); rec.Code != 403 {
-		t.Errorf("a grant naming LIBTUNNEL_SPEC = %d, want 403", rec.Code)
+	if rec := call(c, "PATCH", "Bearer "+grant, "TUNNELD_TOKEN='x'"); rec.Code != 403 {
+		t.Errorf("a grant naming TUNNELD_TOKEN = %d, want 403", rec.Code)
 	}
 	if rec := call(c, "PATCH", "Bearer "+grant, v1.WWWAuthenticateEnv+"=bad"); rec.Code != 400 || !granted(c, "Bearer "+grant) {
 		t.Errorf("a refused value = %d, grant live %v; want 400 and the grant kept", rec.Code, granted(c, "Bearer "+grant))
@@ -867,7 +867,7 @@ func (refuser) Unauthorized(w http.ResponseWriter, _ *http.Request) {
 // each carrying a spec and the variable leave one applied and one refused.
 func TestConcurrentPatches(t *testing.T) {
 	c, applied := mutableCache(t)
-	body := "LIBTUNNEL_SPEC='" + envelope + "-2'\n" + v1.WWWAuthenticateEnv + "='" + authValue + "'"
+	body := "TUNNELD_TOKEN='" + envelope + "-2'\n" + v1.WWWAuthenticateEnv + "='" + authValue + "'"
 	var wg sync.WaitGroup
 	codes := make([]int, 2)
 	for i := range 2 {
@@ -893,13 +893,13 @@ func TestASpecBeingAppliedRefusesAnother(t *testing.T) {
 	default:
 	}
 	spec := func(n string) int {
-		return call(c, "PATCH", "", "LIBTUNNEL_SPEC='"+envelope+"-"+n+"'").Code
+		return call(c, "PATCH", "", "TUNNELD_TOKEN='"+envelope+"-"+n+"'").Code
 	}
 	if code := spec("2"); code != 200 {
 		t.Fatalf("first spec PATCH = %d, want 200", code)
 	}
 	<-c.Spec() // the run takes it and starts a respec
-	rec := call(c, "PATCH", "", "LIBTUNNEL_SPEC='"+envelope+"-3'")
+	rec := call(c, "PATCH", "", "TUNNELD_TOKEN='"+envelope+"-3'")
 	if rec.Code != 429 || rec.Header().Get("Retry-After") == "" {
 		t.Errorf("a spec PATCH mid-respec = %d, Retry-After %q; want 429 with one", rec.Code, rec.Header().Get("Retry-After"))
 	}

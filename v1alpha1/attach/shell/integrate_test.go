@@ -78,7 +78,7 @@ func TestIntegratedUnsetsWhatStartupFilesExportBack(t *testing.T) {
 	t.Setenv(tunnel.HostnameEnv, "host")
 	t.Setenv(v1.SpecPathEnv, "/spec.env")
 	const exportBack = "export TUNNELD_RECORD_ID=back TUNNELD_PROVIDER=back\n"
-	const script = `printf 'rec=%s prov=%s host=%s spec=%s unset=%s' "${TUNNELD_RECORD_ID-gone}" "${TUNNELD_PROVIDER-gone}" "${LIBTUNNEL_HOSTNAME-gone}" "${TUNNELD_ENV-gone}" "${TUNNELD_UNSET-gone}"`
+	const script = `printf 'rec=%s prov=%s host=%s spec=%s unset=%s' "${TUNNELD_RECORD_ID-gone}" "${TUNNELD_PROVIDER-gone}" "${TUNNELD_HOSTNAME-gone}" "${TUNNELD_ENV-gone}" "${TUNNELD_UNSET-gone}"`
 	for _, name := range []string{"bash", "zsh", "dash", "ksh"} {
 		t.Run(name, func(t *testing.T) {
 			path, err := exec.LookPath(name)

@@ -419,11 +419,10 @@ func TestAttachKeepsThePasswordFromTheProgram(t *testing.T) {
 		t.Skip("the fixture is a /bin/sh script")
 	}
 	t.Setenv(v1.WWWAuthenticateEnv, `Basic pw="$pbkdf2-sha256$i=600000$c2FsdA$aGFzaA"`)
-	t.Setenv(tunnel.TokenEnv, "a.create.token")
-	t.Setenv(tunnel.SpecEnv, `{"backend":"cloudflare","spec":{"secret":"c2VjcmV0"}}`)
+	t.Setenv(tunnel.TokenEnv, `{"backend":"cloudflare","spec":{"secret":"c2VjcmV0"}}`)
 	t.Setenv("APP_ENV_FIXTURE", "kept")
 	path := filepath.Join(t.TempDir(), "tunneld-env-fixture")
-	script := "#!/bin/sh\nprintf 'AUTH:%s|TOKEN:%s|SPEC:%s|KEPT:%s\\n' \"${TUNNELD_WWW_AUTHENTICATE-unset}\" \"${LIBTUNNEL_TOKEN-unset}\" \"${LIBTUNNEL_SPEC-unset}\" \"$APP_ENV_FIXTURE\"\n"
+	script := "#!/bin/sh\nprintf 'AUTH:%s|TOKEN:%s|SPEC:%s|KEPT:%s\\n' \"${TUNNELD_WWW_AUTHENTICATE-unset}\" \"${LIBTUNNEL_TOKEN-unset}\" \"${TUNNELD_TOKEN-unset}\" \"$APP_ENV_FIXTURE\"\n"
 	if err := os.WriteFile(path, []byte(script), 0o755); err != nil {
 		t.Fatalf("writing the fixture: %v", err)
 	}

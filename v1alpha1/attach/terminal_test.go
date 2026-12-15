@@ -153,7 +153,7 @@ func TestTerminalScreen(t *testing.T) {
 	target.out = "\x1b]2;my title\ahello\r\nworld"
 	sess := serveFake(t, target).session
 	term := Terminal(sess)
-	pane := paneOf(remotecommand.TerminalSize{Width: defaultCols, Height: defaultRows}, sess.bannerRows())
+	pane := paneOf(remotecommand.TerminalSize{Width: defaultCols, Height: defaultRows})
 
 	var got Screen
 	deadline := time.Now().Add(5 * time.Second)
@@ -227,7 +227,7 @@ func TestTerminalRunsAgainAtTheSettledSize(t *testing.T) {
 
 	s.session.mu.Lock()
 	s.session.size = remotecommand.TerminalSize{Width: 100, Height: 30}
-	pane := paneOf(s.session.size, s.session.bannerRows())
+	pane := paneOf(s.session.size)
 	s.session.mu.Unlock()
 
 	if _, err := Terminal(s.session).Send("a", Input{Text: "x"}); err != nil {
@@ -345,7 +345,7 @@ func TestTerminalWaitGoesQuiet(t *testing.T) {
 		// bubble outlives it, and the writes reach its screen through the sink.
 		target := newFakeTarget("api", true, true)
 		target.repeat = true
-		s := newSession(t.Context(), target, testBanner, testLogs{}, nil, nil, true, nil, slog.New(slog.DiscardHandler))
+		s := newSession(t.Context(), target, testBanner, testLogs{}, nil, true, nil, slog.New(slog.DiscardHandler))
 		defer func() { _ = s.out.em.Close() }() // ends the goroutine draining its replies
 		out := &sink{s}
 		_, _ = out.Write([]byte("\x1b[?1049h\x1b[2J\x1b[HCPU 3%"))

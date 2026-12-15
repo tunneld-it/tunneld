@@ -139,7 +139,7 @@ type CacheImpl struct {
 	mu sync.Mutex
 
 	// specs is every spec the cache takes, as Spec hands them on: each
-	// WithSpec, and each LIBTUNNEL_SPEC a PATCH sends. Room for one waiting,
+	// WithSpec, and each TUNNELD_TOKEN a PATCH sends. Room for one waiting,
 	// and nobody blocks on it: WithSpec replaces one still waiting with its
 	// own, the latest being the one that matters, and a PATCH that finds one
 	// waiting is refused rather than dropped.
@@ -380,7 +380,7 @@ func (c *CacheImpl) issueGrant() string {
 	token := base64.RawURLEncoding.EncodeToString(b)
 	var vars []string
 	for name := range MUTABLE_VARS {
-		if name != tunnel.SpecEnv {
+		if name != tunnel.TokenEnv {
 			vars = append(vars, name)
 		}
 	}
@@ -447,7 +447,7 @@ func (c *CacheImpl) Origins() v1.Origins         { return c.origins }
 func (c *CacheImpl) Tracking() map[string]string { return c.tracking }
 
 // Spec is every spec the cache takes, as it takes them: each WithSpec — so
-// each Save given one — and each LIBTUNNEL_SPEC a PATCH to .env sends. It
+// each Save given one — and each TUNNELD_TOKEN a PATCH to .env sends. It
 // holds one at a time, and nothing is waiting on it until something reads.
 func (c *CacheImpl) Spec() <-chan string { return c.specs }
 
@@ -470,7 +470,7 @@ func (c *CacheImpl) path(origins v1.Origins) string {
 // a run whose origins name no file here has never had a tunnel, whatever other
 // runs in the same directory have.
 //
-// It returns the envelope rather than setting LIBTUNNEL_SPEC, which is what
+// It returns the envelope rather than setting TUNNELD_TOKEN, which is what
 // this used to do. Both reach libtunnel's one credential chain, where a spec is
 // a hint that rides the create request, but the variable outranks a spec handed
 // to From — so writing it here would put a cached tunnel above the live parent
@@ -505,7 +505,7 @@ func (c *CacheImpl) Load(opts ...Option) string {
 	}
 
 	// viper lower-cases the keys it parses.
-	spec := v.GetString(strings.ToLower(tunnel.SpecEnv))
+	spec := v.GetString(strings.ToLower(tunnel.TokenEnv))
 	if spec == "" {
 		log.Warn("the tunnel cache names no spec", "path", path)
 		return ""
@@ -513,7 +513,7 @@ func (c *CacheImpl) Load(opts ...Option) string {
 	// The mutables the file holds, present-and-empty included: a bare line is
 	// a choice of public, distinct from a file that never named the variable.
 	for name := range MUTABLE_VARS {
-		if name == tunnel.SpecEnv {
+		if name == tunnel.TokenEnv {
 			continue
 		}
 		if key := strings.ToLower(name); v.InConfig(key) {
@@ -719,9 +719,9 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 				return !MUTABLE_VARS[name]
 			})
 			slices.Sort(ignored)
-			spec, hasSpec := vars[tunnel.SpecEnv]
+			spec, hasSpec := vars[tunnel.TokenEnv]
 			for _, name := range slices.Sorted(maps.Keys(vars)) {
-				if name == tunnel.SpecEnv {
+				if name == tunnel.TokenEnv {
 					continue
 				}
 				m, ok := c.mutables[name]
@@ -745,7 +745,7 @@ func (c *CacheImpl) dotenvHandler() http.HandlerFunc {
 			// Apply: nothing below can fail.
 			applied := false
 			for name, value := range vars {
-				if name == tunnel.SpecEnv {
+				if name == tunnel.TokenEnv {
 					continue
 				}
 				c.mutables[name].apply(value)
@@ -812,7 +812,7 @@ const maxDotenv = 64 << 10
 
 // MUTABLE_VARS is every variable a PATCH may change: the handler keeps these
 // from what parseDotenv read and drops the rest.
-var MUTABLE_VARS = map[string]bool{tunnel.SpecEnv: true, v1.WWWAuthenticateEnv: true}
+var MUTABLE_VARS = map[string]bool{tunnel.TokenEnv: true, v1.WWWAuthenticateEnv: true}
 
 // dotenvName is what a variable may be called: a letter or an underscore, then
 // letters, digits and underscores — a name a shell can export.
@@ -879,7 +879,7 @@ func (c *CacheImpl) renderFor(served bool) string {
 	if c.spec == "" {
 		return ""
 	}
-	lines := []string{assign(tunnel.SpecEnv, c.spec)}
+	lines := []string{assign(tunnel.TokenEnv, c.spec)}
 	// Never read back: the owner is the latest create's answer, not the file's.
 	if c.owner != "" {
 		lines = append(lines, assign(v1.OwnerEnv, c.owner))

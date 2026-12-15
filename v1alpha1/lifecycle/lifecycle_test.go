@@ -24,7 +24,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/util/envutil"
 )
 
@@ -102,13 +101,13 @@ func TestRunSetsEnv(t *testing.T) {
 // mapped as one at startup is, before the run creates: the engine's record id,
 // and the cache off.
 func TestRunShortCircuitsARecordID(t *testing.T) {
-	for _, name := range []string{v1.RecordIDEnv, tunnel.RecordIDEnv, v1.NoCacheEnv} {
+	for _, name := range []string{v1.RecordIDEnv, v1.NoCacheEnv} {
 		t.Setenv(name, "")
 	}
 	l := New()
 	_ = l.Run(t.Context(), map[string]string{v1.RecordIDEnv: "rec-payload"})
 	<-l.Started()
-	for name, want := range map[string]string{tunnel.RecordIDEnv: "rec-payload", v1.NoCacheEnv: "1"} {
+	for name, want := range map[string]string{v1.NoCacheEnv: "1"} {
 		if got := os.Getenv(name); got != want {
 			t.Errorf("%s = %q once started, want %q", name, got, want)
 		}
@@ -117,7 +116,7 @@ func TestRunShortCircuitsARecordID(t *testing.T) {
 
 // TestRunHookScriptsSeeThePayload pins a provider's run hook: its payload's
 // env is set, and the tunnel up with HTTP_ORIGIN, before the hook's scripts
-// start, so a script sees both, LIBTUNNEL_ and TUNNELD_ names kept from it.
+// start, so a script sees both, TUNNELD_ names kept from it.
 func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("no hooks.d scripts on Windows")
@@ -125,9 +124,8 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	t.Setenv("APP_TEST_RUN_PAYLOAD", "")
 	t.Setenv("TUNNELD_TEST_RUN_PAYLOAD", "")
 	t.Setenv("HTTP_ORIGIN", "")
-	t.Setenv("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "")
 	dir, out := t.TempDir(), filepath.Join(t.TempDir(), "seen")
-	script := "#!/bin/sh\nprintf '%s|%s|%s|%s' \"$APP_TEST_RUN_PAYLOAD\" \"$TUNNELD_TEST_RUN_PAYLOAD\" \"$HTTP_ORIGIN\" \"$LIBTUNNEL__CLOUDFLARE_RECORD_ID\" > " + out + "\n"
+	script := "#!/bin/sh\nprintf '%s|%s|%s' \"$APP_TEST_RUN_PAYLOAD\" \"$TUNNELD_TEST_RUN_PAYLOAD\" \"$HTTP_ORIGIN\" > " + out + "\n"
 	if err := os.WriteFile(filepath.Join(dir, "50-seen"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +144,7 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 		os.Setenv("HTTP_ORIGIN", "https://foo.tunneld.domain")
 		stage.TunnelUp()
 	}()
-	payload := base64.StdEncoding.EncodeToString([]byte(`{"env":{"APP_TEST_RUN_PAYLOAD":"abc","TUNNELD_TEST_RUN_PAYLOAD":"hidden","LIBTUNNEL__CLOUDFLARE_RECORD_ID":"rec-1"}}`))
+	payload := base64.StdEncoding.EncodeToString([]byte(`{"env":{"APP_TEST_RUN_PAYLOAD":"abc","TUNNELD_TEST_RUN_PAYLOAD":"hidden"}}`))
 	body := `{"microvmId":"vm-1","runHookPayload":"` + payload + `"}`
 	res, err := http.Post("http://"+l.Addr().String()+hooks.LifecyclePaths["aws.microvm"]+"run", "application/json", strings.NewReader(body))
 	if err != nil {
@@ -154,8 +152,8 @@ func TestRunHookScriptsSeeThePayload(t *testing.T) {
 	}
 	_ = res.Body.Close()
 	seen, _ := os.ReadFile(out)
-	if res.StatusCode != http.StatusOK || string(seen) != "abc||https://foo.tunneld.domain|rec-1" {
-		t.Errorf("run = %d, the script saw %q; want 200, the payload's name, the TUNNELD_ one kept from it, HTTP_ORIGIN, and the record", res.StatusCode, seen)
+	if res.StatusCode != http.StatusOK || string(seen) != "abc||https://foo.tunneld.domain" {
+		t.Errorf("run = %d, the script saw %q; want 200, the payload's name, the TUNNELD_ one kept from it, and HTTP_ORIGIN", res.StatusCode, seen)
 	}
 }
 

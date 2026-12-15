@@ -11,6 +11,8 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+
+	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
 
 // Style is how the summary and the list are painted: Color for ANSI styles,
@@ -46,7 +48,7 @@ func served(run Run) (origins []string, started int) {
 // it does not frame, otherwise one per origin, routed by ?n when there is
 // more than one. None with no cached settings.
 func Addresses(run Run) []string {
-	host := run.Env["LIBTUNNEL_HOSTNAME"]
+	host := run.Env[tunnel.HostnameEnv]
 	if host == "" {
 		return nil
 	}
@@ -85,7 +87,7 @@ func Summary(w io.Writer, run Run, already bool, s Style) {
 	}
 	lines = append(lines, "")
 
-	host := run.Env["LIBTUNNEL_HOSTNAME"]
+	host := run.Env[tunnel.HostnameEnv]
 	if host == "" {
 		lines = append(lines, "  Your application is now available at the address above.", "")
 	} else {
@@ -128,7 +130,7 @@ func List(w io.Writer, runs []Run) {
 	}
 	for _, r := range runs {
 		fields := []string{pad(strconv.Itoa(r.Pid), width)}
-		if host := r.Env["LIBTUNNEL_HOSTNAME"]; host != "" {
+		if host := r.Env[tunnel.HostnameEnv]; host != "" {
 			fields = append(fields, "https://"+host+"/")
 			if pwd := r.Env["PWD"]; pwd != "" {
 				fields = append(fields, home(pwd))
@@ -172,7 +174,7 @@ func ListJSON(w io.Writer, runs []Run) error {
 	for _, r := range runs {
 		origins, _ := served(r)
 		l := listed{Pid: r.Pid, Key: r.Key, Cwd: r.Env["PWD"], Origins: origins, Env: absolute(r.EnvPath), Log: absolute(r.LogPath)}
-		if host := r.Env["LIBTUNNEL_HOSTNAME"]; host != "" {
+		if host := r.Env[tunnel.HostnameEnv]; host != "" {
 			l.Address = "https://" + host + "/"
 			l.Addresses = Addresses(r)
 		}

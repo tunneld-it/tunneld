@@ -31,7 +31,6 @@ import (
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/attach"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"rsc.io/qr"
 )
 
@@ -90,9 +89,6 @@ type DisplayImpl struct {
 	// stderr is where a failed launch is reported, and where pkg/browser's
 	// own child output is pointed before it can write a word.
 	stderr io.Writer
-	// motd is where the panel reads the provider's messages of the day. Nil
-	// when nobody set one, which is a panel with no strip.
-	motd motd.Motd
 }
 
 // New returns a DisplayImpl that launches the host's browser, then configured
@@ -162,12 +158,6 @@ func WithStderr(stderr io.Writer) Option {
 	return func(b *DisplayImpl) { b.stderr = stderr }
 }
 
-// WithMotd sets where the panel reads the provider's messages of the day.
-// Unset, the panel has no strip.
-func WithMotd(m motd.Motd) Option {
-	return func(d *DisplayImpl) { d.motd = m }
-}
-
 // pageHTML is the panel page: a rack panel of iframes, one per origin.
 // Embedded rather than fetched, so the page is part of the binary and a
 // tunnel serves it with nothing else installed and no outbound request.
@@ -194,18 +184,6 @@ type pageData struct {
 	// tunnel, so the page names whatever address the visitor actually used.
 	Host    string
 	Origins []tile
-	// Messages is the provider's messages of the day, in order. Nil when
-	// there is nothing to say, which is a page with no strip.
-	Messages []motd.Rendered
-}
-
-// messages is what the panel's strip reads: nil when there is no board to
-// read, same as a board with nothing to say.
-func (d *DisplayImpl) messages() []motd.Rendered {
-	if d.motd == nil {
-		return nil
-	}
-	return d.motd.HTML()
 }
 
 // tile is one origin's tile in the panel: the index that routes to it, the
@@ -295,9 +273,8 @@ func (d *DisplayImpl) Panel(enabled bool, origins v1.Origins, log v1.Logger) fun
 				// response is buffered by the template only up to the first
 				// write, so a partial body is the one outcome worth avoiding.
 				data := pageData{
-					Host:     r.Host,
-					Origins:  make([]tile, 0, origins.Len()),
-					Messages: d.messages(),
+					Host:    r.Host,
+					Origins: make([]tile, 0, origins.Len()),
 				}
 				for i, origin := range origins.All() {
 					// How a tile names the origin behind it: an http origin is

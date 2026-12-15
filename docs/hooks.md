@@ -337,14 +337,14 @@ its `#!` line says what runs it. Each script gets:
   What else it has:
   - **Kept from it:** the tunnel's password (`TUNNELD_WWW_AUTHENTICATE`), the
     create credential (`LIBTUNNEL_TOKEN`) and the tunnel's spec
-    (`LIBTUNNEL_SPEC`), and any other `LIBTUNNEL_` or `TUNNELD_` name the
+    (`TUNNELD_TOKEN`), and any other `LIBTUNNEL_` or `TUNNELD_` name the
     `run` payload set.
   - **The image's environment** as it is, `TUNNELD_*` and `LIBTUNNEL_*`
     included, and the `run` payload's other names, from `run`'s scripts on.
   - **Set by tunneld:** `LIBTUNNEL__CLOUDFLARE_PROVIDER` (`TUNNELD_PROVIDER`'s
     value) and `TUNNELD_ENV` (the run's spec file, when it keeps one) from the
     start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, or a
-    `run` payload's, from `run`'s scripts on) and `LIBTUNNEL_HOSTNAME` (the
+    `run` payload's, from `run`'s scripts on) and `TUNNELD_HOSTNAME` (the
     hostname). `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING`, which tunneld's
     tunnel sets for itself, reaches a script only when tunneld was started
     with it.

@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/netip"
 	"net/url"
@@ -75,7 +74,7 @@ type Tunnel struct {
 // everything else the supervisor and orchestrator run on, decoded onto cloudflared's types, with its headers (Headers),
 // whose Authorization is the tunnel's own token, cloudflared's TunnelToken: every request after carries it, and so
 // would a POST resuming the tunnel after a restart, in place of signing in.
-func NewTunnel(ctx context.Context, provider string, listener net.Listener, token string) (*Tunnel, error) {
+func NewTunnel(ctx context.Context, provider string, local *url.URL, product string, token string) (*Tunnel, error) {
 	// The provider's /cloudflared: https, but http on localhost, any port, where npm run local's Worker serves no TLS.
 	tunnel := &Tunnel{
 		provider: &url.URL{Scheme: "https", Host: provider, Path: "/cloudflared"},
@@ -85,7 +84,7 @@ func NewTunnel(ctx context.Context, provider string, listener net.Listener, toke
 		tunnel.provider.Scheme = "http"
 	}
 	ingressJSON, _ := json.Marshal(ingress.RemoteConfigJSON{
-		IngressRules: []config.UnvalidatedIngressRule{{Service: "http://" + listener.Addr().String()}},
+		IngressRules: []config.UnvalidatedIngressRule{{Service: "http://" + local.Host}},
 	})
 
 	// Asked with the tunnel's token, when there's one: that tunnel, as it was, its ingress this one.
@@ -95,7 +94,7 @@ func NewTunnel(ctx context.Context, provider string, listener net.Listener, toke
 	}
 	// Who's asking, as tunneld names itself to the provider: its product token, and libtunnel's platform comment
 	// (GOOS/GOARCH; go version), which the provider answers as client.Config's Version and Arch.
-	request.Header.Set("User-Agent", fmt.Sprintf("tunneld-reference/0 (%s/%s; %s)", runtime.GOOS, runtime.GOARCH, runtime.Version()))
+	request.Header.Set("User-Agent", fmt.Sprintf("%s (%s/%s; %s)", product, runtime.GOOS, runtime.GOARCH, runtime.Version()))
 	response, err := tunnel.client.Do(request)
 	if err != nil {
 		return nil, err

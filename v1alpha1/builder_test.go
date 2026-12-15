@@ -42,7 +42,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/cache"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/origins"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/pid"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
@@ -389,14 +388,9 @@ type fakeTunnel struct {
 	order *[]string
 	// hint is the spec the run created from.
 	hint string
-	// messages is what Messages hands back: what the provider said with the
-	// spec.
-	messages []string
 	// serialized, when set, is what Spec hands back: a real envelope, for a
 	// case about envelopes.
 	serialized string
-	// answered is what Headers hands back: the create request's response header.
-	answered http.Header
 	// ctx is the context the tunnel was made on. Like a real tunnel, it ends
 	// when that does — unless it lingers, still draining, until the test
 	// ends it.
@@ -462,9 +456,9 @@ func (f *fakeTunnel) Secret() []byte {
 	return []byte("secret-of-" + f.url.Host)
 }
 
-// Spec is what the run caches: a spec the next run could hand back. A fake's
-// is anything stable and recognisable.
-func (f *fakeTunnel) Spec() string {
+// Token is what the run caches: a token the next run could hand back. A
+// fake's is anything stable and recognisable.
+func (f *fakeTunnel) Token() string {
 	if f.serialized != "" {
 		return f.serialized
 	}
@@ -485,8 +479,6 @@ func (f *fakeTunnel) Cancel(cause ...error) {
 
 func (f *fakeTunnel) Err() error            { return f.err }
 func (f *fakeTunnel) Done() <-chan struct{} { return f.done }
-func (f *fakeTunnel) Messages() []string    { return f.messages }
-func (f *fakeTunnel) Headers() http.Header  { return f.answered }
 
 // fakeCache answers Load with a fixed spec and records the rest. onSave is
 // how a case ends the run: cancelling the context, failing the tunnel, or
@@ -648,7 +640,7 @@ func (f *fakeCache) Save(opts ...cache.Option) {
 		echoed = true
 	default:
 		// WithSavedSpec: in the file, not handed on.
-		if m := regexp.MustCompile(`(?m)^LIBTUNNEL_SPEC='(.*)'$`).FindStringSubmatch(c.String()); m != nil {
+		if m := regexp.MustCompile(`(?m)^TUNNELD_TOKEN='(.*)'$`).FindStringSubmatch(c.String()); m != nil {
 			f.spec = m[1]
 		}
 	}
@@ -850,22 +842,6 @@ func (f *fakeRouter) Cancel() {
 	}
 }
 
-// fakeMotd stands in for the motd package: it records what Learn was handed
-// and prints one line per message, so a case can see the run reach it and
-// where its output landed.
-type fakeMotd struct {
-	motd.Motd // the rest, which the builder never asks of it
-	learned   []string
-	onLearn   func() // what else lands while the run learns
-}
-
-func (f *fakeMotd) Learn(raw []string, _ v1.Logger) {
-	f.learned = raw
-	if f.onLearn != nil {
-		f.onLearn()
-	}
-}
-
 // sendingOrigins is a Run whose origins arrive on origins instead of the
 // builder's, so a case can send the run a new set while it waits.
 type sendingOrigins struct {
@@ -905,7 +881,6 @@ type runHarness struct {
 	display  *fakeDisplay
 	attacher *fakeAttacher
 	router   *fakeRouter
-	motd     *fakeMotd
 	auth     *fakeAuth
 	order    []string
 	stdout   bytes.Buffer
@@ -992,7 +967,6 @@ func newRunHarness(t *testing.T, tun *fakeTunnel, urls ...string) *runHarness {
 	h.display = &fakeDisplay{DisplayImpl: display.New(), order: &h.order}
 	h.attacher = &fakeAttacher{}
 	h.router = &fakeRouter{}
-	h.motd = &fakeMotd{}
 	h.auth = &fakeAuth{AuthImpl: auth.New(), router: h.router}
 	tun.order = &h.order
 	h.b = New(
@@ -1013,7 +987,6 @@ func newRunHarness(t *testing.T, tun *fakeTunnel, urls ...string) *runHarness {
 		WithDisplay(h.display),
 		WithAttacher(h.attacher),
 		WithRouter(h.router),
-		WithMotd(h.motd),
 		WithAuth(h.auth),
 	)
 	return h
@@ -1110,7 +1083,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("engine asked for specs %q, want a single create", h.specs)
 		}
 		// And what the tunnel serialized once it was up is what was cached.
-		if want := h.tunnels[0].Spec(); h.cache.spec != want {
+		if want := h.tunnels[0].Token(); h.cache.spec != want {
 			t.Errorf("cached spec = %q, want the tunnel's own %q", h.cache.spec, want)
 		}
 		if want := []string{"url", "open", "save"}; !slices.Equal(h.order, want) {
@@ -1209,7 +1182,7 @@ func TestRun(t *testing.T) {
 		if want := public + "\n" + second + "\n"; h.stdout.String() != want {
 			t.Errorf("stdout = %q, want both tunnels' addresses in turn", h.stdout.String())
 		}
-		if want := next.Spec(); h.cache.spec != want {
+		if want := next.Token(); h.cache.spec != want {
 			t.Errorf("cached spec = %q, want the second tunnel's %q", h.cache.spec, want)
 		}
 	})
@@ -1302,7 +1275,7 @@ func TestRun(t *testing.T) {
 		if err := h.run(t, ctx); err != nil {
 			t.Fatalf("run() = %v, want nil after a signal", err)
 		}
-		if want := []string{"", first.Spec()}; !slices.Equal(h.specs, want) {
+		if want := []string{"", first.Token()}; !slices.Equal(h.specs, want) {
 			t.Errorf("created from %q, want the cached spec then the one the run saved", h.specs)
 		}
 		if want := public + "\n" + public + "\n"; h.stdout.String() != want {
@@ -1489,7 +1462,7 @@ func TestRun(t *testing.T) {
 	})
 
 	t.Run("-l lists the runs and starts nothing; -s is JSON", func(t *testing.T) {
-		runs := []pid.Run{{Pid: 7, Key: "k", Env: map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "PWD": "/work", "TUNNELD_ORIGINS": "http://localhost:3000"}}}
+		runs := []pid.Run{{Pid: 7, Key: "k", Env: map[string]string{"TUNNELD_HOSTNAME": "t.example", "PWD": "/work", "TUNNELD_ORIGINS": "http://localhost:3000"}}}
 		for args, want := range map[string]string{
 			"-l":    "7  https://t.example/  /work  http://localhost:3000\n",
 			"-l -s": `[{"pid":7,"key":"k","address":"https://t.example/","addresses":["https://t.example/"],"cwd":"/work","origins":["http://localhost:3000"]}]` + "\n",
@@ -1521,7 +1494,7 @@ func TestRun(t *testing.T) {
 	})
 
 	t.Run("-d starts the run again in the background and hands back its summary", func(t *testing.T) {
-		running := pid.Run{Pid: 4242, Env: map[string]string{"LIBTUNNEL_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}}
+		running := pid.Run{Pid: 4242, Env: map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "http://localhost:3000"}}
 		for name, tc := range map[string]struct {
 			args    []string
 			status  pid.Status
@@ -1728,26 +1701,6 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	t.Run("what the provider said is learned, and stderr stays the map", func(t *testing.T) {
-		tun := live(public)
-		tun.messages = []string{"data:text/markdown;base64,PiBbIXdhcm5pbmdd"} // "> [!warning]"
-		h := newRunHarness(t, tun, ":3000", ":4000")
-		ctx, cancel := context.WithCancel(t.Context())
-		h.cache.onSave = cancel
-
-		if err := h.run(t, ctx); err != nil {
-			t.Fatalf("run() = %v, want nil after a signal", err)
-		}
-		if !slices.Equal(h.motd.learned, tun.messages) {
-			t.Errorf("Learn was handed %q, want the tunnel's %q", h.motd.learned, tun.messages)
-		}
-		// Nothing of it reaches stderr: the map and the logs are what that
-		// stream carries, and the message is read on the frame and the panel.
-		if out := h.stderr.String(); strings.Contains(out, "warning") || strings.Contains(out, "data:") {
-			t.Errorf("stderr = %q, want no trace of the message", out)
-		}
-	})
-
 	t.Run("an attacher failure is returned before the engine is asked for anything", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000")
 		h.attacher.err = errors.New("no such container")
@@ -1933,24 +1886,6 @@ func TestRun(t *testing.T) {
 			t.Errorf("terminal_sessions machine = %+v, want PID %s and PWD %q from the run's tracking", machine, h.cache.tracking["PID"], h.cache.tracking["PWD"])
 		}
 	})
-	t.Run("the run saves the owner the create request named, and none when it named none", func(t *testing.T) {
-		for _, owner := range []string{"github:7", ""} {
-			tun := live(public)
-			if owner != "" {
-				tun.answered = http.Header{v1.OwnerHeader: {owner}}
-			}
-			h := newRunHarness(t, tun, ":3000")
-			h.cache.owner = "github:before"
-			ctx, cancel := context.WithCancel(t.Context())
-			h.cache.onSave = cancel
-			if err := h.run(t, ctx); err != nil {
-				t.Fatalf("run() = %v", err)
-			}
-			if h.cache.owner != owner || h.b.owner() != owner {
-				t.Errorf("create named %q: the run saved %q, the builder reads %q", owner, h.cache.owner, h.b.owner())
-			}
-		}
-	})
 	t.Run("the router serves what the run saved", func(t *testing.T) {
 		h := newRunHarness(t, live(public), ":3000")
 		ctx, cancel := context.WithCancel(t.Context())
@@ -1962,7 +1897,7 @@ func TestRun(t *testing.T) {
 			t.Errorf("the run saved secret %q, want the tunnel's (%q)", got, want)
 		}
 		want := h.cache.String()
-		if !strings.HasPrefix(want, "LIBTUNNEL_SPEC=") {
+		if !strings.HasPrefix(want, "TUNNELD_TOKEN=") {
 			t.Fatalf("the run saved %q, want a cache file", want)
 		}
 		code, body, key := envOf(t, h)
@@ -1984,7 +1919,7 @@ func TestRun(t *testing.T) {
 		// set), while the file the cache would write is never touched and
 		// the cached spec is never replayed.
 		code, body, _ := envOf(t, h)
-		if code != 200 || !strings.HasPrefix(body, "LIBTUNNEL_SPEC=") || strings.Contains(body, "cached-spec") {
+		if code != 200 || !strings.HasPrefix(body, "TUNNELD_TOKEN=") || strings.Contains(body, "cached-spec") {
 			t.Errorf("GET .env with --no-cache = %d %q, want this run's spec from memory", code, body)
 		}
 		if h.cache.saved {
@@ -4137,21 +4072,17 @@ func TestApplyEnvSeededDefault(t *testing.T) {
 	}
 }
 
-// TestApplyEnvRecordID pins TUNNELD_RECORD_ID: set, it is the engine's record
-// id and the cache is off, as --no-cache has it; unset, neither is touched.
+// TestApplyEnvRecordID pins TUNNELD_RECORD_ID: set, the cache is off, as
+// --no-cache has it; unset, it is left on.
 func TestApplyEnvRecordID(t *testing.T) {
 	for _, record := range []string{"rec-1", ""} {
 		t.Run("record "+record, func(t *testing.T) {
 			t.Setenv(v1.RecordIDEnv, record)
-			t.Setenv(tunnel.RecordIDEnv, "")
 			t.Setenv(v1.NoCacheEnv, "")
 			b := New()
 			cmd := b.Command()
 			if err := b.applyEnv(cmd); err != nil {
 				t.Fatalf("applyEnv: %v", err)
-			}
-			if got := os.Getenv(tunnel.RecordIDEnv); got != record {
-				t.Errorf("%s = %q, want %q", tunnel.RecordIDEnv, got, record)
 			}
 			if b.noCache != (record != "") {
 				t.Errorf("no cache = %v, want %v", b.noCache, record != "")
@@ -4312,12 +4243,6 @@ func TestTheCacheIsToldWhatTheRunSettledOn(t *testing.T) {
 	if got := h.cache.tracking[tunnel.HostnameEnv]; got != "foo.tunneld.domain" {
 		t.Errorf("tracking[%s] = %q, want the tunnel's hostname", tunnel.HostnameEnv, got)
 	}
-	// The one value that must never be here: the create request token is the account's
-	// where a spec is one tunnel's, and a map of "everything the run settled
-	// on" is one careless entry away from carrying it.
-	if _, ok := h.cache.tracking[tunnel.TokenEnv]; ok {
-		t.Errorf("tracking carries %s", tunnel.TokenEnv)
-	}
 
 	me, err := user.Current()
 	if err != nil {
@@ -4475,97 +4400,6 @@ func TestWWWAuthenticateIsEnvironmentOnly(t *testing.T) {
 	}
 }
 
-// TestRunLearnsAMessagesOnlySpec pins the provider rewording what it says
-// about a running tunnel (the "publicly accessible" warning following a
-// password): learned and saved in place, with no stop and no create request, and the
-// save's own echo through the spec channel passed over quietly.
-func TestRunLearnsAMessagesOnlySpec(t *testing.T) {
-	const public = "https://foo.tunneld.domain/"
-	const env = `{"backend":"cloudflare","spec":{"hostname":"foo.tunneld.domain","secret":"c2VjcmV0"},"messages":["warn","tip"]}`
-	const quieter = `{"backend":"cloudflare","spec":{"hostname":"foo.tunneld.domain","secret":"c2VjcmV0"},"messages":["tip"]}`
-	tun := live(public)
-	tun.serialized = env
-	h := newRunHarness(t, tun, ":3000")
-	h.cache.specs = make(chan string, 1)
-	ctx, cancel := context.WithCancel(t.Context())
-	saves := 0
-	h.cache.onSave = func() {
-		saves++
-		if saves == 1 {
-			go func() {
-				for len(h.cache.specs) > 0 { // the run takes its own save first
-					time.Sleep(time.Millisecond)
-				}
-				h.cache.specs <- quieter
-			}()
-			return
-		}
-		// The messages-only save. Its echo lands on the channel too; give
-		// the run a moment to pass it over, then end.
-		go func() { time.Sleep(50 * time.Millisecond); cancel() }()
-	}
-	if err := h.run(t, ctx, "--log-level", "info"); err != nil {
-		t.Fatalf("run() = %v", err)
-	}
-	if len(h.specs) != 1 {
-		t.Errorf("created %d times (%q), want once: no respec", len(h.specs), h.specs)
-	}
-	if !slices.Equal(h.motd.learned, []string{"tip"}) {
-		t.Errorf("motd learned %q, want the new messages", h.motd.learned)
-	}
-	if h.cache.spec != quieter {
-		t.Errorf("cached spec = %q, want the new envelope", h.cache.spec)
-	}
-	if strings.Contains(h.stderr.String(), "already has") {
-		t.Errorf("the save's own echo was logged as a resend:\n%s", h.stderr.String())
-	}
-	if !strings.Contains(h.stderr.String(), "the provider's messages changed") {
-		t.Errorf("no log line for the change:\n%s", h.stderr.String())
-	}
-}
-
-// TestAMessagesOnlySaveKeepsAWaitingSpec pins a respec PATCHed while the run
-// is taking a messages-only spec: it was answered 200, so it is the run's to
-// apply. The messages-only save must not take its place on the channel.
-func TestAMessagesOnlySaveKeepsAWaitingSpec(t *testing.T) {
-	const public, second = "https://foo.tunneld.domain/", "https://bar.tunneld.domain/"
-	const env = `{"backend":"cloudflare","spec":{"hostname":"foo.tunneld.domain","secret":"c2VjcmV0"},"messages":["warn","tip"]}`
-	const quieter = `{"backend":"cloudflare","spec":{"hostname":"foo.tunneld.domain","secret":"c2VjcmV0"},"messages":["tip"]}`
-	const respec = `{"backend":"cloudflare","spec":{"hostname":"bar.tunneld.domain","secret":"b3RoZXI="}}`
-	tun := live(public)
-	tun.serialized = env
-	h := newRunHarness(t, tun, ":3000")
-	next := live(second)
-	next.order = &h.order
-	h.tunnels = append(h.tunnels, next)
-	h.cache.specs = make(chan string, 1)
-	h.motd.onLearn = func() { h.cache.specs <- respec } // lands before the save
-	ctx, cancel := context.WithCancel(t.Context())
-	saves := 0
-	h.cache.onSave = func() {
-		saves++
-		switch saves {
-		case 1:
-			go func() {
-				for len(h.cache.specs) > 0 { // the run takes its own save first
-					time.Sleep(time.Millisecond)
-				}
-				h.cache.specs <- quieter
-			}()
-		case 2: // the messages-only save
-		default:
-			cancel()
-		}
-	}
-	go func() { time.Sleep(5 * time.Second); cancel() }()
-	if err := h.run(t, ctx, "--log-level", "info"); err != nil {
-		t.Fatalf("run() = %v", err)
-	}
-	if len(h.specs) != 2 || h.specs[1] != respec {
-		t.Errorf("created from %q, want the waiting respec applied", h.specs)
-	}
-}
-
 // TestAReSentSpecSettlesTheCache pins a PATCH of the spec the run already
 // has: the run keeps its tunnel, and saves, so the cache stops refusing spec
 // PATCHes as though one were still being applied.
@@ -4692,24 +4526,23 @@ func urlsOf(origins v1.Origins) []*url.URL {
 	return out
 }
 
-// TestPayloadRecordIDCreates pins a run payload's TUNNELD_RECORD_ID, the only
-// record id the run has, creating by it: at the create request the engine's record id is
-// the payload's and no cached spec hints it; without one, the cached spec
-// does, as before.
+// TestPayloadRecordIDCreates pins a run payload's TUNNELD_RECORD_ID: no
+// cached spec hints the create request; without one, the cached spec does,
+// as before.
 func TestPayloadRecordIDCreates(t *testing.T) {
 	for name, record := range map[string]string{"a payload record": "rec-payload", "none": ""} {
 		t.Run(name, func(t *testing.T) {
 			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan struct{})}
 			h := newRunHarness(t, fake, "http://localhost:3000")
-			for _, name := range []string{v1.RecordIDEnv, tunnel.RecordIDEnv, v1.HTTPOriginEnv} {
+			for _, name := range []string{v1.RecordIDEnv, v1.HTTPOriginEnv} {
 				t.Setenv(name, "")
 			}
 			h.cache.cached = "cached-spec"
-			var created struct{ spec, record string }
+			var created string
 			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
 			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(ctx context.Context, spec string, _ ...tunnel.Option) Tunnel {
 				fake.start(ctx, spec)
-				created.spec, created.record = fake.hint, os.Getenv(tunnel.RecordIDEnv)
+				created = fake.hint
 				return fake
 			}))
 			ctx, cancel := context.WithCancel(t.Context())
@@ -4726,12 +4559,12 @@ func TestPayloadRecordIDCreates(t *testing.T) {
 			if err := <-done; err != nil {
 				t.Fatalf("run() = %v", err)
 			}
-			want := struct{ spec, record string }{"cached-spec", ""}
+			want := "cached-spec"
 			if record != "" {
-				want = struct{ spec, record string }{"", record}
+				want = ""
 			}
 			if created != want {
-				t.Errorf("created with spec %q, record id %q; want %q, %q", created.spec, created.record, want.spec, want.record)
+				t.Errorf("created with spec %q, want %q", created, want)
 			}
 		})
 	}

@@ -17,7 +17,6 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/charmbracelet/x/vt"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 )
 
@@ -80,11 +79,6 @@ type session struct {
 	// logs is tunneld's own recent lines, for the frame to show on request.
 	// Nil when nothing was configured, which a frame says rather than hides.
 	logs logs.Log
-
-	// motd is the provider's messages of the day, drawn on top of the box. Nil
-	// when nothing was configured, and then there is no banner and no row
-	// spent on one.
-	motd motd.Motd
 
 	// sinks are told what the terminal says about itself, after the built-in
 	// routing. Empty unless a caller installed some with WithSinks.
@@ -225,7 +219,7 @@ func (s *session) watch() {
 // returns as soon as the stream is running; a target that fails is reported
 // through the log, because by this point the tunnel is already up and a dead
 // terminal origin is not worth taking it down.
-func newSession(ctx context.Context, target Target, banner string, logs logs.Log, motd motd.Motd, sinks []Sink, hold bool, quit func(), log *slog.Logger) *session {
+func newSession(ctx context.Context, target Target, banner string, logs logs.Log, sinks []Sink, hold bool, quit func(), log *slog.Logger) *session {
 	em := vt.NewSafeEmulator(defaultCols, defaultRows)
 	em.SetScrollbackSize(historyLines())
 
@@ -236,7 +230,6 @@ func newSession(ctx context.Context, target Target, banner string, logs logs.Log
 		log:     log,
 		banner:  banner,
 		logs:    logs,
-		motd:    motd,
 		sinks:   sinks,
 		resize:  make(chan remotecommand.TerminalSize),
 		em:      em,
@@ -248,12 +241,6 @@ func newSession(ctx context.Context, target Target, banner string, logs logs.Log
 	}
 
 	s.watch()
-
-	// The motd is followed: the provider's messages can change mid-run, and
-	// a frame already drawn redraws its banner when they do.
-	if motd != nil {
-		go s.followMotd(ctx, motd)
-	}
 
 	// Held, a program the run starts waits for start, so it starts with the
 	// tunnel's origin in its environment; a container is attached at once.
@@ -381,7 +368,7 @@ func (s *session) stream() {
 	// The emulator is resized to the same pane first, so what a reader is
 	// told of the screen is laid out at the width the run draws at, with or
 	// without a viewer.
-	pane := paneOf(s.size, s.bannerRows())
+	pane := paneOf(s.size)
 	s.screen.Lock()
 	if int(pane.Width) != s.em.Width() || int(pane.Height) != s.em.Height() {
 		s.em.Resize(int(pane.Width), int(pane.Height))
@@ -991,7 +978,7 @@ func (s *session) negotiate() remotecommand.TerminalSize {
 	// after the session has started — so a window the session already
 	// settled on can still need a shorter pane, and a guard on the window
 	// alone would leave the screen taller than the box drawn around it.
-	pane := paneOf(s.size, s.bannerRows())
+	pane := paneOf(s.size)
 	s.screen.Lock()
 	defer s.screen.Unlock()
 	if int(pane.Width) == s.em.Width() && int(pane.Height) == s.em.Height() {
@@ -1003,65 +990,22 @@ func (s *session) negotiate() remotecommand.TerminalSize {
 }
 
 // paneOf is the screen inside a window: the window less the frame's own
-// border and the banner rows above it.
+// border.
 //
 // A window with no room for the pane still leaves a screen, because one
 // resized to nothing has nowhere to put what the target says next.
-func paneOf(window remotecommand.TerminalSize, banner int) remotecommand.TerminalSize {
+func paneOf(window remotecommand.TerminalSize) remotecommand.TerminalSize {
 	pane := remotecommand.TerminalSize{
 		Width:  window.Width - chromeWidth,
-		Height: window.Height - chromeHeight - uint16(banner),
+		Height: window.Height - chromeHeight,
 	}
-	if int(window.Height) <= chromeHeight+banner {
+	if int(window.Height) <= chromeHeight {
 		pane.Height = 1
 	}
 	if window.Width <= chromeWidth {
 		pane.Width = 1
 	}
 	return pane
-}
-
-// bannerRows is how many rows the messages of the day take on top of the box:
-// one each, since Lines returns one row per message whatever the width. It is
-// the same for every viewer, which lets the pane's size stay one negotiation;
-// when the messages change mid-run, motdChanged negotiates again.
-//
-// The count is the session's, not any one frame's. A viewer embedded in the
-// panel draws no bar, and simply has this many spare rows around its box:
-// the screen stays one size for everybody rather than one per kind of viewer.
-func (s *session) bannerRows() int {
-	if s.motd == nil {
-		return 0
-	}
-	return len(s.motd.Lines(0))
-}
-
-// followMotd waits on the motd's changes for the life of the session, taking
-// a fresh channel after each close so it never spins on a closed one. The
-// fresh one is taken before the change is handled, not after: a change that
-// lands while the last is still being applied closes it, and is seen.
-func (s *session) followMotd(ctx context.Context, m motd.Motd) {
-	ch := m.Changed()
-	for {
-		select {
-		case <-ch:
-			ch = m.Changed()
-			s.motdChanged()
-		case <-ctx.Done():
-			return
-		}
-	}
-}
-
-// motdChanged is one change: the banner's height is part of the pane's size,
-// so the pane is settled again (shrinking or growing it, as a window resize
-// would, and telling the target), and every viewer redraws.
-func (s *session) motdChanged() {
-	s.mu.Lock()
-	pane := s.negotiate()
-	s.mu.Unlock()
-	s.apply(context.Background(), pane)
-	s.wakeAll()
 }
 
 // apply forwards a settled size to the target, if there was one. Off the lock:

@@ -85,7 +85,7 @@ func TestOriginAddGate(t *testing.T) {
 // run's file then lists it, for -l.
 func TestOriginAdd(t *testing.T) {
 	list := origins.New(origins.WithOrigins(tooltest.Origins(t, "http://localhost:3000").All()...))
-	tracked := cache.New(cache.WithDir(t.TempDir()), cache.WithOrigins(list), cache.WithSpec(`{"spec":{}}`), cache.WithTracking(map[string]string{"LIBTUNNEL_HOSTNAME": "0tabc.tunneld.domain"}))
+	tracked := cache.New(cache.WithDir(t.TempDir()), cache.WithOrigins(list), cache.WithSpec(`{"spec":{}}`), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}))
 	c := tool.Context{Origins: list, Cache: tracked, Log: slog.New(slog.DiscardHandler)}
 
 	r, out, err := run()(c, t.Context(), &sdk.CallToolRequest{}, In{
@@ -216,7 +216,7 @@ func TestOriginAddServesForStdioAndTheSecret(t *testing.T) {
 // cannot be served adds nothing, saying why.
 func TestOriginAddServes(t *testing.T) {
 	list := origins.New(origins.WithOrigins(tooltest.Origins(t, "exec:///bin/sh").All()...))
-	tracked := cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"LIBTUNNEL_HOSTNAME": "0tabc.tunneld.domain"}))
+	tracked := cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}))
 	servers := &served{list: list}
 	c := tool.Context{Origins: list, Attached: servers, Cache: tracked, Log: slog.New(slog.DiscardHandler)}
 

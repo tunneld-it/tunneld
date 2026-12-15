@@ -12,7 +12,6 @@ import (
 	"math/big"
 	"net"
 	"net/http"
-	"os"
 	"sync"
 	"time"
 
@@ -29,18 +28,16 @@ import (
 	"github.com/rs/zerolog"
 )
 
-// cloudflared's log, the supervisor's and the orchestrator's, on stderr.
-var log = zerolog.New(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.TimeOnly}).With().Timestamp().Logger()
-
 // NewSupervisor is cloudflared's supervisor on the provider's answer, answered once a connection is registered. It runs
-// until it's stopped (Stop, or ctx ending) or it ends; its relay with it.
+// until it's stopped (Stop, or ctx ending) or it ends; its relay with it. log is cloudflared's log, the supervisor's and
+// the orchestrator's.
 //
 // cloudflared always speaks TLS to its edge, and a Worker takes only WebSockets, so the supervisor dials a loopback
 // forwarder as its edge instead. Its TLS ends there, under a certificate for the server name the answer names, and
 // each connection's HTTP/2 goes on, cleartext, inside a WebSocket to the answer's relay with the headers every request carries:
 // pinged and given up as it says. The relay's runtime
 // answers the pings itself, so they keep the connection without waking it.
-func NewSupervisor(ctx context.Context, tunnel *Tunnel) (_ *Supervisor, err error) {
+func NewSupervisor(ctx context.Context, tunnel *Tunnel, log *zerolog.Logger) (_ *Supervisor, err error) {
 	// Stop, or ctx ending, is a graceful shutdown: cloudflared unregisters each connection through the relay, then
 	// closes it, so everything below runs on a context of its own, ended once the supervisor has, or after the answer's
 	// GracePeriod, and at once if this returns an error.
@@ -152,13 +149,13 @@ func NewSupervisor(ctx context.Context, tunnel *Tunnel) (_ *Supervisor, err erro
 	}
 
 	// The supervisor's runtime parts.
-	tunnel.Supervisor.Config.Log = &log
-	tunnel.Supervisor.Config.Observer = connection.NewObserver(&log)
+	tunnel.Supervisor.Config.Log = log
+	tunnel.Supervisor.Config.Observer = connection.NewObserver(log)
 	tunnel.Supervisor.Config.CloseConnOnce = &sync.Once{}
 	// cloudflared's own feature selector: its defaults, and Cloudflare's remote ones where its DNS lookup answers.
-	featureSelector, _ := features.NewFeatureSelector(ctx, tunnel.Supervisor.Config.NamedTunnel.Credentials.AccountTag, nil, tunnel.Supervisor.Config.NeedPQ, &log)
+	featureSelector, _ := features.NewFeatureSelector(ctx, tunnel.Supervisor.Config.NamedTunnel.Credentials.AccountTag, nil, tunnel.Supervisor.Config.NeedPQ, log)
 	tunnel.Supervisor.Config.ClientConfig, _ = client.NewConfig(tunnel.Supervisor.Client.Version, tunnel.Supervisor.Client.Arch, featureSelector)
-	if tunnel.Supervisor.Config.ProtocolSelector, err = connection.NewProtocolSelector(tunnel.Supervisor.Protocol, &log); err != nil {
+	if tunnel.Supervisor.Config.ProtocolSelector, err = connection.NewProtocolSelector(tunnel.Supervisor.Protocol, log); err != nil {
 		return nil, err
 	}
 	// The forwarder's certificate trusted for the answer's protocol, the one its selector picks.
@@ -171,15 +168,15 @@ func NewSupervisor(ctx context.Context, tunnel *Tunnel) (_ *Supervisor, err erro
 	}
 	tunnel.Supervisor.Config.OriginDialerService = ingress.NewOriginDialer(ingress.OriginConfig{
 		DefaultDialer: ingress.NewDialer(tunnel.Orchestrator.Config.WarpRouting),
-	}, &log)
-	tunnel.Supervisor.Config.OriginDNSService = origins.NewStaticDNSResolverService(tunnel.Supervisor.Resolvers, origins.NewDNSDialer(), &log, origins.NewMetrics(prometheus.NewRegistry()))
+	}, log)
+	tunnel.Supervisor.Config.OriginDNSService = origins.NewStaticDNSResolverService(tunnel.Supervisor.Resolvers, origins.NewDNSDialer(), log, origins.NewMetrics(prometheus.NewRegistry()))
 
 	// The orchestrator, serving the answer's configuration.
 	orchestrator, err := orchestration.NewOrchestrator(ctx, &orchestration.Config{
 		Ingress:             &tunnel.Orchestrator.Config.Ingress,
 		WarpRouting:         tunnel.Orchestrator.Config.WarpRouting,
 		OriginDialerService: tunnel.Supervisor.Config.OriginDialerService,
-	}, tunnel.Orchestrator.Tags, tunnel.Orchestrator.InternalRules, &log)
+	}, tunnel.Orchestrator.Tags, tunnel.Orchestrator.InternalRules, log)
 	if err != nil {
 		return nil, err
 	}

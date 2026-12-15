@@ -71,7 +71,6 @@ func TestNewWiresEveryCollaborator(t *testing.T) {
 		{"browser", New(WithOrigin(":3000"), WithDisplay(nil))},
 		{"attacher", New(WithOrigin(":3000"), WithAttacher(nil))},
 		{"router", New(WithOrigin(":3000"), WithRouter(nil))},
-		{"motd", New(WithOrigin(":3000"), WithMotd(nil))},
 		{"auth", New(WithOrigin(":3000"), WithAuth(nil))},
 		{"run", New(WithOrigin(":3000"), WithRun(nil))},
 	} {

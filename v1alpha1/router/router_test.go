@@ -340,7 +340,7 @@ func ask(t *testing.T, method, url, auth string) (*http.Response, string) {
 // nothing but ping answers — not even to a token of nothing.
 func TestAuthorize(t *testing.T) {
 	secret := []byte("s3cr3t")
-	env := controlOf(t, New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey})), ".env")
+	env := controlOf(t, New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey})), ".env")
 	nope := strings.TrimSuffix(env, ".env") + "nope"
 	ping := strings.TrimSuffix(env, ".env") + "ping"
 	login := strings.TrimSuffix(env, ".env") + "login"
@@ -408,7 +408,7 @@ func TestAuthorize(t *testing.T) {
 	})
 
 	t.Run("no secret, nothing but ping", func(t *testing.T) {
-		for _, c := range []Option{WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", nil, runKey}), WithLog(nil)} {
+		for _, c := range []Option{WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", nil, runKey}), WithLog(nil)} {
 			url := controlOf(t, New(c), ".env")
 			for _, auth := range []string{"", "token ", tokenOf(nil)} {
 				if resp, _ := ask(t, "GET", url, auth); resp.StatusCode != 401 {
@@ -473,7 +473,7 @@ func TestEnv(t *testing.T) {
 	})
 
 	t.Run("the cache answers, under its method", func(t *testing.T) {
-		const saved = "LIBTUNNEL_SPEC='{\"v\":1}'\nTUNNELD_LOG='debug'\n"
+		const saved = "TUNNELD_TOKEN='{\"v\":1}'\nTUNNELD_LOG='debug'\n"
 		c := cacheOf{saved, secret, runKey}
 		if resp, body := ask(t, "GET", controlOf(t, New(WithCache(c)), ".env"), auth); resp.StatusCode != 200 || body != saved {
 			t.Errorf("GET .env = %d %q, want the cache's answer", resp.StatusCode, body)
@@ -1569,7 +1569,7 @@ func TestAuthorizeTakesABearer(t *testing.T) {
 			var mu sync.Mutex
 			var seen []string
 			a := bearerOf{sub: "github:1", ok: tc.ok, err: tc.err, mu: &mu, seen: &seen}
-			r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}), WithAuth(a), WithMcp(hello))
+			r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}), WithAuth(a), WithMcp(hello))
 			base := strings.TrimSuffix(controlOf(t, r, ".env"), ".env")
 			for _, c := range []struct {
 				method, path string
@@ -1604,7 +1604,7 @@ func TestAuthorizeTakesABearer(t *testing.T) {
 		var got auth.Access
 		var had bool
 		who := &mcpOf{http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got, had = auth.AccessOf(r.Context()) })}
-		r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}), WithAuth(bearerOf{sub: "github:1", ok: true, mu: &mu, seen: &seen}), WithMcp(who))
+		r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}), WithAuth(bearerOf{sub: "github:1", ok: true, mu: &mu, seen: &seen}), WithMcp(who))
 		base := strings.TrimSuffix(controlOf(t, r, ".env"), ".env")
 		if resp, _ := ask(t, "POST", base+"mcp", "Bearer t0ken"); resp.StatusCode != 200 {
 			t.Fatalf("POST mcp = %d", resp.StatusCode)
@@ -1622,7 +1622,7 @@ func TestAuthorizeTakesABearer(t *testing.T) {
 	t.Run("the secret is asked first", func(t *testing.T) {
 		var mu sync.Mutex
 		var seen []string
-		r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}), WithAuth(bearerOf{mu: &mu, seen: &seen}))
+		r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}), WithAuth(bearerOf{mu: &mu, seen: &seen}))
 		if resp, _ := ask(t, "GET", controlOf(t, r, ".env"), tokenOf(secret)); resp.StatusCode != 200 {
 			t.Errorf("GET .env with the secret = %d", resp.StatusCode)
 		}
@@ -1643,7 +1643,7 @@ func TestAListedTokenNeverOpensDotenv(t *testing.T) {
 	var mu sync.Mutex
 	var seen []string
 	listed := bearerOf{sub: "github:1", ok: true, mu: &mu, seen: &seen}
-	r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}), WithAuth(listed))
+	r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}), WithAuth(listed))
 	env := controlOf(t, r, ".env")
 	for _, method := range []string{"GET", "HEAD", "PATCH", "POST", "DELETE"} {
 		resp, body := ask(t, method, env, "Bearer a-listed-jwt")
@@ -1671,7 +1671,7 @@ func TestAListedTokenNeverOpensDotenv(t *testing.T) {
 // control path: the client document by GET and HEAD, the callback by GET,
 // nothing else.
 func TestTheSignInNeedsNoSecret(t *testing.T) {
-	r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", []byte("s3cr3t"), runKey}))
+	r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", []byte("s3cr3t"), runKey}))
 	base := strings.TrimSuffix(controlOf(t, r, ".env"), ".env")
 	for name, tc := range map[string]struct {
 		method, path string
@@ -1835,7 +1835,7 @@ func TestAuthenticateHeader(t *testing.T) {
 // provider's origin alone, on every answer.
 func TestAuth(t *testing.T) {
 	secret := []byte("s3cr3t")
-	r := New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", secret, runKey}))
+	r := New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", secret, runKey}))
 	env := controlOf(t, r, ".env", WithAuth(authOf{}), WithOrigin(func() string { return "https://tunneld.to" }))
 	base := strings.TrimSuffix(env, "/_tunneld/.env")
 
@@ -2151,10 +2151,11 @@ func (r *relayRegistrar) UnregisterConnection(context.Context) {}
 func (r *relayRegistrar) UpdateLocalConfiguration(context.Context, []byte) error { return nil }
 
 // relayEdge is a provider serving its tunnels from a relay of its own, as
-// tunneld.it does: a create request answering a tunnel with X-Tunnel-Relay, and the
+// tunneld.it does: its /cloudflared, signed in to through the challenge it
+// answers a request without a token, creating a tunnel on its relay; and the
 // relay, each WebSocket plain HTTP/2 with the edge its client, registering
 // on the control stream. It returns each registered connection's client,
-// what the edge sends a request through, and the create request's URL.
+// what the edge sends a request through, and the provider's host.
 func relayEdge(t *testing.T) (<-chan *http2.ClientConn, string) {
 	t.Helper()
 	registered := make(chan *http2.ClientConn, 16)
@@ -2186,14 +2187,45 @@ func relayEdge(t *testing.T) (<-chan *http2.ClientConn, string) {
 		},
 	})
 	t.Cleanup(relay.Close)
-	spec := fmt.Sprintf(`{"success":true,"result":{"id":%q,"name":"relay","hostname":"relay.test","account_tag":"tag","secret":"c2VjcmV0"}}`, uuid.New())
-	create := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("X-Tunnel-Relay", "ws://"+relay.Listener.Addr().String()+"/relay")
-		fmt.Fprint(w, spec)
+	id := uuid.New().String()
+	relayURL := "ws://" + relay.Listener.Addr().String() + "/cloudflared?tunnel=" + id
+	var provider *httptest.Server
+	provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		base := provider.URL
+		switch {
+		case r.URL.Path == "/cloudflared" && r.Header.Get("Authorization") == "":
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+base+`/.well-known/oauth-protected-resource"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		case r.URL.Path == "/.well-known/oauth-protected-resource":
+			fmt.Fprintf(w, `{"resource":%q,"authorization_servers":[%q]}`, base+"/", base+"/")
+		case r.URL.Path == "/.well-known/oauth-authorization-server":
+			fmt.Fprintf(w, `{"token_endpoint":%q}`, base+"/token")
+		case r.URL.Path == "/token":
+			fmt.Fprint(w, `{"access_token":"access","token_type":"Bearer","expires_in":3600,"refresh_token":"refresh"}`)
+		case r.URL.Path == "/cloudflared" && r.Method == http.MethodPost:
+			var asked struct {
+				Ingress []struct {
+					Service string `json:"service"`
+				} `json:"ingress"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&asked)
+			// The tunnel's own token, as tunneld.it hands it back: what a
+			// restart resumes by, and what the relay upgrade carries.
+			w.Header().Set("Authorization", "Bearer tunnel-token-"+id)
+			fmt.Fprintf(w, `{"supervisor":{"protocol":"http2","hostname":"relay.test",
+				"relay":{"url":%q,"pingInterval":30000000000,"pingTimeout":90000000000},
+				"client":{"Version":"test","Arch":"linux_arm64"},"tls":{"ServerName":"relay.test","NextProtos":[]},
+				"config":{"NamedTunnel":{"Credentials":{"AccountTag":"owner","TunnelSecret":"e30=","TunnelID":%q}},
+					"EdgeAddrs":[%q],"HAConnections":1,"GracePeriod":1000000000,"Retries":5,"MaxEdgeAddrRetries":8,
+					"NoPrechecks":true,"RPCTimeout":5000000000}},
+				"orchestrator":{"version":1,"config":{"ingress":[{"service":%q}],"originRequest":{},"warp-routing":{}},"tags":[],"internalRules":[]}}`,
+				relayURL, id, relayURL, asked.Ingress[0].Service)
+		default:
+			http.NotFound(w, r)
+		}
 	}))
-	t.Cleanup(create.Close)
-	t.Setenv("LIBTUNNEL__CLOUDFLARE_RELAY", "")
-	return registered, create.URL
+	t.Cleanup(provider.Close)
+	return registered, "localhost:" + provider.URL[strings.LastIndex(provider.URL, ":")+1:]
 }
 
 // edgeRoundTrip sends requests through an edge's connection, with auth as
@@ -2226,14 +2258,10 @@ func (e edgeRoundTrip) RoundTrip(r *http.Request) (*http.Response, error) {
 	return resp, nil
 }
 
-// TestHooksCrossTheTunnel pins Exec end to end over the tunnel: a tunnel to
-// the router, its HooksService path sent over HTTP/2 without TLS as the
-// tunnel sets it, and from the edge's side of the tunnel Exec both ways
-// at once, stdin echoed while the caller's side is open, behind the secret.
+// TestHooksCrossTheTunnel pins HooksService end to end over the tunnel: a
+// tunnel to the router, and from the edge's side of it a call refused
+// without the secret and answered with it.
 func TestHooksCrossTheTunnel(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("exec is not offered on Windows")
-	}
 	registered, provider := relayEdge(t)
 	secret := []byte("s3cr3t")
 	r := New(WithCache(cacheOf{secret: secret, key: runKey}), WithHooks(hooks.New(hooks.WithDir(t.TempDir()), hooks.WithRecordsTo(io.Discard))))
@@ -2253,50 +2281,25 @@ func TestHooksCrossTheTunnel(t *testing.T) {
 		t.Fatalf("the tunnel never registered: %v", tun.Err())
 	}
 	base := "http://relay.test" + strings.TrimSuffix(ControlPath, "/")
+	dir := filepath.Join(t.TempDir(), "x")
 
 	refused := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: edgeRoundTrip{cc: cc}}, base)
-	if _, err := refused.MkDir(ctx, connect.NewRequest(&hooksv1.MkDirRequest{Path: filepath.Join(t.TempDir(), "x")})); connect.CodeOf(err) != connect.CodeUnauthenticated {
+	if _, err := refused.MkDir(ctx, connect.NewRequest(&hooksv1.MkDirRequest{Path: dir})); connect.CodeOf(err) != connect.CodeUnauthenticated {
 		t.Errorf("over the tunnel without the secret, MkDir = %v, want unauthenticated", err)
 	}
-
-	stream := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: edgeRoundTrip{cc: cc, auth: tokenOf(secret)}}, base).Exec(ctx)
-	if err := stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "cat"}}}); err != nil {
-		t.Fatalf("send the spec: %v", err)
+	allowed := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: edgeRoundTrip{cc: cc, auth: tokenOf(secret)}}, base)
+	if _, err := allowed.MkDir(ctx, connect.NewRequest(&hooksv1.MkDirRequest{Path: dir})); err != nil {
+		t.Fatalf("over the tunnel with the secret, MkDir = %v", err)
 	}
-	if err := stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Stdin{Stdin: []byte("over the tunnel\n")}}); err != nil {
-		t.Fatalf("send stdin: %v", err)
-	}
-	var echoed string
-	for echoed != "over the tunnel\n" {
-		ev, err := stream.Receive()
-		if err != nil {
-			t.Fatalf("before closing, Receive: %v (echoed %q)", err, echoed)
-		}
-		echoed += string(ev.GetOutput().GetPayload())
-	}
-	if err := stream.CloseRequest(); err != nil {
-		t.Fatal(err)
-	}
-	var code int32 = -1
-	for {
-		ev, err := stream.Receive()
-		if err != nil {
-			break
-		}
-		if ev.GetExited() != nil {
-			code = ev.GetExited().GetCode()
-		}
-	}
-	_ = stream.CloseResponse()
-	if code != 0 {
-		t.Errorf("cat over the tunnel after its stdin closed exited %d, want 0", code)
+	if fi, err := os.Stat(dir); err != nil || !fi.IsDir() {
+		t.Errorf("MkDir over the tunnel made nothing at %s: %v", dir, err)
 	}
 }
 
 // TestAuthorizeRefusesThroughTheAuth pins who answers a refusal under the
 // ControlPath: the auth handed over, through its Unauthorized.
 func TestAuthorizeRefusesThroughTheAuth(t *testing.T) {
-	url := controlOf(t, New(WithCache(cacheOf{"LIBTUNNEL_SPEC='x'\n", []byte("s3cr3t"), runKey}), WithAuth(authOf{})), ".env")
+	url := controlOf(t, New(WithCache(cacheOf{"TUNNELD_TOKEN='x'\n", []byte("s3cr3t"), runKey}), WithAuth(authOf{})), ".env")
 	resp, _ := ask(t, "GET", url, "")
 	if resp.StatusCode != 401 || resp.Header.Get("WWW-Authenticate") != "Fake" {
 		t.Errorf("GET .env = %d, WWW-Authenticate %q; want the auth's 401", resp.StatusCode, resp.Header.Get("WWW-Authenticate"))

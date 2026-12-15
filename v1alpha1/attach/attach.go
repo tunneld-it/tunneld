@@ -42,7 +42,6 @@ import (
 
 	v1 "github.com/tunnel-pizza/tunneld/v1"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/logs"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 )
 
 // pageHTML is the terminal page. Embedded rather than fetched, so a tunnel
@@ -279,7 +278,6 @@ type AttacherImpl struct {
 	targets map[string]Targets
 	banner  func() string
 	logs    logs.Log
-	motd    motd.Motd
 	sinks   []Sink
 	// hold is whether a program an Attach starts waits for Attached.Start.
 	hold bool
@@ -314,12 +312,6 @@ func WithTargets(targets ...Targets) Option {
 // log lines from. Unset, a frame has none to show and says so.
 func WithLogs(logs logs.Log) Option {
 	return func(b *AttacherImpl) { b.logs = logs }
-}
-
-// WithMotd sets where the frames this attacher serves read the provider's
-// messages of the day from. Unset, a frame has none to show and shows none.
-func WithMotd(motd motd.Motd) Option {
-	return func(b *AttacherImpl) { b.motd = motd }
 }
 
 // WithBanner sets the build line every terminal this attacher serves shows along
@@ -400,7 +392,7 @@ func (b *AttacherImpl) Attach(ctx context.Context, origins Servable, log *slog.L
 			_ = servers.Close()
 			return nil, err
 		}
-		server, err := serve(ctx, target, b.banner(), b.logs, b.motd, b.sinks, asked, b.hold, log)
+		server, err := serve(ctx, target, b.banner(), b.logs, b.sinks, asked, b.hold, log)
 		if err != nil {
 			_ = target.Close()
 			_ = servers.Close()
@@ -629,7 +621,7 @@ func (b *attached) Add(origin v1.Origin) (v1.Origin, error) {
 		return v1.Origin{}, err
 	}
 	a := b.attacher
-	server, err := serve(b.ctx, target, a.banner(), a.logs, a.motd, a.sinks, b.asked, false, b.log)
+	server, err := serve(b.ctx, target, a.banner(), a.logs, a.sinks, b.asked, false, b.log)
 	if err != nil {
 		_ = target.Close()
 		return v1.Origin{}, err
@@ -768,12 +760,12 @@ func (s *Server) Done() <-chan struct{} { return s.asked.ch }
 // starting a Server on its own passes newAsk().
 //
 // The Server takes ownership of target: Close closes both.
-func Serve(ctx context.Context, target Target, banner string, logs logs.Log, motd motd.Motd, sinks []Sink, asked *ask, log *slog.Logger) (*Server, error) {
-	return serve(ctx, target, banner, logs, motd, sinks, asked, false, log)
+func Serve(ctx context.Context, target Target, banner string, logs logs.Log, sinks []Sink, asked *ask, log *slog.Logger) (*Server, error) {
+	return serve(ctx, target, banner, logs, sinks, asked, false, log)
 }
 
 // serve is Serve, with hold for a program that waits for Start.
-func serve(ctx context.Context, target Target, banner string, logs logs.Log, motd motd.Motd, sinks []Sink, asked *ask, hold bool, log *slog.Logger) (*Server, error) {
+func serve(ctx context.Context, target Target, banner string, logs logs.Log, sinks []Sink, asked *ask, hold bool, log *slog.Logger) (*Server, error) {
 	// This points klog at the tunnel's own logger, once per process.
 	//
 	// ServeAttach's machinery — cri-streaming and the wsstream underneath it —
@@ -828,7 +820,7 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, mot
 	// The frame offers an exit, and this is what it reaches: closing the ask
 	// says a viewer asked, and nothing here acts on it — ending the run is the
 	// command's to do, and it is watching.
-	s.session = newSession(sctx, target, banner, logs, motd, sinks, hold, func() {
+	s.session = newSession(sctx, target, banner, logs, sinks, hold, func() {
 		log.Info("a viewer asked the run to end", "target", target.Name())
 		s.asked.close()
 	}, log)

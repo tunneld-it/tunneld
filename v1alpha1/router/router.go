@@ -197,7 +197,7 @@ type routes struct {
 // the default cache's being:
 //
 //	GET ControlPath+".env"   200 the run's cached spec, as the cache file's
-//	                         LIBTUNNEL_SPEC line; 404 when nothing is cached
+//	                         TUNNELD_TOKEN line; 404 when nothing is cached
 func New(opts ...Option) *RouterImpl {
 	mux := http.NewServeMux()
 	// Answered here, by tunneld, and never by an origin: a 200 says the edge,

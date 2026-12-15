@@ -203,7 +203,7 @@ else is the origins', passed through exactly as it was sent.
 | Path | Auth | Answers |
 | ---- | ---- | ------- |
 | `GET /_tunneld/ping` | none | `200 pong`: the edge, the tunnel and tunneld are all up, whatever state the origins are in |
-| `GET /_tunneld/.env` | token | the run's cache file as last saved — `LIBTUNNEL_SPEC` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
+| `GET /_tunneld/.env` | token | the run's cache file as last saved — `TUNNELD_TOKEN` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
 | `POST /_tunneld/mcp` | token, or a token for it from the [owner](#the-owner) or, on an SSO tunnel, a listed person | an [MCP](https://modelcontextprotocol.io) server for agents: see [Agents](#agents) |
 | `GET /_tunneld/client.json` | none | the tunnel's own OAuth client, a [Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/): see [Single Sign-On](#single-sign-on) |
 | `GET /_tunneld/callback` | none | where the provider sends a browser back after it signs in |
@@ -464,14 +464,14 @@ old value until it is restarted (`Ctrl+K` then `q`, `r`). A signal would not
 do: a running program's environment cannot be changed from outside it.
 
 It also starts with `TUNNELD_ENV` naming the run's spec file, which exists by
-then and holds the hostname as `LIBTUNNEL_HOSTNAME` among the run's other
+then and holds the hostname as `TUNNELD_HOSTNAME` among the run's other
 lines. With no file (`--no-cache`, or no cache directory) `TUNNELD_ENV` is
 unset. Neither variable is ever inherited from a run this one was started
 under.
 
 The rest of the run's environment reaches it, but never
 `TUNNELD_WWW_AUTHENTICATE` (the password's hash), `LIBTUNNEL_TOKEN` (the create request
-credential) or `LIBTUNNEL_SPEC` (the tunnel's spec, secret included, which
+credential) or `TUNNELD_TOKEN` (the tunnel's token, its secret included, which
 libtunnel exports into tunneld's own environment). So a tunneld started in a
 run's terminal creates a tunnel of its own rather than being handed this one.
 That keeps them out of `env` and of what the program starts; a program
@@ -1506,7 +1506,7 @@ that names a file other than the current one is a `412` that changes nothing,
 so a caller that read the file and writes it back cannot overwrite a newer
 one. `If-Match` takes `*`, a list, and the tag weakened (`W/"…"`), as a
 compressing hop would return it.
-A PATCH carrying `LIBTUNNEL_SPEC` while the run is still taking the last one
+A PATCH carrying `TUNNELD_TOKEN` while the run is still taking the last one
 (waiting to be read, or a new tunnel being created from it) is a `429` with
 `Retry-After: 1` that changes nothing, never a `200` the run then drops.
 

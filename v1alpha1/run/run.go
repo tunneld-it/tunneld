@@ -24,7 +24,6 @@ import (
 	"net/url"
 	"os"
 	"reflect"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,7 +36,6 @@ import (
 	"github.com/tunnel-pizza/tunneld/v1alpha1/console"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/display"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/lifecycle"
-	"github.com/tunnel-pizza/tunneld/v1alpha1/motd"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/router"
 	"github.com/tunnel-pizza/tunneld/v1alpha1/tunnel"
 )
@@ -77,7 +75,6 @@ type RunImpl struct {
 	display   display.Display
 	multiview bool
 	console   console.Console
-	motd      motd.Motd
 	router    router.Router
 
 	// qr prints the address as a code; open is a caller's decision about a
@@ -168,9 +165,6 @@ func WithMultiview(on bool) Option         { return func(r *RunImpl) { r.multivi
 
 // WithConsole sets the screen the run was started on.
 func WithConsole(c console.Console) Option { return func(r *RunImpl) { r.console = c } }
-
-// WithMotd sets where what the provider said is learned.
-func WithMotd(m motd.Motd) Option { return func(r *RunImpl) { r.motd = m } }
 
 // WithRouter sets what the tunnel forwards to.
 func WithRouter(router router.Router) Option { return func(r *RunImpl) { r.router = router } }
@@ -320,10 +314,10 @@ func (r *RunImpl) create(ctx context.Context, spec string) (tunnel.Tunnel, conte
 	// this tunnel and nothing else.
 	tctx, stop := context.WithCancel(ctx)
 	tun := r.tunnel(tctx, spec,
-		// Which tunneld is asking, ahead of the engine's comment the create request
-		// adds after it. Always tunneld's, under whatever name an embedding
-		// program mounts the command as: it is this code creating.
-		tunnel.WithHeader(v1.UserAgentHeader, r.userAgent),
+		// Which tunneld is asking, ahead of the platform comment the create
+		// request adds after it. Always tunneld's, under whatever name an
+		// embedding program mounts the command as: it is this code creating.
+		tunnel.WithUserAgent(r.userAgent),
 		tunnel.WithLogger(r.log),
 		// One address, whatever the run exposes: which origin a request
 		// reaches is decided in front of them, by the router.
@@ -494,13 +488,6 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 		log.Warn("nothing is listening on an origin yet", "origin", origins.At(i).URL().Redacted())
 	}
 
-	// What the provider said with the spec, learned here because Messages
-	// resolves the spec, which URL returning has already done. Every run,
-	// cached or fresh — the messages ride the envelope with the spec they
-	// came with. Nothing is printed for it: stderr is the map and the logs,
-	// and the frame and the panel are where the provider's word is read.
-	r.motd.Learn(tun.Messages(), log)
-
 	// Putting the tunnel in front of a person is the browser package's, both
 	// ways it can be done: a tab, or the console this was started from. What
 	// is reported here is only what it cannot see for itself.
@@ -575,15 +562,12 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 		tracking = map[string]string{}
 	}
 	tracking[tunnel.HostnameEnv] = public.Hostname()
-	saved := tun.Spec()
+	saved := tun.Token()
 	spec.Save(
 		cache.WithOrigins(origins),
 		cache.WithSpec(saved),
 		cache.WithTracking(tracking),
 		cache.WithSecret(tun.Secret()),
-		// Whatever the create request answered, nobody included: nothing kept from
-		// before.
-		cache.WithOwner(tun.Headers().Get(v1.OwnerHeader)),
 		cache.WithLog(log),
 	)
 
@@ -615,9 +599,8 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 }
 
 // wait blocks until the run is over or a new spec or set of origins arrives
-// for it. A new spec is next, with respec true, unless it differs from the
-// tunnel's only in its messages (messagesOnly): those are learned and saved in
-// place, and the run keeps waiting. A new set of origins becomes the run's,
+// for it. A new spec is next, with respec true. A new set of origins becomes
+// the run's,
 // and next is the spec saved for tun, with respec true. Otherwise it says how
 // the run ended: nil for a signal or a viewer asking it to end, and the
 // tunnel's own verdict when it ends first.
@@ -649,19 +632,6 @@ func (r *RunImpl) wait(ctx context.Context, tun tunnel.Tunnel, saved string) (ne
 					r.cache.Save(cache.WithSavedSpec(saved))
 				}
 				own = false
-				continue
-			}
-			if messages, ok := messagesOnly(spec, saved); ok {
-				// The provider rewording what it says about this tunnel (the
-				// "publicly accessible" warning following a password): learned
-				// live, saved, and the tunnel kept. A respec would reconnect
-				// every visitor, and replay the spec through the create request.
-				// Saved without an echo: a spec PATCHed meanwhile is still
-				// waiting on the channel, and is the next one read.
-				r.motd.Learn(messages, log)
-				r.cache.Save(cache.WithSavedSpec(spec))
-				saved, own = spec, false
-				log.Info("the provider's messages changed", "count", len(messages))
 				continue
 			}
 			log.Info("a new spec arrived for the run")
@@ -750,39 +720,6 @@ func decodeSpec(spec string) (any, error) {
 		return nil, errors.New("more than one JSON value")
 	}
 	return v, nil
-}
-
-// messagesOnly reports whether next is saved with only its messages changed:
-// every field of the envelope but its messages equal as JSON, and the
-// messages not. That is the provider rewording what it says about this
-// tunnel, not a new tunnel, so the run learns it without a reconnect. Not
-// JSON, or any other difference, is not.
-func messagesOnly(next, saved string) ([]string, bool) {
-	var n, s map[string]json.RawMessage
-	if json.Unmarshal([]byte(next), &n) != nil || json.Unmarshal([]byte(saved), &s) != nil {
-		return nil, false
-	}
-	var nm, sm []string
-	if raw, ok := n["messages"]; ok && json.Unmarshal(raw, &nm) != nil {
-		return nil, false
-	}
-	if raw, ok := s["messages"]; ok && json.Unmarshal(raw, &sm) != nil {
-		return nil, false
-	}
-	if slices.Equal(nm, sm) {
-		return nil, false
-	}
-	delete(n, "messages")
-	delete(s, "messages")
-	if len(n) != len(s) {
-		return nil, false
-	}
-	for key, value := range n {
-		if other, ok := s[key]; !ok || !sameSpec(string(value), string(other)) {
-			return nil, false
-		}
-	}
-	return nm, true
 }
 
 // openEnv is the hammer, and the one thing about how a run is shown that is

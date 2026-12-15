@@ -15,6 +15,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -118,21 +119,13 @@ func TestHookEnviron(t *testing.T) {
 		t.Errorf("a program tunneld starts sees %s, want it kept from it", v1.HooksAddrEnv)
 	}
 
-	// The record a run payload set, hidden from every other program, reaches
-	// a script; another payload name stays hidden from it too.
-	t.Setenv("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "rec-1")
-	t.Setenv("LIBTUNNEL__TEST_OTHER", "x")
-	envutil.Hide("LIBTUNNEL__CLOUDFLARE_RECORD_ID", "LIBTUNNEL__TEST_OTHER")
+	// A name a run payload set, hidden from every other program, stays
+	// hidden from a script too.
+	t.Setenv("TUNNELD_TEST_OTHER", "x")
+	envutil.Hide("TUNNELD_TEST_OTHER")
 	env, _ = hookEnviron("run", nil)
-	script := strings.Join(env, "\n")
-	if !strings.Contains(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID=rec-1") || strings.Contains(script, "LIBTUNNEL__TEST_OTHER=") {
-		t.Errorf("a script's environment = %q, want the record and not the other payload name", script)
-	}
-	if strings.Count(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID=") != 1 {
-		t.Errorf("the record appears %d times, want once", strings.Count(script, "LIBTUNNEL__CLOUDFLARE_RECORD_ID="))
-	}
-	if strings.Contains(strings.Join(envutil.Environ(), "\n"), "LIBTUNNEL__CLOUDFLARE_RECORD_ID=") {
-		t.Error("a program tunneld starts sees the record, want it kept from it")
+	if slices.ContainsFunc(env, func(kv string) bool { return strings.HasPrefix(kv, "TUNNELD_TEST_OTHER=") }) {
+		t.Error("a script's environment carries TUNNELD_TEST_OTHER, want it hidden")
 	}
 }
 
