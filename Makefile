@@ -128,7 +128,7 @@ $(BINARIES): dist/tunneld-%:
 # the binaries: the Go standard library's, then every module's, each as its
 # authors wrote it. Most of what tunneld links is MIT, BSD or Apache-2.0, and
 # those ask for their notices to travel with a redistributed binary, which
-# every release is — cloudflared (Apache-2.0) and libtunnel (MIT) among them.
+# every release is — cloudflared (Apache-2.0) among them.
 #
 # The modules come from the source through go list rather than from built
 # binaries, so this runs anywhere without building six of them, and they are

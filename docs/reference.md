@@ -470,9 +470,8 @@ unset. Neither variable is ever inherited from a run this one was started
 under.
 
 The rest of the run's environment reaches it, but never
-`TUNNELD_WWW_AUTHENTICATE` (the password's hash), `LIBTUNNEL_TOKEN` (the create request
-credential) or `TUNNELD_TOKEN` (the tunnel's token, its secret included, which
-libtunnel exports into tunneld's own environment). So a tunneld started in a
+`TUNNELD_WWW_AUTHENTICATE` (the password's hash) or `TUNNELD_TOKEN` (the
+tunnel's token, its secret included). So a tunneld started in a
 run's terminal creates a tunnel of its own rather than being handed this one.
 That keeps them out of `env` and of what the program starts; a program
 running as the same user can still read tunneld's own environment from
@@ -720,7 +719,6 @@ Every key reaches the program or the container except one:
 | then `c` | Copy the whole history and the live screen. |
 | then `f` | Follow on or off: see below. |
 | then `esc` | Cancel, and the keystroke is spent on cancelling. |
-| — | Messages from the provider sit above the frame in every view. No key moves them. |
 
 `Ctrl+K` is the frame's, and it does cost you a key — kill-to-end-of-line — but
 it is the cheaper of the two on offer. The other candidate, `Ctrl-D`, ends a
@@ -1094,10 +1092,7 @@ and no environment variable. See
 
 ## Flags
 
-The surface is deliberately small. Everything else the engine can do — origin
-TLS, spec replay, edge pinning, the cache directory — is reachable through
-`libtunnel`'s own `LIBTUNNEL_*` variables, which pass straight through; see
-[its README](https://github.com/cnuss/libtunnel#environment-variables).
+The surface is deliberately small.
 
 Flags go before the origins, docker's rule: parsing stops at the first origin,
 and every word after it is positional — an origin, or a program's argument. So
@@ -1130,7 +1125,7 @@ docker run -e TUNNELD_ORIGINS=http://host.docker.internal:3000,http://host.docke
 
 | Command | Effect |
 | ------- | ------ |
-| `tunneld version` | Print the build identifier — tunneld's, libtunnel's, and the Go toolchain's — and exit. |
+| `tunneld version` | Print the build identifier — tunneld's and the Go toolchain's — and exit. |
 
 A subcommand's name is read as the subcommand, not as a program: to expose a
 program called `version`, spell it `exec:///path/to/version`.
@@ -1692,11 +1687,6 @@ worked. That holds for the flag mirrors (`TUNNELD_LOG=loud` is an error, the
 same as `--log-level loud`), which return an error wrapping `v1.ErrInvalidEnv`
 naming the variable and the bad value.
 
-The tunnel engine carries its own `LIBTUNNEL_*` surface for everything this one
-doesn't expose. Those variables pass straight through and are documented in
-[libtunnel](https://github.com/cnuss/libtunnel#environment-variables), not
-mirrored here.
-
 ## Preflight
 
 `tunneld --preflight` (or `npx tunneld --preflight`) answers, in seconds and
@@ -1711,103 +1701,87 @@ DNS, Edge and Install, each printed once it and every line above it have
 resolved (the name first, the result and its mark, `✓`, `!` or `✗`, at the
 end of the line), then the route a run would take and one sentence saying
 whether tunneld will work here and how, and it exits. It creates nothing and
-opens no tunnel: every check is a lookup, a request that changes nothing, or a
-handshake closed as soon as it completes. `TUNNELD_PROVIDER` picks the host
+opens no tunnel: every check is a lookup, or a request the provider refuses or
+answers without changing anything. `TUNNELD_PROVIDER` picks the host
 checked, as for a run.
 
-Only the `address check`, the `GET` and `POST` to the provider's `/ping`, direct
-`HTTP/2` and the `relay` decide the route and the last line. Every other check is
+Only the `GET` and `POST` to the provider's `/cloudflared`, the `sign-in` and
+the `relay` decide the route and the last line. Every other check is
 informational: its failure is painted yellow rather than red, and changes
 neither.
 
-In a sandbox whose only way out is an HTTPS proxy, with no DNS at all:
+On an open network:
 
 ```text
-tunneld preflight  tunnel.pizza
+tunneld preflight  tunneld.to
 
 Network
-  proxy              tunnel.pizza:443 goes through http://proxy.internal:3128; the edge on 7844 is dialed directly (HTTPS_PROXY=http://proxy.internal:3128)  ✓
-  without proxy      blocked without the proxy, so the proxy is the only way out: Get "https://tunnel.pizza/ping": dial tcp: lookup tunnel.pizza on 127.0.0.11:53: server misbehaving  ✓
-  captive portal     plain HTTP does not get out, so a portal cannot be seen from here: Get "http://captive.apple.com/hotspot-detect.html": dial tcp: lookup captive.apple.com on 127.0.0.11:53: server misbehaving  ✗
-                     → allow plain HTTP on port 80 to see one, or open a browser to check for a sign-in page
+  proxy            none: tunneld.to:443 goes direct  ✓
+  captive portal   none: Apple, Apple (older iOS), Android, Windows, Firefox answered as expected  ✓
 
 DNS
-  tunnel.pizza       lookup tunnel.pizza on 127.0.0.11:53: server misbehaving  ✗
-                     → the system resolver cannot find tunnel.pizza
-  interception       nothing to check: the system resolver did not answer  ✗
-  made-up name       the system resolver did not answer  ✗
-  edge SRV           lookup _v2-origintunneld._tcp.argotunnel.com on 127.0.0.11:53: server misbehaving  ✗
-                     → SRV lookups are refused here; a run falls back to DNS-over-HTTPS
-  DoH                tunnel should retry: lookup region1.v2.argotunnel.com on 127.0.0.11:53: Post "https://dns.google/dns-query": dial tcp 8.8.8.8:443: connect: network is unreachable  ✗
-                     → DNS-over-HTTPS to cloudflare-dns.com (1.1.1.1) and dns.google (8.8.8.8) is blocked
-  address check      through the proxy, which resolves the tunnel's name  ✓
+  tunneld.to       172.67.193.193, 104.21.12.75, 2606:4700:3036::ac43:c1c1, 2606:4700:3036::6815:c4b  ✓
+  interception     172.67.193.193 proves it is tunneld.to with its certificate  ✓
+  made-up name     none: a name that does not exist is not found  ✓
 
-Edge  https://tunnel.pizza/ping, port 7844, or the relay on 443
-  tunnel.pizza ping  reachable, 203.0.113.9 not on a blocklist  ✓
-  GET                200 OK, certificate issued by "WE1 (Google Trust Services)"  ✓
-  POST               200 OK  ✓
-  HTTP/2             no edge address: DNS found none  ✗
-                     → allow DNS lookups of region1.v2.argotunnel.com
-  relay              wss://tunnel.pizza/relay, edge handshake inside as h2.cftunnel.com  ✓
+Edge  https://tunneld.to/cloudflared and its relay on 443
+  GET              401 Unauthorized, certificate issued by "WE1 (Google Trust Services)"  ✓
+  POST             401 Unauthorized  ✓
+  sign-in          challenged, token endpoint https://tunneld.it/token  ✓
+  relay            wss://tunneld.to/cloudflared: the provider answered the upgrade (401 Unauthorized)  ✓
 
 Install  this platform's binary
-  release            github.com 302 → github.com 302 → release-assets.githubusercontent.com 200 (Azure Blob storage)  ✓
-  npm                registry.npmjs.org 200 → registry.npmjs.org 200 (Cloudflare)  ✓
+  release          github.com 301 → github.com 302 → github.com 302 → release-assets.githubusercontent.com 200 (Azure Blob storage)  ✓
+  npm              registry.npmjs.org 200 → registry.npmjs.org 200 (Cloudflare)  ✓
 
 route: relay
-tunneld will work here using an HTTPS create request through the proxy at proxy.internal:3128, the proxy's resolver, and an address check through the proxy, over the relay (a WebSocket on HTTPS 443).  ✓
+tunneld will work here using a direct HTTPS create request to tunneld.to, over the relay (a WebSocket on HTTPS 443).  ✓
 ```
 
-On an open network the last line is "tunneld will work here using a direct
-HTTPS create request to tunnel.pizza, DNS-over-HTTPS, and an address check on HTTPS 443,
-over direct HTTP/2 (TCP 7844)". When it cannot, the sentence names the first
-thing in the way and what to ask for: "tunneld will not work here: the address
-check failed (...). A run cannot confirm its address without one of them:
-...". Color, on a terminal only, and never under `NO_COLOR`; a pipe or a file
-gets the same layout without escapes.
+Through a proxy the last line says "an HTTPS create request through the proxy
+at <host:port>". When a run cannot get through, the sentence names the first
+thing in its way and what to ask for: "tunneld will not work here: the sign-in
+failed (...). Something between here and tunneld.to answers in its place.".
+Color, on a terminal only, and never under `NO_COLOR`; a pipe or a file gets
+the same layout without escapes.
 
 A failing check is followed by what to ask of whoever controls the network.
-The report goes to stdout. Preflight is informational: when no route works,
-what failed is said on stderr as well, and the exit status is 0 either way, so
-a setup script that runs it is never failed by the report. A script that has
-to gate on the answer reads the `route:` line, `none` when nothing works.
+The report goes to stdout. Preflight is informational: when the route is
+`none`, what failed is said on stderr as well, and the exit status is 0 either
+way, so a setup script that runs it is never failed by the report. A script
+that has to gate on the answer reads the `route:` line, `none` when nothing
+works.
 
 **`--preflight -s`** prints the report as one JSON object on stdout instead,
 once every check has resolved, and nothing on stderr. The exit status is 0 here
-too. `route` is `direct HTTP/2`, `relay` or `none`; `assessment` is the last
-line's sentence; `checks` are the lines in order, each with its `category`,
-`name`, `ok`, `warn`, `detail`, `hint` (left out when it has none) and
-`decides`, true for the checks the route rests on:
+too. `route` is `relay` or `none`; `assessment` is the last line's sentence;
+`checks` are the lines in order, each with its `category`, `name`, `ok`,
+`warn`, `detail`, `hint` (left out when it has none) and `decides`, true for
+the checks the route rests on:
 
 ```json
-{"provider":"tunnel.pizza","route":"direct HTTP/2","assessment":"tunneld will work here using a direct HTTPS create request to tunnel.pizza, DNS-over-HTTPS, and an address check on HTTPS 443, over direct HTTP/2 (TCP 7844).","checks":[{"category":"Network","name":"proxy","ok":true,"warn":false,"detail":"none: tunnel.pizza:443 goes direct","decides":false},…]}
+{"provider":"tunneld.to","route":"relay","assessment":"tunneld will work here using a direct HTTPS create request to tunneld.to, over the relay (a WebSocket on HTTPS 443).","checks":[{"category":"Network","name":"proxy","ok":true,"warn":false,"detail":"none: tunneld.to:443 goes direct","decides":false},…]}
 ```
 
 | Check | What it asks | When it fails |
 | ----- | ------------ | ------------- |
-| `proxy` | The proxy variables set (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, either case, passwords left out) and whether the provider goes through one. A run takes it for the create request, the relay and the address check, and dials the edge on 7844 directly. | Never; a warning (`!`) when upper and lower case differ (Go reads the upper), when only `HTTP_PROXY` is set (HTTPS goes direct), when only `ALL_PROXY` is set (tunneld does not read it), or when the proxy is SOCKS (the relay speaks HTTP CONNECT only). |
-| `without proxy` | With a proxy only: the provider's `/ping` asked directly, so a proxy refusing it can be told apart from a network that does. When the proxy fails and this gets through, the create request's hint says to set `NO_PROXY=<provider>`. | Only when it cannot be asked at all; blocked without the proxy is an answer. |
+| `proxy` | The proxy variables set (`HTTPS_PROXY`, `HTTP_PROXY`, `NO_PROXY`, `ALL_PROXY`, either case, passwords left out) and whether the provider goes through one. A run takes it for the create request, the sign-in and the relay, an HTTP or a SOCKS proxy alike. | Never; a warning (`!`) when upper and lower case differ (Go reads the upper), when only `HTTP_PROXY` is set (HTTPS goes direct), or when only `ALL_PROXY` is set (tunneld does not read it). |
+| `without proxy` | With a proxy only: the provider's `/cloudflared` asked directly, so a proxy refusing it can be told apart from a network that does. When the proxy fails and this gets through, the create request's hint says to set `NO_PROXY=<provider>`. | Only when it cannot be asked at all; blocked without the proxy is an answer. |
 | `captive portal` | The pages devices ask for to tell whether a network wants a sign-in, all at once over plain HTTP: Apple's (`captive.apple.com/hotspot-detect.html`, and older iOS's `www.apple.com/library/test/success.html`, both `Success`), Android and Chrome's (`connectivitycheck.gstatic.com/generate_204`, a 204), Windows' (`www.msftconnecttest.com/connecttest.txt`, `Microsoft Connect Test`) and Firefox's (`detectportal.firefox.com/success.txt`, `success`). Some portals let one through, often Apple's so a phone shows its sign-in sheet, and hold the rest. | Any of them answers otherwise, a redirect to a sign-in page above all, and the line names which and where it was sent; or none gets out over plain HTTP, since no portal can then be seen. |
 | `<provider>` | The provider's addresses from the system resolver. | The resolver cannot find it. |
-| `interception` | Whether the system resolver's answer for the provider really is the provider: a private address never is, and any other has to present the provider's certificate. Answers differing from DNS-over-HTTPS prove nothing, since a CDN answers by where it is asked from. Through a proxy the answer is only reported, since a run does not use it. When the create request's GET fails after this, its hint names the interception. | The answer is private, or cannot present the provider's certificate: a hotel's or airport's portal, or a filtering resolver. Also when there is nothing to check, the system resolver not having answered, or the address does not answer. |
+| `interception` | Whether the system resolver's answer for the provider really is the provider: a private address never is, and any other has to present the provider's certificate. Through a proxy the answer is only reported, since a run does not use it. When the create request's GET fails after this, its hint names the interception. | The answer is private, or cannot present the provider's certificate: a hotel's or airport's portal, or a filtering resolver. Also when there is nothing to check, the system resolver not having answered, or the address does not answer. |
 | `made-up name` | A name that cannot exist, `tunneld-preflight-<random>.example.com`, from the system resolver. | A warning when it answers: the resolver answers every name, as a captive portal or an advertising resolver does, and none of its answers can be trusted. A failure when the resolver does not answer at all. |
-| `edge SRV` | The edge's SRV record, `_v2-origintunneld._tcp.argotunnel.com`, and its targets' addresses. | SRV lookups are refused; a run falls back to DNS-over-HTTPS. |
-| `DoH` | `region1.v2.argotunnel.com` over DNS-over-HTTPS, from `cloudflare-dns.com` and `dns.google` at pinned addresses. Its answer is the edge address when SRV gives none. | DoH is blocked. |
-| `address check` | The step after the create request: a run asks for its new address from here and prints it only once that comes back through the tunnel. Through the proxy when one applies, which resolves the tunnel's name; otherwise the name over DNS-over-HTTPS, or the system resolver when DoH cannot be reached, and HTTPS 443 directly. No tunnel exists to ask for, so a name always there in the zone created tunnels go to stands in for it, the one the ping names in `x-tunnel-host` (`ping.tunneld.to` for tunnel.pizza), or the provider itself when the ping names none: a network that lets the provider through and not the tunnel zone fails here, as a run would. Its addresses are dialed as a run dials the tunnel's, in order, IPv4 first, each but the last for at most 2 s, with a TLS handshake, and the line names the one that answered. A warning when an address failed before another answered, naming it: a machine with no working IPv6 that drops packets to an IPv6 address is the usual one, and a run spends those 2 s on it each time it checks. | There is no proxy, and neither DNS-over-HTTPS nor the system resolver answers, or none of the addresses answers on 443: a run would create and never print its address. |
-| `<provider> ping` | Under Edge. Whether the provider's edge lets this address through to its create request: a HEAD to `/ping`, which its edge answers ahead of every gate, through the proxy a run uses. tunnel.pizza's answer names the address it saw this machine at (`x-ip`, which a proxy or NAT makes different from any address the machine has) and says whether the create request's blocklist (DroneBL, Barracuda) lists it (`x-dnsbl`), and names the tunnel zone's always-present host the address check dials (`x-tunnel-host`). Early signal only: the route and the last line stay the create request's and the edge's own checks. | A warning when the address is listed (a create request from here is held about 30 s and refused unless it carries a token the provider signed, as `create_tunnel`'s `LIBTUNNEL_TOKEN` is); a failure when it does not answer, does not offer the check, answers without a verdict, or answers anything else. |
-| `GET` | The provider's `/ping`, through the proxy a run would use, with the certificate's issuer, so a TLS-intercepting proxy is visible. A certificate tunneld does not trust is named by issuer, with where its CA goes: the system store or `SSL_CERT_FILE`, which Go reads (`NODE_EXTRA_CA_CERTS` it does not). | HTTPS to the provider does not get through. |
-| `POST` | The provider's `/ping` with a POST, the create request's method, sent at the same time as the GET. The create itself is `POST /tunnel`, which this never sends. tunnel.pizza's edge answers `/ping` for GET, HEAD and POST itself, never from its origin, so a cold start cannot time the Create lines out; a provider without it still shows whether HTTPS and a POST get there. | A POST is refused where the GET was answered (403, 405 or 407, or any `X-Proxy-Error`, which the line repeats). |
-| `HTTP/2` | A TLS handshake with the edge on TCP 7844, as `h2.cftunnel.com`, dialed from both sources of its address at once, the SRV targets and the DoH answer, each as soon as it resolves; the first handshake to complete counts. Judged on the handshake, not the connect, which some networks accept and then drop. | TCP 7844 is blocked. A filter matching on server name has to allow `h2.cftunnel.com`, not `argotunnel.com`. |
-| `relay` | The WebSocket at `wss://<provider>/relay`, through the proxy when one applies, and the edge's TLS completed inside it. | WebSocket upgrades are refused, or something answers TLS for the relay with a certificate tunneld does not trust, named by issuer as for `GET`. |
+| `GET` | The provider's `/cloudflared`, through the proxy a run would use, with the certificate's issuer, so a TLS-intercepting proxy is visible. Without a token the provider answers it at its edge, a 401, ahead of its origin. A certificate tunneld does not trust is named by issuer, with where its CA goes: the system store or `SSL_CERT_FILE`, which Go reads (`NODE_EXTRA_CA_CERTS` it does not). | HTTPS to the provider does not get through. |
+| `POST` | The provider's `/cloudflared` with a POST, the create request's method, sent at the same time as the GET and without a token, so it creates nothing. | A POST is refused where the GET was answered (403, 405 or 407, or any `X-Proxy-Error`, which the line repeats). |
+| `sign-in` | The sign-in a run starts with, short of the token: a POST to `/cloudflared` without one is answered with a challenge naming the resource's metadata (RFC 6750), which names the authorization server (RFC 9728), whose metadata names its token endpoint (RFC 8414). | The POST is not answered with a challenge, which is something answering in the provider's place, or the metadata does not lead to a token endpoint. |
+| `relay` | The WebSocket upgrade a run sends for each connection, `wss://<provider>/cloudflared`, through the proxy when one applies, for no tunnel and without a token. The provider refusing it, with a challenge or its own error, is the answer wanted: the upgrade got there. | A proxy refuses the upgrade (`X-Proxy-Error`), something other than the provider answers it, or something answers TLS for the relay with a certificate tunneld does not trust, named by issuer as for `GET`. |
 | `release` | This platform's release binary, `https://github.com/tunneld-it/tunneld/releases/download/<version>/tunneld-<os>-<arch>` (`latest` for a build that is not a release), followed one redirect at a time with a `HEAD` on each, so nothing is downloaded: `github.com` redirects to `release-assets.githubusercontent.com`, GitHub's CDN in front of Azure Blob storage, with a signed address that expires within the hour. The line is the chain of hosts and statuses. Informational: it does not change the route. | A host on the chain does not get through, or answers anything but the file; or there is no binary for this platform. |
 | `npm` | This platform's package as `npx` fetches it: its metadata from the registry (`registry.npmjs.org`, Cloudflare, or `npm_config_registry`), then a `HEAD` on its tarball and each redirect after it. `www.npmjs.com`, the website, is never on that path. Informational. | The registry or the tarball does not get through, or there is no package for this platform. |
 
-The route is the first of direct HTTP/2 and the relay that works, in the order
-a run tries them; `none` when neither does, when the create request's GET or POST cannot
-get through, or when the address check cannot succeed. A run never uses QUIC:
-it reaches the edge over HTTP/2 on TCP only, since some networks drop UDP to
-the edge while cloudflared retries QUIC there forever, so there is no QUIC
-check.
+The route is `relay` when the create request's GET and POST, the sign-in and
+the relay all get through, and `none` otherwise. A run reaches the edge only
+through the provider's relay, a WebSocket on HTTPS 443, so there is no check
+of the edge's own ports.
 
 ## A microVM's hooks
 
@@ -1816,7 +1790,8 @@ microVM: `HooksService`, which runs commands, reads their output, and reads
 and writes files, and the provider's lifecycle hooks, which the scripts in
 `/etc/tunneld/hooks.d/` answer. The router's own listener, which the tunnel
 reaches, serves `HooksService` too, behind the tunnel's secret, and never the
-lifecycle hooks; the tunnel sends it over HTTP/2 without TLS, so `Exec`'s
+lifecycle hooks; the tunnel sends it over HTTP/2 to the router's loopback TLS
+listener, so `Exec`'s
 two-way stream crosses, and `Run` serves a caller that can't stream its
 request. All of it is in [A microVM's hooks](./hooks.md).
 

@@ -35,7 +35,6 @@ Deep-link by filename; line numbers will drift.
 | Experiments: the only way in to what lives under `v0exp1/internal/` | [`v0exp1/v0exp1.go`](./v0exp1/v0exp1.go) |
 | The shell built in for a machine with none (Elvish), and the commands it brings (u-root) | [`v0exp1/internal/shell/builtin/`](./v0exp1/internal/shell/builtin) |
 | Ring of tunneld's own log lines (`logs.Log`)   | [`v1alpha1/logs/`](./v1alpha1/logs)                             |
-| Messages of the day: parsing, and rendering for the frame and the panel (`Motd`) | [`v1alpha1/motd/`](./v1alpha1/motd) |
 | Password protection: the challenge, PBKDF2 checks, the cookie, the login page (`Auth`) | [`v1alpha1/auth/`](./v1alpha1/auth) |
 | Drawing a served terminal on the local console  | [`v1alpha1/console/`](./v1alpha1/console)                        |
 | godoc examples                                 | [`v1alpha1/example_test.go`](./v1alpha1/example_test.go)         |
@@ -99,9 +98,9 @@ builder exists: `Command` and `Name`. Everything `Command`'s `RunE` composes
 that owns an external effect — the edge, the disk, the daemon, the browser, an
 HTTP probe — is an internal contract in
 [`v1alpha1/v1alpha1.go`](./v1alpha1/v1alpha1.go): `Tunnel`, `Cache`, `Display`,
-`Attacher`, `Router`, `Console`, `Motd`, `Pid`, `Log`, implemented respectively by
-`tunnel`, `cache`, `display`, `attach`, `router`, `console`, `motd`, `pid`, `logs`. `tunnel` is the
-only package that names libtunnel; `WithTunnelFactory` is the seam a test
+`Attacher`, `Router`, `Console`, `Pid`, `Log`, implemented respectively by
+`tunnel`, `cache`, `display`, `attach`, `router`, `console`, `pid`, `logs`. `tunnel` is the
+only package that runs cloudflared; `WithTunnelFactory` is the seam a test
 drives a fake tunnel through. `Origins` is not among them: it maps a value to
 a value, so it is a type in [`v1/v1.go`](./v1/v1.go) with one implementation in
 `v1alpha1/origins` and no option to swap it. Each
@@ -159,8 +158,7 @@ variables (see the naming rules in [`v1/v1.go`](./v1/v1.go)).
 
 ## Local development
 
-Requires Go 1.27.3 or later — the floor comes from `libtunnel`, the tunnel engine
-(see the comment in [`go.mod`](./go.mod)).
+Requires Go 1.27.3 or later (see the comment in [`go.mod`](./go.mod)).
 
 ```sh
 git clone https://github.com/tunneld-it/tunneld.git
@@ -728,9 +726,8 @@ Two things there will bite if you change them without knowing why:
   would race a public address against a frame landing on top of it. Waiting
   means the line is the caller's again the moment it returns, with no handle
   to remember. It takes `ctx` and a `ready` channel and ends on either; taking
-  `tun.Ready()` steals nothing, because libtunnel hands out a channel per call
-  that delivers once and closes, so the run's own receive still gets the
-  value. It goes on **stderr** — stdout is one public address per origin, and
+  `tun.Ready()` steals nothing, because it is a channel that closes, so the
+  run's own receive sees it too. It goes on **stderr** — stdout is one public address per origin, and
   a carriage return in it is a corrupted machine interface — and only when
   `display.IsInteractive` and the logger is silent, since a log line lands on
   top of a spinner.
@@ -908,9 +905,7 @@ everywhere, including the lanes that create request no tunnel.
 The flag surface is deliberately small: `--log-level`, `--no-cache`, and the
 few that shape a run. Origins are not among them — they are the arguments.
 Development and override knobs, such as `TUNNELD_PROVIDER`, are environment
-variables with no flag. Everything else the tunnel engine can do is reachable
-through `libtunnel`'s own `LIBTUNNEL_*` environment variables, which pass
-straight through — reach for those before adding a flag.
+variables with no flag.
 
 When a flag really is warranted, five things move together:
 
@@ -959,7 +954,7 @@ are easy to forget:
    tunable;
 3. the field on `BuilderImpl`, in the collaborators group;
 4. `With<Name>(x <Name>) Option` in `v1alpha1.go`, and the default in `New`;
-   a collaborator another package reads (the log ring, the motd board) is
+   a collaborator another package reads (the log ring) is
    built before the builder in `New` and shared into that package through its
    own `With*` option;
 5. a line in the assertion block, one in the wiring check at the top of
@@ -1107,9 +1102,8 @@ Patch releases are automatic. Every push to `main` runs the jobs in
   `THIRD_PARTY_LICENSES` file, uploaded as the `dist-licenses` artifact. It
   runs on pull requests too, and a module with no notice at its root fails it,
   so a dependency cannot reach a release without one. The notices go wherever
-  the binaries do, because most of what tunneld links (cloudflared and
-  libtunnel among it) asks for its notice to travel with a redistributed
-  binary.
+  the binaries do, because most of what tunneld links (cloudflared among it)
+  asks for its notice to travel with a redistributed binary.
 - **`release`** downloads the six binaries and their bundles, the notices, and
   the two digests, restores the binaries' executable bit — `upload-artifact` zips its
   input and that zip carries no mode bits, so they arrive `0644`, and npm

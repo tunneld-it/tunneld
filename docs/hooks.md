@@ -138,8 +138,8 @@ tunnel's secret base64-encoded, the same token `/_tunneld/mcp` takes; a
 request without it is refused with a 401, Connect's `unauthenticated`. The
 lifecycle hooks are never on it.
 
-The tunnel sends this path to the router over HTTP/2 without TLS, and every
-other request over HTTP/1.1, so `Exec`'s two-way stream crosses it, for a
+The tunnel sends this path to the router's loopback TLS listener over HTTP/2,
+and every other request over HTTP/1.1, so `Exec`'s two-way stream crosses it, for a
 caller whose client streams both ways over HTTP/2. A caller that can't stream
 its request, fetch for one, runs a command with `Run`; `Output`, `ReadFile`,
 `WriteFile` and `MkDir` are one request each:
@@ -335,19 +335,15 @@ its `#!` line says what runs it. Each script gets:
     shouldn't log it where others can read it.
 
   What else it has:
-  - **Kept from it:** the tunnel's password (`TUNNELD_WWW_AUTHENTICATE`), the
-    create credential (`LIBTUNNEL_TOKEN`) and the tunnel's spec
-    (`TUNNELD_TOKEN`), and any other `LIBTUNNEL_` or `TUNNELD_` name the
-    `run` payload set.
+  - **Kept from it:** the tunnel's password (`TUNNELD_WWW_AUTHENTICATE`) and
+    the tunnel's token (`TUNNELD_TOKEN`), and any other `LIBTUNNEL_` or
+    `TUNNELD_` name the `run` payload set.
   - **The image's environment** as it is, `TUNNELD_*` and `LIBTUNNEL_*`
     included, and the `run` payload's other names, from `run`'s scripts on.
-  - **Set by tunneld:** `LIBTUNNEL__CLOUDFLARE_PROVIDER` (`TUNNELD_PROVIDER`'s
-    value) and `TUNNELD_ENV` (the run's spec file, when it keeps one) from the
-    start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, or a
+  - **Set by tunneld:** `TUNNELD_ENV` (the run's spec file, when it keeps
+    one) from the start; once the tunnel is up, `HTTP_ORIGIN` (`https://<hostname>`, or a
     `run` payload's, from `run`'s scripts on) and `TUNNELD_HOSTNAME` (the
-    hostname). `QUIC_GO_DISABLE_RECEIVE_BUFFER_WARNING`, which tunneld's
-    tunnel sets for itself, reaches a script only when tunneld was started
-    with it.
+    hostname).
 - **`/` as its working directory.**
 - **the body on stdin,** whole, a copy for each script: `run`'s JSON, empty
   for the hooks that have none. A body over 1 MiB is a 413, and one still

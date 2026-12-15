@@ -97,7 +97,7 @@ There are no fluent setters: every knob is an option passed to `New`, and
 shape changes `New().WithURL(u).Build()` to `New(WithOrigin(u)).Command()`.
 
 `BuilderImpl` also takes `WithCache`, `WithDisplay`, `WithAttacher`,
-`WithRouter`, `WithConsole`, `WithMotd`, `WithAuth`, `WithHooks` and `WithRun`, which swap the collaborators the
+`WithRouter`, `WithConsole`, `WithAuth`, `WithHooks` and `WithRun`, which swap the collaborators the
 tunnel run composes, and `WithTunnelFactory`, which replaces `tunnel.New` as
 how a run's tunnels are made — `WithCache(nil)` being how an embedder turns
 caching off, and what `--no-cache` leaves a run in. They are a contributor's
@@ -110,9 +110,8 @@ lists them, and `-d` waits on it to hand the console back. Unset,
 the default, a run is neither — a program that mounts tunneld under its own
 name is a process `-k` would end whole, so it stays out of reach unless it
 passes `WithPid(pid.New())`, which is what the tunneld binary does.
-The motd board and the log ring are built once in `New` and shared through
-their own options — the board into the display and the attacher, the ring into
-the console and the attacher — so an embedder replacing one of those passes the
+The log ring is built once in `New` and shared through its own options, into
+the console and the attacher, so an embedder replacing one of those passes the
 same instance.
 
 What `v1` declares — the contract it satisfies, the option type every `New`
