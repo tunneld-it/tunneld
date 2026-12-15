@@ -83,6 +83,9 @@ func serveBare(t *testing.T, opts ...Option) served {
 // is answered, not dropped (here with the run's failure), and then nothing
 // more is.
 func TestServeAnswersWhatItIsAnswering(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("lifecycle hooks are not run on Windows")
+	}
 	for _, end := range []string{"context", "Close"} {
 		t.Run(end, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
