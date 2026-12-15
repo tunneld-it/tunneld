@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package wait is the terminal_wait tool: what one of the run's terminals
 // prints, read on from where this sign-in stopped or from a cursor, waiting
@@ -28,7 +28,7 @@ var Tool = tool.New(sdk.Tool{
 
 // In is what terminal_wait takes.
 type In struct {
-	URL    string `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?n for the origin at index n"`
+	URL    string `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?<id> for the origin with that id"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"where to read on from: a cursor a terminal tool answered; left out, from where this sign-in last stopped"`
 	output.For
 }

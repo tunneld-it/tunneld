@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 package v1alpha1
 
@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -39,7 +40,6 @@ import (
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
-	"github.com/tunneld-it/tunneld/v0exp1"
 	v1 "github.com/tunneld-it/tunneld/v1"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
@@ -1300,18 +1300,19 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	// A set with no origin in it is thrown away, before the first create request and
-	// while the run waits: the run creates with the next set that has one.
-	t.Run("an empty set of origins is thrown away", func(t *testing.T) {
+	// An empty first set is created with, so a run with no origin has a
+	// tunnel; a later empty set is thrown away, and the run creates again
+	// only with the next set that has one.
+	t.Run("an empty first set is created with, a later one thrown away", func(t *testing.T) {
 		first, next := live(public), live(public)
 		h := newRunHarness(t, first, ":3000")
 		h.tunnels = append(h.tunnels, next)
 		next.order = &h.order
 		changes := make(chan v1.Origins, 2)
 		changes <- originsOf(t)
-		changes <- originsOf(t, "http://localhost:3000")
 		v1.Apply(h.b, WithRun(sendingOrigins{run.New(), changes}))
-		ctx, cancel := context.WithCancel(t.Context())
+		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+		defer cancel()
 		saves := 0
 		h.cache.onSave = func() {
 			saves++
@@ -1328,7 +1329,7 @@ func TestRun(t *testing.T) {
 			t.Fatalf("run() = %v, want nil after a signal", err)
 		}
 		if len(h.tokens) != 2 {
-			t.Errorf("created %d times (%q), want twice: once per set with an origin", len(h.tokens), h.tokens)
+			t.Errorf("created %d times (%q), want twice: the empty first set, then the set with origins", len(h.tokens), h.tokens)
 		}
 	})
 
@@ -1674,7 +1675,7 @@ func TestRun(t *testing.T) {
 			addr string // "" is no code at all
 		}{
 			{"one code for the panel", []string{"--qr"}, public},
-			{"the default origin's without one", []string{"--qr", "--multiview=false"}, public + "?0"},
+			{"the default origin's without one", []string{"--qr", "--multiview=false"}, public + "?" + idAt(0, ":3000", ":4000")},
 			{"none unless asked for", nil, ""},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
@@ -1738,22 +1739,6 @@ func TestRun(t *testing.T) {
 		}
 		if len(h.tokens) != 0 {
 			t.Errorf("engine was asked for %d tokens, want none", len(h.tokens))
-		}
-	})
-
-	t.Run("the +ws origin reaches the router as its index", func(t *testing.T) {
-		h := newRunHarness(t, live(public), ":3000", "http+ws://:5173")
-		ctx, cancel := context.WithCancel(t.Context())
-		h.cache.onSave = cancel
-
-		if err := h.run(t, ctx); err != nil {
-			t.Fatalf("run() = %v", err)
-		}
-		if ws, _ := h.router.origins.WebSocket(); ws != 1 {
-			t.Errorf("router was given ws = %d, want 1", ws)
-		}
-		if got := urlStrings(h.router.origins.Dialable()); got[1] != "http://localhost:5173" {
-			t.Errorf("router was given %q, want the marker off the scheme", got)
 		}
 	})
 
@@ -1826,6 +1811,44 @@ func TestRun(t *testing.T) {
 			if resp.StatusCode != want {
 				t.Errorf("POST %sRun with %q = %d, want %d", hooks.ServicePath, token, resp.StatusCode, want)
 			}
+		}
+	})
+	t.Run("DELETE of the control path ends the run cleanly", func(t *testing.T) {
+		h := newRunHarness(t, live(public), ":3000")
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		status := make(chan int, 1)
+		h.cache.onSave = func() {
+			go func() {
+				origin := httptest.NewServer(http.NotFoundHandler())
+				defer origin.Close()
+				u, _ := url.Parse(origin.URL)
+				r := h.router.configured
+				local, err := r.Route(t.Context(), router.WithOrigins(origins.New(origins.WithOrigins(origins.NewOrigin(u)))))
+				if err != nil {
+					status <- 0
+					return
+				}
+				defer r.Cancel()
+				req, _ := http.NewRequest(http.MethodDelete, strings.TrimSuffix(local.String(), "/")+"/_tunneld", nil)
+				req.Header.Set("Authorization", "token "+base64.StdEncoding.EncodeToString([]byte("secret-of-foo.tunneld.domain")))
+				resp, err := loopback.Do(req)
+				if err != nil {
+					status <- 0
+					return
+				}
+				resp.Body.Close()
+				status <- resp.StatusCode
+			}()
+		}
+		if err := h.run(t, ctx); err != nil {
+			t.Fatalf("run() = %v, want nil: a run ended on purpose exits 0", err)
+		}
+		if ctx.Err() != nil {
+			t.Fatal("the run ended at the test's timeout, not on the DELETE")
+		}
+		if got := <-status; got != http.StatusAccepted {
+			t.Errorf("DELETE /_tunneld = %d, want 202", got)
 		}
 	})
 	t.Run("the MCP server is mounted on the control path", func(t *testing.T) {
@@ -1941,20 +1964,36 @@ func TestRun(t *testing.T) {
 		}
 	})
 
-	t.Run("the router outlives the run until the tunnel ends", func(t *testing.T) {
+	// A run told to stop returns once its tunnel has drained, not before: an
+	// answer still on its way out would otherwise go down with the process.
+	// The router serves the drain and is cancelled once the tunnel ends.
+	t.Run("a stopped run returns once its tunnel has drained", func(t *testing.T) {
 		tun := live(public)
 		tun.lingers = true
 		h := newRunHarness(t, tun, ":3000", ":4000")
 		ctx, cancel := context.WithCancel(t.Context())
 		h.cache.onSave = cancel
 
-		if err := h.run(t, ctx); err != nil {
-			t.Fatalf("run() = %v", err)
+		returned := make(chan error, 1)
+		go func() { returned <- h.run(t, ctx) }()
+		<-ctx.Done()
+		select {
+		case err := <-returned:
+			t.Fatalf("run() = %v while its tunnel was still draining, want it to wait", err)
+		case <-time.After(200 * time.Millisecond):
 		}
 		if err := h.router.ctx.Err(); err != nil {
-			t.Fatalf("router's context ended with the run (%v), want it serving until the tunnel ends", err)
+			t.Fatalf("router's context ended while the tunnel drained (%v), want it serving", err)
 		}
 		tun.end()
+		select {
+		case err := <-returned:
+			if err != nil {
+				t.Fatalf("run() = %v, want nil", err)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatal("run() did not return once its tunnel ended")
+		}
 		select {
 		case <-h.router.ctx.Done():
 		case <-time.After(5 * time.Second):
@@ -2128,47 +2167,6 @@ func TestParseOriginsAccepts(t *testing.T) {
 	}
 }
 
-// TestOriginsTakesTheMarkerOffTheScheme pins where the +ws marker goes: off
-// the scheme and onto the list as an index, so every URL downstream is the
-// bare address it dials. It used to ride the scheme through three packages to
-// the tunnel engine, and the attacher dropping it was #173; there is nothing
-// left to drop now (#176).
-func TestOriginsTakesTheMarkerOffTheScheme(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		in   []string
-		want []string
-		ws   int // -1 for none
-	}{
-		{"no marker", []string{"http://localhost:4000", "http://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, -1},
-		{"the second owns websockets", []string{"http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-		{"the marker on https", []string{"https+wss://localhost:5173", "http://localhost:4000"}, []string{"https://localhost:5173", "http://localhost:4000"}, 0},
-		{"ws and wss are interchangeable", []string{"http://localhost:4000", "http+wss://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-		{"a marked origin keeps the bare-port shorthand", []string{"http://localhost:4000", "http+ws://:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-		// The index is the origin's place in what survived, not in what was
-		// typed: a dropped origin before it moves it up.
-		{"counted after a drop", []string{"ftp://localhost:21", "http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-		{"a second claim keeps the first", []string{"http+ws://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 0},
-		// A marked origin dropped for want of a host never held the claim, so
-		// the next marked origin gets it rather than losing its marker.
-		{"a dropped origin claims nothing", []string{"http+ws://", "http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000", "http://localhost:5173"}, 1},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got := New(WithOrigin(tc.in...), WithStderr(io.Discard)).Origins()
-			if urls := originStrings(got); !slices.Equal(urls, tc.want) {
-				t.Errorf("Origins(%q) = %q, want %q", tc.in, urls, tc.want)
-			}
-			ws, ok := got.(interface{ WebSocket() (int, bool) }).WebSocket()
-			if !ok {
-				ws = -1
-			}
-			if ws != tc.ws {
-				t.Errorf("WebSocket() = %d, want %d", ws, tc.ws)
-			}
-		})
-	}
-}
-
 // originStrings renders parsed origins for comparison, so a table can be
 // written the way somebody types origins rather than as *url.URL literals.
 func originStrings(origins Origins) []string {
@@ -2231,8 +2229,8 @@ func TestRunIsTheOtherDoor(t *testing.T) {
 }
 
 // TestOriginsFallsBackToTheShell covers the answer to being given nothing:
-// a shell, which every run can have. $SHELL first, then bash and sh on $PATH,
-// then the one built into tunneld. Each is resolved before it is adopted,
+// a shell. $SHELL first, then bash and sh on $PATH, and none when there is
+// none. Each is resolved before it is adopted,
 // because the parse loop's fallback for an unresolvable word is to read it as
 // an address — so an unrunnable $SHELL has to be passed over, not become a
 // proxy to localhost.
@@ -2254,33 +2252,25 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 		return path
 	}
 	exec := func(path string) []*url.URL { return []*url.URL{{Scheme: string(v1.ExecScheme), Path: path}} }
-	// On Windows there is no built-in shell to fall back to, and with the
-	// experiment turned off there is none anywhere, so the chain ends with
-	// nothing, as it did before there was one.
-	var builtinURL *url.URL
-	if builtin := v0exp1.Experimental().Builtin(); builtin != nil {
-		if origin, err := builtin.Origin(); err == nil {
-			builtinURL = origin.URL()
-		} else if runtime.GOOS != "windows" {
-			t.Fatalf("v0exp1.Experimental().Builtin().Origin() = %v", err)
-		}
-	}
-
 	for _, tc := range []struct {
 		name    string
 		onPath  []string // fake shells on $PATH
 		shell   string   // $SHELL: a fake's name, a path that is not there, or ""
 		args    []string
-		want    string // the fake chosen, "builtin", ":3000", or "" for none
+		env     string // TUNNELD_ORIGINS
+		want    string // the fake chosen, ":3000", or "" for none
 		mention string
 	}{
-		{"a runnable $SHELL is the origin", []string{"zsh", "bash", "sh"}, "zsh", nil, "zsh", ""},
-		{"an unrunnable $SHELL is passed over for bash", []string{"bash", "sh"}, "missing", nil, "bash", "not exposing $SHELL"},
-		{"no $SHELL is bash", []string{"bash", "sh"}, "", nil, "bash", ""},
-		{"no bash is sh", []string{"sh"}, "", nil, "sh", ""},
-		{"no shell at all is the built-in one, parsed like any origin", nil, "", nil, "builtin", "interpolated into"},
-		{"an unrunnable $SHELL and nothing else is the built-in one", nil, "missing", nil, "builtin", "not exposing $SHELL"},
-		{"an argument outranks it", []string{"bash"}, "", []string{":3000"}, ":3000", ""},
+		{"a runnable $SHELL is the origin", []string{"zsh", "bash", "sh"}, "zsh", nil, "", "zsh", ""},
+		{"an unrunnable $SHELL is passed over for bash", []string{"bash", "sh"}, "missing", nil, "", "bash", "not exposing $SHELL"},
+		{"no $SHELL is bash", []string{"bash", "sh"}, "", nil, "", "bash", ""},
+		{"no bash is sh", []string{"sh"}, "", nil, "", "sh", ""},
+		{"no shell at all is none", nil, "", nil, "", "", "not exposing a shell"},
+		{"an unrunnable $SHELL and nothing else is none", nil, "missing", nil, "", "", "not exposing $SHELL"},
+		{"an argument outranks it", []string{"bash"}, "", []string{":3000"}, "", ":3000", ""},
+		{"- outranks it and serves nothing", []string{"zsh"}, "zsh", []string{"-"}, "", "", "not serving the run's own terminal"},
+		{"- in the environment outranks it", []string{"zsh"}, "zsh", nil, "-", "", "not serving the run's own terminal"},
+		{"- beside an origin adds nothing to it", []string{"zsh"}, "zsh", []string{"-", ":3000"}, "", ":3000", "not serving the run's own terminal"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -2289,7 +2279,7 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 				paths[name] = fake(t, dir, name)
 			}
 			t.Setenv("PATH", dir)
-			t.Setenv(v1.OriginsEnv, "") // a developer's shell must not seed this
+			t.Setenv(v1.OriginsEnv, tc.env) // a developer's shell must not seed this
 			switch tc.shell {
 			case "":
 				t.Setenv("SHELL", "")
@@ -2310,10 +2300,6 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 			case "":
 			case ":3000":
 				want = []*url.URL{{Scheme: "http", Host: "localhost:3000"}}
-			case "builtin":
-				if builtinURL != nil {
-					want = []*url.URL{builtinURL}
-				}
 			default:
 				resolved, ok := origins.Resolve(paths[tc.want])
 				if !ok {
@@ -2329,8 +2315,11 @@ func TestOriginsFallsBackToTheShell(t *testing.T) {
 			}) {
 				t.Errorf("Origins() = %v, want %v", got, want)
 			}
-			if tc.mention != "" && len(want) > 0 && !strings.Contains(stderr.String(), tc.mention) {
+			if tc.mention != "" && !strings.Contains(stderr.String(), tc.mention) {
 				t.Errorf("stderr %q does not mention %q", stderr.String(), tc.mention)
+			}
+			if dash := slices.Contains(tc.args, "-") || tc.env == "-"; dash && strings.Contains(stderr.String(), "autodetect: starting") {
+				t.Errorf("stderr %q: autodetect ran", stderr.String())
 			}
 		})
 	}
@@ -2353,16 +2342,8 @@ func TestOriginsDropsTheUnusable(t *testing.T) {
 			[]string{"http://localhost:3000", "http://localhost:4000"},
 			"ftp://localhost:21",
 		},
-		{
-			// The marker goes, the origin stays: it is a perfectly good origin
-			// that asked for something already taken.
-			"a second origin claiming the websockets",
-			[]string{"http+ws://localhost:4000", "http+ws://localhost:5173"},
-			[]string{"http://localhost:4000", "http://localhost:5173"},
-			"already claimed",
-		},
+		{"a websockets marker is no scheme", []string{"http://localhost:4000", "http+ws://localhost:5173"}, []string{"http://localhost:4000"}, "http+ws"},
 		{"the marker on a container", []string{"attach+ws://dockerd/api"}, nil, "attach+ws"},
-		{"the marker on an unproxyable scheme", []string{"ftp+ws://localhost:21"}, nil, "ftp+ws"},
 		{"a container with no provider or name", []string{"attach://"}, nil, "names no container"},
 		{"a provider with no container", []string{"attach://dockerd"}, nil, "names no container"},
 		{"a program with no name", []string{"exec://"}, nil, "names no program"},
@@ -3077,6 +3058,22 @@ func TestReportNamesAProgramWithoutItsArguments(t *testing.T) {
 	}
 }
 
+// TestReportNamesAnEmptyRunsAddress pins that a run with no origin still
+// prints its address on stdout, the one origin_add puts something at.
+func TestReportNamesAnEmptyRunsAddress(t *testing.T) {
+	const public = "https://foo.tunneld.domain/"
+	h := newRunHarness(t, live(public), "-")
+	ctx, cancel := context.WithCancel(t.Context())
+	h.cache.onSave = cancel
+
+	if err := h.run(t, ctx); err != nil {
+		t.Fatalf("run() = %v", err)
+	}
+	if want := public + "\n"; h.stdout.String() != want {
+		t.Errorf("stdout = %q, want %q", h.stdout.String(), want)
+	}
+}
+
 // TestReportSplitsTheAddressFromItsOrigin pins the output contract: a running
 // tunnel writes each public address to stdout, one per line and nothing else,
 // and writes the origin that address reaches to stderr beneath it.
@@ -3103,7 +3100,8 @@ func TestReportSplitsTheAddressFromItsOrigin(t *testing.T) {
 	}
 
 	// stdout is the machine interface: the addresses, in order, alone.
-	if want := public + "?0\n" + public + "?1\n"; h.stdout.String() != want {
+	first, second := public+"?"+idAt(0, ":3000", ":4000"), public+"?"+idAt(1, ":3000", ":4000")
+	if want := first + "\n" + second + "\n"; h.stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", h.stdout.String(), want)
 	}
 	for _, want := range []string{"  -> http://localhost:3000\n", "  -> http://localhost:4000\n"} {
@@ -3113,7 +3111,7 @@ func TestReportSplitsTheAddressFromItsOrigin(t *testing.T) {
 	}
 
 	// An address reaches one stream, so stderr names origins and no addresses.
-	for _, addr := range []string{public + "?0", public + "?1"} {
+	for _, addr := range []string{first, second} {
 		if got := strings.Count(h.stderr.String(), addr); got != 0 {
 			t.Errorf("%s appears %d times on stderr, want 0:\n%s", addr, got, h.stderr.String())
 		}
@@ -3707,7 +3705,7 @@ func TestSilent(t *testing.T) {
 		{name: "the long flag", args: []string{"--silent"}, origins: []string{":3000"}, want: public + "\n"},
 		{name: "the variable", env: "1", origins: []string{":3000"}, want: public + "\n"},
 		{name: "the panel's address for several origins", args: []string{"-s"}, origins: []string{":3000", ":4000"}, want: public + "\n"},
-		{name: "the default origin's address without the panel", args: []string{"-s", "--multiview=false"}, origins: []string{":3000", ":4000"}, want: public + "?0\n"},
+		{name: "the default origin's address without the panel", args: []string{"-s", "--multiview=false"}, origins: []string{":3000", ":4000"}, want: public + "?" + idAt(0, ":3000", ":4000") + "\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			first, next := live(public), live(second)
@@ -4584,4 +4582,9 @@ func TestPayloadOriginWins(t *testing.T) {
 			}
 		})
 	}
+}
+
+// idAt is the ID a run settled from words gives its origin i.
+func idAt(i int, words ...string) string {
+	return origins.Parse(slog.New(slog.DiscardHandler), words).At(i).ID()
 }

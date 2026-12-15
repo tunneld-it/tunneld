@@ -1,11 +1,14 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package origin is what one origin of a run is: the value every package
 // passes around, and what it reads off one.
 package origin
 
 import (
+	"encoding/json"
+	"fmt"
+	"hash/crc32"
 	"net"
 	"net/http"
 	"net/url"
@@ -16,7 +19,7 @@ const (
 	// AttachScheme names a terminal attached to something already running as
 	// an origin instead of an HTTP service: an
 	// attach://<provider>/<reference> origin serves that terminal on the same
-	// public hostname and the same ?n index as any other origin.
+	// public hostname as any other origin, picked by its ID.
 	//
 	// A served origin is spelled by the verb, and the authority beside it says
 	// where the verb happens. attach://dockerd/api attaches to a container's
@@ -28,8 +31,8 @@ const (
 
 	// ExecScheme names something run as an origin instead of an HTTP service:
 	// an exec:///path/to/program origin runs that program and exposes its
-	// terminal, on the same public hostname and the same ?n index as any
-	// other origin.
+	// terminal, on the same public hostname as any other origin, picked by
+	// its ID.
 	//
 	// The empty authority is this machine, which is why the path is absolute
 	// and why exec:// is the only served scheme with no provider to name. An
@@ -89,12 +92,13 @@ type Provider string
 // as and passed by value after that. Its public address is not here: it is
 // not known when origins are settled, and it can change while the run lasts.
 //
-// Encoded, as an agent is told about it, it is index, scheme, provider and
-// ref: never its URI or its Args, since a program's arguments can hold a
-// secret and the URI carries them.
+// Encoded, as an agent is told about it, it is id, scheme, provider and ref:
+// never its URI or its Args, since a program's arguments can hold a secret
+// and the URI carries them.
 type Origin struct {
-	// Index is its place in the run's origins: the n of ?n.
-	Index int `json:"index" jsonschema:"the origin's index among all the run's origins, 0 the first: in a URL a bare ?1 (not ?n=1) picks origin 1, and a single origin needs none"`
+	// Index is when it joined the run's origins, counting from 0: what
+	// makes two origins with the same scheme, provider and ref two IDs.
+	Index int `json:"-"`
 	// URI is the origin as settled: exec:///bin/zsh?arg=-l,
 	// attach://dockerd/web, http://localhost:3000.
 	URI url.URL `json:"-"`
@@ -117,6 +121,20 @@ type Origin struct {
 	// settled at its start: it never counts toward the run's key, and on a
 	// public name it is dialed only at a public address.
 	Added bool `json:"-"`
+}
+
+// ID names the origin in an address, as a bare query parameter
+// (https://<host>/?3f9a01c2): the CRC-32 of its index, scheme, provider, ref
+// and args, in hex.
+func (o Origin) ID() string {
+	b, _ := json.Marshal(struct {
+		Index    int      `json:"index"`
+		Scheme   Scheme   `json:"scheme"`
+		Provider Provider `json:"provider"`
+		Ref      string   `json:"ref"`
+		Args     []string `json:"args"`
+	}{o.Index, o.Scheme, o.Provider, o.Ref, o.Args})
+	return fmt.Sprintf("%08x", crc32.ChecksumIEEE(b))
 }
 
 // URL is the origin as settled, as a copy with credentials of its own:

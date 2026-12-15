@@ -138,9 +138,8 @@ type Origins interface {
     Len() int
     At(i int) Origin
     All() []Origin
-    From(url string) (Origin, error) // https://<host>/?n, routed as a visit is
+    From(url string) (Origin, error) // https://<host>/?<id>, routed as a visit is
     Key() string
-    WebSocket() (int, bool)          // the +ws origin's index, if one is marked
     Dialable() []*url.URL            // where each origin is dialed, in order
     Append(origin Origin) Origin     // added while the run lasts, at the next index, never in Key
 }
@@ -148,13 +147,14 @@ type Origins interface {
 // Origin is one origin, worked out once from the URL it was settled as.
 // Declared in v1/origin and aliased here, with Scheme and Provider.
 type Origin struct {
-    Index    int      // its ?n
+    Index    int      // when it joined the list, counting from 0: what its ID hashes
     URI      url.URL  // exec:///bin/zsh?arg=-l, attach://dockerd/web, http://localhost:3000
     Scheme   Scheme   // ExecScheme, AttachScheme, or HttpScheme (http and https)
     Provider Provider // "" for this machine and for an address; DockerProvider
     Ref      string   // /bin/zsh, web, localhost:3000
     Args     []string // an exec origin's arguments
 }
+func (o Origin) ID() string    // its ?<id>: CRC-32 of index, scheme, provider, ref and args, in hex
 func (o Origin) URL() *url.URL // a copy of URI, credentials included, the caller's to change
 func (o Origin) Label() string // as the map prints it: a program without its arguments
 func (o Origin) Bare() string  // scheme, host and path: nothing that can hold a secret
@@ -236,30 +236,25 @@ Self-contained programs in [`examples/`](../examples):
 | Example | Demonstrates |
 | ------- | ------------ |
 | `basic` | Smallest complete wiring — serve on `:3000`, expose it, open a browser. |
-| `multi-origin` | Two local services behind one hostname, reachable via `?n`. |
+| `multi-origin` | Two local services behind one hostname, each reachable at its `?<id>`. |
 | `attach` | A container's terminal on the public hostname. Starts the container too; needs a Docker daemon. |
 | `shell` | A local program's terminal on the public hostname. Runs `zsh`. |
-| `noshell` | A machine with no shell: clears `$SHELL` and `$PATH`, so a run with no origin falls back to the shell built into tunneld (Elvish). |
-| `workspace` | A Streamlit app, its process's terminal and a Claude Code session side by side. Needs `uvx` and `claude`. |
 
 Each starts the origins it exposes, so nothing else needs to be running —
 `attach` starts its container too, pulling `ghcr.io/cnuss/zsh` if it is not
-already local, `shell` runs its program when the first viewer opens the
-page, `noshell` runs tunneld's own built-in shell, needing nothing installed
-and with no `$PATH` to run programs from, and `workspace` runs `uvx` and `claude`, which have to be installed. All six
-block until interrupted:
+already local, and `shell` runs its program when the first viewer opens the
+page. All four block until interrupted:
 
 ```sh
 make run basic
 make run multi-origin
 make run attach
 make run shell
-make run noshell
-make run workspace
 ```
 
 `multi-origin` is the one to try in a browser — it serves a different page on
-`:3000` and `:4000`, so switching between `/` and `/?1` shows the routing.
+`:3000` and `:4000`, so switching between `/` and the second origin's `?<id>`
+shows the routing.
 
 The seeded origins are only defaults, so every tunneld flag still works — but
 pass them through `go run`, since make would read a leading `--` as one of its

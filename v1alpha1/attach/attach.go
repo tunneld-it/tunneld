@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package attach serves a browser terminal for one attachable thing as an
 // ordinary HTTP origin.
@@ -375,8 +375,7 @@ func (b *AttacherImpl) Attach(ctx context.Context, origins Servable, log *slog.L
 		// Anything no provider claims is an address the tunnel dials itself.
 		// http and https are the whole of that today; the origin parser
 		// refuses every other scheme, so this is a pass-through rather than a
-		// judgement. A +ws marker never reaches here: the parser takes it off
-		// the scheme and keeps it as an index beside the list.
+		// judgement.
 		u := origin.URL()
 		provider, served := b.targets[answers(v1.Scheme(u.Scheme), v1.Provider(u.Host))]
 		if !served {

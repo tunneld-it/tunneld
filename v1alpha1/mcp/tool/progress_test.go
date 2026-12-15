@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 package tool
 
@@ -93,6 +93,20 @@ func TestProgress(t *testing.T) {
 		}
 		if _, err := cs.CallTool(t.Context(), params); err != nil {
 			t.Fatalf("slow: %v", err)
+		}
+		// The client handles notifications on a queue of their own and the
+		// answer off it, so the answer can arrive before the last notification
+		// is handled. That last one carries the call's span.
+		ended := func() bool {
+			mu.Lock()
+			defer mu.Unlock()
+			return slices.ContainsFunc(got, func(p *sdk.ProgressNotificationParams) bool {
+				_, ok := p.Meta["otlp.tunneld.it/traces"]
+				return ok
+			})
+		}
+		for deadline := time.Now().Add(10 * time.Second); token != nil && !ended() && time.Now().Before(deadline); {
+			time.Sleep(5 * time.Millisecond)
 		}
 		time.Sleep(3 * tick)
 		mu.Lock()

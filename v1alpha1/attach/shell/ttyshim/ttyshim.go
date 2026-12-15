@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package ttyshim carries the terminal shim tunneld preloads into a program it
 // serves on a Linux machine with no pseudo-terminals, and the terminfo entry

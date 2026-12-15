@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 package pid
 
@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 )
 
@@ -40,6 +41,18 @@ func (s Style) cyan(text string) string { return s.paint("36", text) }
 // served is every origin run serves, in index order: those it was started
 // with, then those origin_add added; started is how many it was started
 // with, which are all the multiview panel frames.
+// address is the i-th origin's address under base, raw as the run recorded
+// it: base with the origin's ID, as the run computed it, as a bare parameter.
+func address(base string, i int, raw string) string {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return base
+	}
+	o := origins.NewOrigin(u)
+	o.Index = i
+	return base + "?" + o.ID()
+}
+
 func served(run Run) (origins []string, started int) {
 	origins = split(run.Env["TUNNELD_ORIGINS"])
 	started = len(origins)
@@ -48,8 +61,8 @@ func served(run Run) (origins []string, started int) {
 
 // Addresses is what run is printed on stdout, one per line, the way a run
 // prints them: the panel's address when there is a panel, then each origin
-// it does not frame, otherwise one per origin, routed by ?n when there is
-// more than one. None with no cached settings.
+// it does not frame, otherwise one per origin, routed by its ?<id> when there
+// is more than one. None with no cached settings.
 func Addresses(run Run) []string {
 	host := run.Env[tunnel.HostnameEnv]
 	if host == "" {
@@ -66,7 +79,7 @@ func Addresses(run Run) []string {
 		out, first = []string{base}, started
 	}
 	for i := first; i < len(origins); i++ {
-		out = append(out, base+"?"+strconv.Itoa(i))
+		out = append(out, address(base, i, origins[i]))
 	}
 	return out
 }
@@ -110,12 +123,15 @@ func Summary(w io.Writer, run Run, already bool, s Style) {
 			}
 			lines = append(lines, "  "+s.cyan(base)+"  "+arrow+" "+label(first))
 		} else {
-			width := len(base + "?" + strconv.Itoa(len(origins)-1))
+			width := 0
+			for i, o := range origins {
+				width = max(width, len(address(base, i, o)))
+			}
 			if run.Env["TUNNELD_MULTIVIEW"] == "true" && started > 1 {
 				lines = append(lines, "  "+s.cyan(pad(base, width))+"  "+arrow+" multiview")
 			}
 			for i, o := range origins {
-				lines = append(lines, "  "+s.cyan(pad(base+"?"+strconv.Itoa(i), width))+"  "+arrow+" "+label(o))
+				lines = append(lines, "  "+s.cyan(pad(address(base, i, o), width))+"  "+arrow+" "+label(o))
 			}
 		}
 		lines = append(lines, "")

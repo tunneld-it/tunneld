@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package display puts a public address in front of a person, and decides
 // which way to do that: a browser tab, or the console the run was started from.
@@ -27,7 +27,6 @@ import (
 	"net/url"
 	"os"
 	"runtime"
-	"strconv"
 	"strings"
 
 	pkgbrowser "github.com/pkg/browser"
@@ -173,14 +172,6 @@ var pageHTML string
 // than surfacing as a 500 on somebody's first request.
 var pageTmpl = template.Must(template.New("panel").Parse(pageHTML))
 
-// EXPERIMENT: the panel as a Trellis workspace, served in place of
-// multiview.html when TRELLIS=1. Undocumented on purpose.
-//
-//go:embed multiview.trellis.html
-var trellisHTML string
-
-var trellisTmpl = template.Must(template.New("trellis").Parse(trellisHTML))
-
 // pageData is what multiview.html renders from.
 type pageData struct {
 	// Host is the public hostname, taken from the request rather than the
@@ -189,10 +180,9 @@ type pageData struct {
 	Origins []tile
 }
 
-// tile is one origin's tile in the panel: the index that routes to it, the
-// local address it forwards to, and the relative URL that reaches it.
+// tile is one origin's tile in the panel: the local address it forwards to,
+// and the relative URL that reaches it.
 type tile struct {
-	Index int
 	Local string
 	Route string
 	// Terminal is an origin tunneld serves itself — a program or a container —
@@ -220,9 +210,6 @@ func (d *DisplayImpl) Panel(enabled bool, origins v1.Origins, log v1.Logger) fun
 		return nil
 	}
 	tmpl := pageTmpl
-	if os.Getenv("TRELLIS") == "1" {
-		tmpl = trellisTmpl
-	}
 	return func(next http.Handler) http.Handler {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			dest := r.Header.Get("Sec-Fetch-Dest")
@@ -279,7 +266,7 @@ func (d *DisplayImpl) Panel(enabled bool, origins v1.Origins, log v1.Logger) fun
 					Host:    r.Host,
 					Origins: make([]tile, 0, origins.Len()),
 				}
-				for i, origin := range origins.All() {
+				for _, origin := range origins.All() {
 					// How a tile names the origin behind it: an http origin is
 					// named by its host, because the scheme is the assumption
 					// and the host is the thing the operator typed. Anything
@@ -296,11 +283,10 @@ func (d *DisplayImpl) Panel(enabled bool, origins v1.Origins, log v1.Logger) fun
 						local = u.Scheme + "://" + u.Host + u.Path
 					}
 					data.Origins = append(data.Origins, tile{
-						Index:    i,
 						Local:    local,
 						Terminal: terminal,
 						// Relative, so the page works under whatever hostname served it.
-						Route: "/?" + strconv.Itoa(i),
+						Route: "/?" + origin.ID(),
 					})
 				}
 

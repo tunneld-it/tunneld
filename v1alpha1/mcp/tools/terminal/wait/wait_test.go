@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 package wait
 
@@ -33,7 +33,7 @@ func TestTerminalWaitListing(t *testing.T) {
 // Context.Terminal or the terminal refuses is a tool error.
 func TestTerminalWait(t *testing.T) {
 	exec := &auth.Access{Sub: "github:1", Grant: "g-1", Scopes: []string{"mcp", "tunnel:exec"}}
-	at := func(rest string) string { return `{"url":"https://0tabc.tunneld.domain/?1"` + rest + `}` }
+	at := func(rest string) string { return `{"url":"https://0tabc.tunneld.domain/?{1}"` + rest + `}` }
 	for name, tc := range map[string]struct {
 		access *auth.Access
 		args   string
@@ -55,7 +55,9 @@ func TestTerminalWait(t *testing.T) {
 				Origins:  tooltest.Origins(t, "http://localhost:3000", "exec:///bin/sh"),
 				Attached: tooltest.Attached{Terminals: map[int]attach.Terminal{1: term}},
 			}
-			status, body := tooltest.Call(t, Tool, c, tc.access, tc.args)
+			// {1} is the shell's ID in an address.
+			args := strings.ReplaceAll(tc.args, "{1}", c.Origins.At(1).ID())
+			status, body := tooltest.Call(t, Tool, c, tc.access, args)
 			body = strings.ReplaceAll(body, `\\n`, `\n`)
 			if status != 200 || !strings.Contains(body, tc.says) || strings.Contains(body, `"isError":true`) != tc.failed {
 				t.Fatalf("terminal_wait = %d %.400s, want %q, a tool error: %v", status, body, tc.says, tc.failed)

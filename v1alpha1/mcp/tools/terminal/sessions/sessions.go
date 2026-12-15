@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package sessions is the terminal_sessions tool: the machine the
 // run is on, and the run's origins of one scheme.
@@ -23,7 +23,7 @@ import (
 var Tool = tool.New(sdk.Tool{
 	Name:        "terminal_sessions",
 	Title:       "Terminal sessions",
-	Description: "This machine and its tunnel's public hostname, and its origins of one scheme, each with its index and ref.",
+	Description: "This machine and its tunnel's public hostname, and its origins of one scheme, each with its id and ref.",
 	// Answered from the run itself: the same each time, reaching nothing.
 	Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, IdempotentHint: true, OpenWorldHint: new(false)},
 }, run(), tool.Attributes[In, types.Sessions]{Args: In.attributes, Result: types.Sessions.Attributes})
@@ -48,13 +48,13 @@ func run() tool.RunFunc[In, types.Sessions] {
 			return errors.ErrSessions(refusals.UnknownScheme(in.Scheme))
 		}
 		// Listing needs no scope beyond what let the call in: acting on an
-		// origin is what a tool asks a scope for. Each by its index among all
-		// the origins, which is what ?n and the other tools name it by.
+		// origin is what a tool asks a scope for. Each by its id, which is
+		// what ?<id> and the other tools name it by.
 		out := types.Sessions{Machine: c.Machine(), Sessions: []v1types.Session{}}
 		all := c.All()
 		for _, o := range all {
 			if o.Scheme == in.Scheme {
-				out.Sessions = append(out.Sessions, v1types.Session{Origin: o, Address: tool.Address(out.Machine.Tunnel, o.Index, len(all))})
+				out.Sessions = append(out.Sessions, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(out.Machine.Tunnel, o, len(all))})
 			}
 		}
 		c.Logged(ctx, "terminal_sessions", "ok", start)

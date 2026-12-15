@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package origins is the local origins a run exposes: the list, and the key
 // that says which tunnel they are.
@@ -53,8 +53,6 @@ type OriginsImpl struct {
 	// projects serving :3000 are two tunnels rather than one.
 	dir     string
 	origins []v1.Origin
-	// ws is the index of the origin that owns WebSockets, or -1 for none.
-	ws int
 	// served is where Serve said each served origin answers, by index.
 	served map[int]url.URL
 }
@@ -66,7 +64,7 @@ type OriginsImpl struct {
 // is then the origins alone, which is a weaker identity and not a broken one —
 // the same judgement the cache makes about a machine with no cache directory.
 func New(opts ...Option) *OriginsImpl {
-	o := &OriginsImpl{ws: -1}
+	o := &OriginsImpl{}
 	if wd, err := os.Getwd(); err == nil {
 		o.dir = wd
 	}
@@ -105,14 +103,6 @@ func NewOrigin(u *url.URL) v1.Origin {
 		o.Ref = u.Host + strings.TrimSuffix(u.Path, "/")
 	}
 	return o
-}
-
-// WithWebSocket names the origin at index i as the one that owns WebSockets:
-// a handshake that carries no index of its own is routed there rather than
-// guessed at. A later call replaces an earlier one, since two origins cannot
-// both own the sockets; an index outside the list names none.
-func WithWebSocket(i int) Option {
-	return func(o *OriginsImpl) { o.ws = i }
 }
 
 // WithDir replaces the working directory the key is scoped to. What a test
@@ -199,19 +189,24 @@ func (o *OriginsImpl) From(raw string) (v1.Origin, error) {
 	}
 	o.mu.RLock()
 	defer o.mu.RUnlock()
-	// The router's rule: a segment Atoi accepts is a bare numeric parameter;
-	// a valued one ("1=x") carries '=' and is the application's own.
-	index := 0
+	if len(o.origins) == 0 {
+		return v1.Origin{}, fmt.Errorf("%w: %q names no origin, and there are none", v1.ErrInvalidOrigin, raw)
+	}
+	// A bare segment names an origin by its ID, and one that names none is
+	// refused rather than read as the first: a terminal tool acting on the
+	// wrong terminal is worse than one that says why it did nothing.
 	for seg := range strings.SplitSeq(u.RawQuery, "&") {
-		if n, err := strconv.Atoi(seg); err == nil {
-			index = n
-			break
+		if seg == "" || strings.Contains(seg, "=") {
+			continue
 		}
+		for _, origin := range o.origins {
+			if seg == origin.ID() {
+				return clone(origin), nil
+			}
+		}
+		return v1.Origin{}, fmt.Errorf("%w: %q names no origin of this run", v1.ErrInvalidOrigin, raw)
 	}
-	if index < 0 || index >= len(o.origins) {
-		return v1.Origin{}, fmt.Errorf("%w: %q names origin %d, and there are %d", v1.ErrInvalidOrigin, raw, index, len(o.origins))
-	}
-	return clone(o.origins[index]), nil
+	return clone(o.origins[0]), nil
 }
 
 // clone is origin with nothing shared: its Args, its Headers and its URI's
@@ -223,19 +218,6 @@ func clone(origin v1.Origin) v1.Origin {
 	}
 	origin.URI = *origin.URL()
 	return origin
-}
-
-// WebSocket implements v1.Origins. The marker is routing configuration
-// rather than part of any address, so the parser takes it off the scheme and
-// keeps it here, and every URL the list hands out is the bare address it
-// dials. An index outside the list names none.
-func (o *OriginsImpl) WebSocket() (int, bool) {
-	o.mu.RLock()
-	defer o.mu.RUnlock()
-	if o.ws < 0 || o.ws >= len(o.origins) {
-		return -1, false
-	}
-	return o.ws, true
 }
 
 // Serve says the origin at i is served at at, which Dialable then hands back
@@ -536,15 +518,18 @@ func Parse(log v1.Logger, settled []string) *OriginsImpl {
 		log.Info(fmt.Sprintf("%q interpolated into %s", word, u))
 		parsed = append(parsed, NewOrigin(u))
 	}
-	// The first origin seen carrying a +ws marker, kept to strip a second, and
-	// its index in the list, which is where the marker goes once it is off the
-	// scheme.
-	wsOrigin, ws := "", -1
 	for i := 0; i < len(settled); i++ {
 		s := strings.TrimSpace(settled[i])
 		word := s // as typed, for the log; s is rewritten on the way to a URL
 		if s == "" {
 			log.Warn("dropping an origin", "origin", s, "reason", "empty, pass a local service URL (e.g. http://localhost:3000)")
+			continue
+		}
+		// "-" is the run's own terminal. It is not served, so it adds no
+		// origin; it is still an origin given, so the run does not fall back
+		// to a shell.
+		if s == "-" {
+			log.Info("not serving the run's own terminal", "origin", word)
 			continue
 		}
 		// Short circuit for executables: a path to a binary is not a URL, and the attacher runs it
@@ -639,25 +624,7 @@ func Parse(log v1.Logger, settled []string) *OriginsImpl {
 			add(word, u)
 			continue
 		}
-		// A +ws / +wss suffix declares that this origin owns WebSockets, so a
-		// handshake the page did not build with a routing index goes here
-		// rather than following the sticky cookie. The marker comes off here
-		// and rides the list as an index (WithWebSocket), so every URL
-		// downstream — the attacher's, the panel's, the one the router dials —
-		// is the bare address and nothing has to know to leave it alone. The
-		// key follows: an origin marked and unmarked is one tunnel.
-		//
-		// The two spellings (+ws and +wss) mean the same thing: the suffix
-		// induces the designation rather than describing a transport — the
-		// origin is dialed by its base scheme either way — so accepting both
-		// spares an operator from reasoning about which one their service
-		// "is", which is not a question the marker asks.
-		base, marked := u.Scheme, false
-		if s, ok := strings.CutSuffix(u.Scheme, "+wss"); ok {
-			base, marked = s, true
-		} else if s, ok := strings.CutSuffix(u.Scheme, "+ws"); ok {
-			base, marked = s, true
-		}
+		base := u.Scheme
 		if base != "http" && base != "https" {
 			log.Warn("dropping an origin", "origin", s, "reason", "scheme is not http, https, "+v1.AttachScheme+" or "+v1.ExecScheme, "scheme", u.Scheme)
 			continue
@@ -676,21 +643,7 @@ func Parse(log v1.Logger, settled []string) *OriginsImpl {
 			}
 			u.Host = net.JoinHostPort("localhost", u.Port())
 		}
-		// Claimed only here, once the origin is certain to be kept: an origin
-		// dropped above for want of a host would otherwise hold the claim and
-		// strip the marker from the one that should have had it.
-		if marked {
-			if wsOrigin != "" {
-				// Two origins cannot both own the websockets. The marker goes
-				// and the origin stays: it is a perfectly good origin that
-				// asked for something already taken, and a handshake has
-				// only one place to go.
-				log.Warn("dropping a websockets marker", "origin", s, "reason", "already claimed by "+wsOrigin+", mark only one", "scheme", base)
-			} else {
-				wsOrigin, ws = s, len(parsed)
-			}
-		}
 		add(word, u)
 	}
-	return New(WithOrigins(parsed...), WithWebSocket(ws))
+	return New(WithOrigins(parsed...))
 }

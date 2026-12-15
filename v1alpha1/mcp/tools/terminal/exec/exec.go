@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package exec is the terminal_exec tool: running something in one of the
 // run's terminals, typed as the person at it would, with the files it needs
@@ -31,7 +31,7 @@ var Tool = tool.New(sdk.Tool{
 
 // In is what terminal_exec takes.
 type In struct {
-	URL         string         `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?n for the origin at index n"`
+	URL         string         `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?<id> for the origin with that id"`
 	Attachments []Attachment   `json:"attachments,omitempty" jsonschema:"files written to this machine before anything is typed, 1 MiB in all"`
 	Input       []attach.Input `json:"input,omitempty" jsonschema:"what to send, in order: each step exactly one of text or key"`
 	Command     string         `json:"command,omitempty" jsonschema:"a line typed after input, then Enter"`

@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // The tests for run.go. Most of what a run does is driven through the builder,
 // against its fakes, in TestRun; what is pinned here is this package's own.
@@ -19,34 +19,39 @@ import (
 )
 
 // TestPublicURL pins the routing contract: with more than one origin every
-// address carries a bare ?i, the parameter the tunnel's proxy consumes — the
-// default origin included, since a plain URL routes by referer and cookie and
-// so stops reaching origin 0 once a browser has visited ?1. A valued parameter
-// ("?1=x") would be application data and route nowhere, so the bareness is
-// half the assertion and the explicit ?0 is the other half.
+// address carries a bare ?<id>, the parameter the tunnel's proxy consumes —
+// the default origin included, since a plain URL routes by referer and cookie
+// and so stops reaching the first once a browser has visited another. A
+// valued parameter would be application data and route nowhere, so the
+// bareness is half the assertion and the explicit first is the other half.
 //
-// A lone origin has nothing to route between and gets the plain URL. The
-// tunnel URL itself must survive unmodified either way, since every later call
-// derives from it.
+// A lone origin, or none, has nothing to route between and gets the plain
+// URL. The tunnel URL itself must survive unmodified either way, since every
+// later call derives from it.
 func TestPublicURL(t *testing.T) {
 	public, err := url.Parse("https://foo.tunneld.domain/")
 	if err != nil {
 		t.Fatalf("parse: %v", err)
 	}
+	two := origins.New(origins.WithOrigins(
+		origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:3000"}),
+		origins.NewOrigin(&url.URL{Scheme: "http", Host: "localhost:4000"}),
+	)).All()
 
 	cases := []struct {
 		name string
-		i, n int
+		all  []v1.Origin
+		i    int
 		want string
 	}{
-		{"lone origin is plain", 0, 1, "https://foo.tunneld.domain/"},
-		{"default origin is explicit when it can be confused", 0, 2, "https://foo.tunneld.domain/?0"},
-		{"second origin", 1, 2, "https://foo.tunneld.domain/?1"},
-		{"double digits", 12, 13, "https://foo.tunneld.domain/?12"},
+		{"no origin is plain", nil, 0, "https://foo.tunneld.domain/"},
+		{"lone origin is plain", two[:1], 0, "https://foo.tunneld.domain/"},
+		{"default origin is explicit when it can be confused", two, 0, "https://foo.tunneld.domain/?" + two[0].ID()},
+		{"second origin", two, 1, "https://foo.tunneld.domain/?" + two[1].ID()},
 	}
 	for _, tc := range cases {
-		if got := publicURL(public, tc.i, tc.n); got != tc.want {
-			t.Errorf("%s: publicURL(_, %d, %d) = %q, want %q", tc.name, tc.i, tc.n, got, tc.want)
+		if got := publicURL(public, tc.all, tc.i); got != tc.want {
+			t.Errorf("%s: publicURL(_, %d origins, %d) = %q, want %q", tc.name, len(tc.all), tc.i, got, tc.want)
 		}
 	}
 	if public.RawQuery != "" {

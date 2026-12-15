@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 package mcp
 
@@ -19,7 +19,7 @@ func TestTools(t *testing.T) {
 	for _, tool := range res.Tools {
 		names = append(names, tool.Name)
 	}
-	if want := []string{"origin_add", "origin_remove", "terminal_exec", "terminal_read", "terminal_screen", "terminal_sessions", "terminal_wait"}; !slices.Equal(names, want) {
+	if want := []string{"origin_add", "origin_list", "origin_remove", "terminal_exec", "terminal_read", "terminal_screen", "terminal_sessions", "terminal_wait"}; !slices.Equal(names, want) {
 		t.Errorf("tools = %v, want %v", names, want)
 	}
 }

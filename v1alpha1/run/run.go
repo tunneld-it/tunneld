@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package run is one run's tunnel, from its token to its end: created from the
 // token, brought up and put in front of everybody, and waited on until the run
@@ -24,7 +24,6 @@ import (
 	"maps"
 	"net/url"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -142,8 +141,8 @@ func WithCommand(cmd *cobra.Command) Option { return func(r *RunImpl) { r.cmd = 
 
 // WithOrigins sets where the origins the run exposes arrive: the first value
 // before the first create request, and each later one, the whole set, a new tunnel from
-// the token the run saved. An empty set is thrown away. Closed, the run keeps
-// the set it has.
+// the token the run saved. A later empty set is thrown away. Closed, the run
+// keeps the set it has.
 func WithOrigins(origins <-chan v1.Origins) Option { return func(r *RunImpl) { r.origins = origins } }
 
 // WithAttached sets what the origins are attached to: told the addresses they
@@ -191,17 +190,17 @@ func WithSilent(on bool) Option { return func(r *RunImpl) { r.silent = on } }
 // Run is one run's tunnel, from its token to its end: create, up, wait — and
 // again from the top whenever a new token or a new set of origins arrives
 // while it waits, the tunnel it has stopped and drained before the next is
-// created. It returns nil for a run told to stop — a signal, or a viewer
-// asking — and the tunnel's error when one fails to come up or ends on its
-// own.
+// created. It returns once its last tunnel has drained: nil for a run told
+// to stop — a signal, a viewer asking, or DELETE of the control path — and
+// the tunnel's error when one fails to come up or ends on its own.
 func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 	run := *r
 	v1.Apply(&run, opts...)
 	run.piped = run.lifecycle != nil && run.lifecycle.Piped()
 
-	// The router outlives the run while its tunnel drains — a request still
-	// in flight through the tunnel is still being answered by it — so it
-	// comes down once the run is over and whichever tunnel is live then has
+	// The router serves while the run's tunnel drains — a request still in
+	// flight through the tunnel is still being answered by it — so it comes
+	// down once the run is over and whichever tunnel is live then has
 	// drained.
 	var mu sync.Mutex
 	var live tunnel.Tunnel
@@ -226,9 +225,10 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
-	// The first set with an origin in it, before the first create request; an empty one
-	// is thrown away. One already sent is taken even when ctx is done, so a
-	// run stopped early still creates with its origins.
+	// The first set, before the first create request, even an empty one: a run
+	// with no origin still has a tunnel to add them to. One already sent is
+	// taken even when ctx is done, so a run stopped early still creates with
+	// its origins.
 	for run.origins != nil && run.current == nil {
 		var first v1.Origins
 		ok := true
@@ -244,7 +244,7 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		switch {
 		case !ok:
 			run.origins = nil
-		case !empty(first):
+		case first != nil:
 			run.current = first
 		}
 	}
@@ -279,7 +279,11 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 		next, reopen, err := run.wait(ctx, tun, saved)
 		if !reopen {
+			// Returned once the tunnel has drained, not when it is told to:
+			// an answer still on its way out, a DELETE's 202 included,
+			// would otherwise go down with the process.
 			stop()
+			<-tun.Done()
 			return err
 		}
 
@@ -400,9 +404,10 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	// where it answers from outside. Each origin gets its own
 	// address rather than the bare one, because with several of
 	// them it is the routing parameter that reaches this one.
-	addresses := make([]string, origins.Len())
+	all := origins.All()
+	addresses := make([]string, len(all))
 	for i := range addresses {
-		addresses[i] = publicURL(public, i, origins.Len())
+		addresses[i] = publicURL(public, all, i)
 	}
 	attached.Announce(addresses)
 
@@ -459,16 +464,21 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 		}
 		fmt.Fprintln(w, line)
 	}
-	addr := cmp.Or(view, publicURL(public, 0, origins.Len()))
+	addr := cmp.Or(view, publicURL(public, all, 0))
 	if !r.silent && r.screen == nil {
-		if view != "" {
+		switch {
+		case view != "":
 			say(true, view)
 			for _, origin := range origins.All() {
 				say(false, "  -> "+origin.Label())
 			}
-		} else {
-			for i, origin := range origins.All() {
-				say(true, publicURL(public, i, origins.Len()))
+		case len(all) == 0:
+			// A run with no origin still has an address, for origin_add to
+			// put something at.
+			say(true, addr)
+		default:
+			for i, origin := range all {
+				say(true, publicURL(public, all, i))
 				say(false, "  -> "+origin.Label())
 			}
 		}
@@ -709,25 +719,26 @@ func empty(origins v1.Origins) bool { return origins == nil || origins.Len() == 
 // derived decision alone.
 const openEnv = "OPEN"
 
-// publicURL is the address origin i answers on, out of n origins: the tunnel's
-// URL with a bare ?i routing parameter. Bare is load-bearing — a valued
-// parameter ("?1=x") is application data the proxy forwards, while the bare
-// form is the routing directive it consumes and strips before the request
-// reaches the origin.
+// publicURL is the address all[i] answers on: the tunnel's URL with a bare
+// ?<id> routing parameter. Bare is load-bearing — a valued parameter
+// ("?x=1") is application data the proxy forwards, while the bare form is the
+// routing directive it consumes and strips before the request reaches the
+// origin.
 //
-// The default origin is explicit too, as ?0, whenever there is more than one.
-// A bare URL routes by the referring page and then by the sticky cookie, so
-// once a browser has visited ?1 a plain address no longer reaches origin 0 —
-// only an explicit index clears a previous choice. An address that stops
-// working after someone clicks around is worse than a longer one.
+// The default origin is explicit too, as its ?<id>, whenever there is more
+// than one. A bare URL routes by the referring page and then by the sticky
+// cookie, so once a browser has visited another origin's address a plain one
+// no longer reaches the first — only an explicit ID clears a previous choice.
+// An address that stops working after someone clicks around is worse than a
+// longer one.
 //
-// A lone origin has nothing to route between, so n of 1 gives the plain URL
-// and no parameter at all.
-func publicURL(public *url.URL, i, n int) string {
-	if n <= 1 {
+// A lone origin, or none, has nothing to route between, and gives the plain
+// URL with no parameter at all.
+func publicURL(public *url.URL, all []v1.Origin, i int) string {
+	if len(all) <= 1 {
 		return public.String()
 	}
 	routed := *public
-	routed.RawQuery = strconv.Itoa(i)
+	routed.RawQuery = all[i].ID()
 	return routed.String()
 }

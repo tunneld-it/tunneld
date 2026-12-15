@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package oidc is how auth asks the provider about a token: its discovery
 // document (OIDC Discovery 1.0, RFC 8414), its signing keys, RFC 9068 access

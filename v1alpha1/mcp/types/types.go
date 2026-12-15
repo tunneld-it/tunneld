@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package types is what the MCP tools answer: the output each one returns,
 // named once so the tool and the tool error that answers for it agree. On a
@@ -63,6 +63,14 @@ type Sessions struct {
 	Refusal  *refusals.Detail  `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
 }
 
+// Origins is what origin_list answers: the machine, and every origin of the
+// run as a session.
+type Origins struct {
+	Machine v1types.Machine   `json:"machine"`
+	Origins []v1types.Session `json:"origins"`
+	Refusal *refusals.Detail  `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
+}
+
 // Attributes is what a terminal_exec or terminal_wait span says of r: the
 // output's size, how the wait ended, and how the command, the program and a
 // refusal stood. Never the text.
@@ -102,14 +110,19 @@ func (s Sessions) Attributes() []attribute.KeyValue {
 	return append([]attribute.KeyValue{attribute.Int("tunneld.sessions.count", len(s.Sessions))}, refusal(s.Refusal)...)
 }
 
+// Attributes is what an origin_list span says of o: how many.
+func (o Origins) Attributes() []attribute.KeyValue {
+	return append([]attribute.KeyValue{attribute.Int("tunneld.origins.count", len(o.Origins))}, refusal(o.Refusal)...)
+}
+
 // Attributes is what an origin_add or origin_remove span says of o: the
-// origin's index, scheme and ref, a program's path and never its arguments.
+// origin's id, scheme and ref, a program's path and never its arguments.
 func (o Origin) Attributes() []attribute.KeyValue {
 	if o.Refusal != nil {
 		return refusal(o.Refusal)
 	}
 	return []attribute.KeyValue{
-		attribute.Int("tunneld.origin.index", o.Session.Index),
+		attribute.String("tunneld.origin.id", o.Session.ID),
 		attribute.String("tunneld.origin.scheme", string(o.Session.Scheme)),
 		attribute.String("tunneld.origin.ref", o.Session.Ref),
 	}

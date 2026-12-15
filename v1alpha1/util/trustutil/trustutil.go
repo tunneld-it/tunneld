@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package trustutil is the trust set for the connections tunneld makes on its
 // own behalf: the provider, its relay, and the issuer whose tokens it checks.

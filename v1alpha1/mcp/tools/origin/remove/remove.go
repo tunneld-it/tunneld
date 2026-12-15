@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package remove is the origin_remove tool: an origin taken off the running
-// tunnel, its index left a hole.
+// tunnel.
 package remove
 
 import (
@@ -20,14 +20,14 @@ import (
 var Tool = tool.New(sdk.Tool{
 	Name:        "origin_remove",
 	Title:       "Remove an origin",
-	Description: "Removes an origin from this machine's tunnel, named by its index or its public address; its index is never given to another. Answers the machine and the removed origin's session. Only the client that started this tunneld, over stdio, the tunnel's secret, or a sign-in holding tunnel:origins, may call it. Not implemented yet: it refuses every call.",
+	Description: "Removes an origin from this machine's tunnel, named by its id or its public address. Answers the machine and the removed origin's session. Only the client that started this tunneld, over stdio, the tunnel's secret, or a sign-in holding tunnel:origins, may call it. Not implemented yet: it refuses every call.",
 	// Ends the program or the container attach the origin's terminal holds.
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(false)},
 }, run(), tool.Attributes[In, types.Origin]{Args: In.attributes, Result: types.Origin.Attributes})
 
 // In is what origin_remove takes.
 type In struct {
-	Origin string `json:"origin" jsonschema:"the origin to remove: its index (1), or its public address (https://hostname/?1)"`
+	Origin string `json:"origin" jsonschema:"the origin to remove: its id (2877e093), or its public address (https://hostname/?2877e093)"`
 }
 
 // run refuses: removing an origin from a running tunnel is not implemented

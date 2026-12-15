@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // The tests for pid.go. `package pid_test` is the outside view: the files a
 // run leaves and the launcher reads are the contract, not anything unexported.

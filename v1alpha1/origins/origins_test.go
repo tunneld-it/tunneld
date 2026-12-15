@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 package origins
 
@@ -144,40 +144,6 @@ func TestKeyIncludesAProgramsArguments(t *testing.T) {
 	}
 }
 
-// TestWebSocket pins the index that says which origin owns WebSockets: none
-// until one is named, the one named, and none for an index the list does not
-// reach — a list rebuilt shorter must not route sockets past its end. The
-// marker is routing configuration and not part of an address, so naming it
-// leaves the key alone.
-func TestWebSocket(t *testing.T) {
-	a, b := must(t, "http://localhost:3000"), must(t, "http://localhost:5173")
-	for _, tc := range []struct {
-		name   string
-		opts   []Option
-		want   int
-		wantOK bool
-	}{
-		{"none named", []Option{WithOrigins(NewOrigin(a), NewOrigin(b))}, -1, false},
-		{"the second", []Option{WithOrigins(NewOrigin(a), NewOrigin(b)), WithWebSocket(1)}, 1, true},
-		{"the first", []Option{WithOrigins(NewOrigin(a), NewOrigin(b)), WithWebSocket(0)}, 0, true},
-		{"a later call replaces", []Option{WithOrigins(NewOrigin(a), NewOrigin(b)), WithWebSocket(0), WithWebSocket(1)}, 1, true},
-		{"past the end", []Option{WithOrigins(NewOrigin(a)), WithWebSocket(1)}, -1, false},
-		{"negative", []Option{WithOrigins(NewOrigin(a), NewOrigin(b)), WithWebSocket(-3)}, -1, false},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			got, ok := New(tc.opts...).WebSocket()
-			if got != tc.want || ok != tc.wantOK {
-				t.Errorf("WebSocket() = %d, %v, want %d, %v", got, ok, tc.want, tc.wantOK)
-			}
-		})
-	}
-
-	plain := New(WithDir("/work"), WithOrigins(NewOrigin(a), NewOrigin(b))).Key()
-	if marked := New(WithDir("/work"), WithOrigins(NewOrigin(a), NewOrigin(b)), WithWebSocket(1)).Key(); marked != plain {
-		t.Errorf("Key() = %q marked and %q not, want one tunnel", marked, plain)
-	}
-}
-
 // TestKeyIsScopedToTheSession pins that a run an agent host started is scoped
 // to its session: two sessions in one directory are two tunnels, the same
 // session again is the same one, and none is the key a run outside one gets.
@@ -286,8 +252,9 @@ func TestOriginsAreParsedOnce(t *testing.T) {
 }
 
 // TestFrom pins From: an address on the tunnel names an origin the way the
-// router routes it, by the first bare numeric parameter, none meaning the
-// first; anything that names no origin is an error.
+// router routes it, by a bare parameter naming its ID, none meaning the
+// first; a bare parameter naming no origin, and anything that is no address,
+// is an error.
 func TestFrom(t *testing.T) {
 	parse := func(raw string) *url.URL {
 		u, err := url.Parse(raw)
@@ -298,6 +265,7 @@ func TestFrom(t *testing.T) {
 	}
 	two := New(WithOrigins(NewOrigin(parse("http://localhost:3000")), NewOrigin(parse("exec:///bin/zsh"))))
 	one := New(WithOrigins(NewOrigin(parse("exec:///bin/zsh"))))
+	zsh := two.At(1).ID()
 	for _, tc := range []struct {
 		name   string
 		of     *OriginsImpl
@@ -306,12 +274,13 @@ func TestFrom(t *testing.T) {
 		failed bool
 	}{
 		{"no parameter is the first", two, "https://0tabc.tunneld.domain/", 0, false},
-		{"a bare index", two, "https://0tabc.tunneld.domain/?1", 1, false},
-		{"the first bare index wins", two, "https://0tabc.tunneld.domain/app?x=1&1&0", 1, false},
-		{"a valued parameter is not an index", two, "https://0tabc.tunneld.domain/?1=x", 0, false},
+		{"a bare id", two, "https://0tabc.tunneld.domain/?" + zsh, 1, false},
+		{"a valued parameter names none", two, "https://0tabc.tunneld.domain/app?x=1&" + zsh, 1, false},
+		{"a valued id is not one", two, "https://0tabc.tunneld.domain/?" + zsh + "=x", 0, false},
 		{"a single origin needs none", one, "https://0tabc.tunneld.domain", 0, false},
-		{"past the list", two, "https://0tabc.tunneld.domain/?2", 0, true},
-		{"negative", two, "https://0tabc.tunneld.domain/?-1", 0, true},
+		{"an id of no origin", two, "https://0tabc.tunneld.domain/?00000000", 0, true},
+		{"an index is no id", two, "https://0tabc.tunneld.domain/?1", 0, true},
+		{"no origins", New(), "https://0tabc.tunneld.domain/", 0, true},
 		{"not a URL", two, "https://%zz", 0, true},
 		{"not an address", two, "exec:///bin/zsh", 0, true},
 	} {

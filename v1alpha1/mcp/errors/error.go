@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
-// Copyright (C) 2006 TunnelD Ltd
+// Copyright (C) 2026 TunnelD Ltd
 
 // Package errors is how an MCP tool answers when it refuses a call: each
 // tool's Err answers a refusals.Refusal as a tool error, its texts for the
@@ -40,6 +40,12 @@ func ErrExec(err error) (*sdk.CallToolResult, types.Reply, error) {
 func ErrOriginAdd(err error) (*sdk.CallToolResult, types.Origin, error) {
 	r, detail, err := answer(err)
 	return r, types.Origin{Refusal: detail}, err
+}
+
+// ErrOriginList is err as origin_list's answer.
+func ErrOriginList(err error) (*sdk.CallToolResult, types.Origins, error) {
+	r, detail, err := answer(err)
+	return r, types.Origins{Refusal: detail}, err
 }
 
 // ErrOriginRemove is err as origin_remove's answer.
