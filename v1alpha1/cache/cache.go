@@ -138,8 +138,8 @@ type CacheImpl struct {
 	// waiting is refused rather than dropped.
 	tokens chan string
 	// applying is a PATCHed token handed to the run and not yet settled by a
-	// save (WithToken after a reopen, WithSavedToken after a messages-only
-	// update, or a re-sent token the run already has). Another token PATCH
+	// save (WithToken after a reopen, WithSavedToken for a re-sent token the
+	// run already has). Another token PATCH
 	// meanwhile is refused like one finding a token waiting: the settling
 	// save's echo would replace it, after it was answered 200.
 	applying bool
@@ -231,9 +231,9 @@ func WithToken(token string) Option {
 }
 
 // WithSavedToken sets the token Save writes without handing it on to Token: for
-// a token the run already has, and has taken without a reconnect (a
-// messages-only update). Unlike WithToken it leaves a token waiting on Token in
-// place, since a PATCH that put one there was answered as taken.
+// a token the run already has, re-sent by a PATCH and kept without a
+// reconnect. Unlike WithToken it leaves a token waiting on Token in place,
+// since a PATCH that put one there was answered as taken.
 func WithSavedToken(token string) Option {
 	return func(c *CacheImpl) { c.token, c.applying = token, false }
 }

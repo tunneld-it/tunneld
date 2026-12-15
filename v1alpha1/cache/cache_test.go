@@ -883,10 +883,10 @@ func TestATokenBeingAppliedRefusesAnother(t *testing.T) {
 	if code := token("3"); code != 200 {
 		t.Errorf("a token PATCH after the reopen saved = %d, want 200", code)
 	}
-	<-c.Token() // taken as messages-only
+	<-c.Token() // taken as the one the run already has
 	c.Save(cache.WithSavedToken(envelope + "-3"))
 	if code := token("4"); code != 200 {
-		t.Errorf("a token PATCH after a messages-only save = %d, want 200", code)
+		t.Errorf("a token PATCH after a re-sent token's save = %d, want 200", code)
 	}
 }
 

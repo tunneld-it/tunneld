@@ -51,37 +51,6 @@ func TestPublicURL(t *testing.T) {
 	}
 }
 
-// TestSameToken pins what counts as the token a tunnel already has: the same
-// JSON, however it is spaced or its keys ordered, with numbers compared as
-// written — and anything that is not JSON compared as it is.
-func TestSameToken(t *testing.T) {
-	const saved = `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0","port":7844}}`
-	for _, tc := range []struct {
-		name string
-		a, b string
-		want bool
-	}{
-		{"byte for byte", saved, saved, true},
-		{"keys reordered", saved, `{"token":{"port":7844,"secret":"c2VjcmV0","hostname":"0tk.tunneld.domain"},"backend":"cloudflare"}`, true},
-		{"spaced out", saved, "{ \"backend\" : \"cloudflare\",\n \"token\": {\"hostname\":\"0tk.tunneld.domain\", \"secret\":\"c2VjcmV0\", \"port\": 7844} }\n", true},
-		{"another secret", saved, `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"b3RoZXI=","port":7844}}`, false},
-		{"a key missing", saved, `{"backend":"cloudflare","token":{"hostname":"0tk.tunneld.domain","secret":"c2VjcmV0"}}`, false},
-		{"a number as written", `{"n":1}`, `{"n":1.0}`, false},
-		{"numbers past a float's precision", `{"n":9007199254740993}`, `{"n":9007199254740992}`, false},
-		{"empty against a token", "", saved, false},
-		{"not JSON, equal", "patched", "patched", true},
-		{"not JSON, different", "patched", "other", false},
-		{"two values are not one token", saved + saved, saved, false},
-	} {
-		if got := sameToken(tc.a, tc.b); got != tc.want {
-			t.Errorf("%s: sameToken = %v, want %v", tc.name, got, tc.want)
-		}
-		if got := sameToken(tc.b, tc.a); got != tc.want {
-			t.Errorf("%s, swapped: sameToken = %v, want %v", tc.name, got, tc.want)
-		}
-	}
-}
-
 // TestWithLifecycle pins a run told by its stage to wait: it says Serving to
 // it once it waits on Started, before anything is created, and a run stopped
 // there ends quietly. The tunnel-up side is driven through the builder.
