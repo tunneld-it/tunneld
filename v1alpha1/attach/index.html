@@ -331,10 +331,12 @@
   // page inside somebody else's.
   let embedded = false;
   try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
-  // Served as the agent shell's watch page at /_tunneld, the page asks under
-  // that path, which takes the same Authorization the page did, and tunneld
-  // answers its socket read-only there.
-  const base = location.pathname.replace(/\/$/, '') === '/_tunneld' ? '/_tunneld' : '';
+  // Served as the agent shell's watch page at /_tunneld, under whatever path
+  // the tunnel's public URL has, the page asks under that path, which takes
+  // the same Authorization the page did, and tunneld answers its socket
+  // read-only there.
+  const here = location.pathname.replace(/\/$/, '');
+  const base = here.endsWith('/_tunneld') ? here : '';
   const path = base + (embedded ? '/attach/embedded' : '/attach');
   const ws = new WebSocket(proto + '//' + location.host + path + location.search,
                            ['v4.channel.k8s.io']);
