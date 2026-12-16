@@ -235,16 +235,40 @@ func TestMachineWithoutACache(t *testing.T) {
 	}
 }
 
-// TestAddress pins an origin's public address: its ?<id>, alone or among
-// others, and nothing while the tunnel is unknown.
+// TestAddress pins an origin's public address, its ?<id> on the origin the
+// run's .env names, and the agent shell's watch page beside it: https on a
+// file's hostname alone, the saved scheme and port over it, and nothing while
+// the tunnel is unknown. machine.tunnel stays the bare hostname.
 func TestAddress(t *testing.T) {
 	zsh := v1.Origin{Index: 2, Scheme: v1.ExecScheme, Ref: "/bin/zsh"}
-	for tunnel, want := range map[string]string{
-		"0tabc.tunneld.domain": "https://0tabc.tunneld.domain/?" + zsh.ID(),
-		"":                     "",
+	for name, tc := range map[string]struct {
+		tracking   map[string]string
+		base, host string
+	}{
+		"a hostname alone": {map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}, "https://0tabc.tunneld.domain", "0tabc.tunneld.domain"},
+		"production":       {map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain", "HTTP_ORIGIN": "https://0tabc.tunneld.domain"}, "https://0tabc.tunneld.domain", "0tabc.tunneld.domain"},
+		"a local stack":    {map[string]string{"TUNNELD_HOSTNAME": "name.localhost", "HTTP_ORIGIN": "http://name.localhost:8787"}, "http://name.localhost:8787", "name.localhost"},
+		"not known yet":    {nil, "", ""},
 	} {
-		if got := Address(tunnel, zsh); got != want {
-			t.Errorf("Address(%q, zsh) = %q, want %q", tunnel, got, want)
-		}
+		t.Run(name, func(t *testing.T) {
+			c := Context{Cache: cache.New(cache.WithDir(""), cache.WithTracking(tc.tracking))}
+			c.AgentShell.Terminal = struct{ attach.Terminal }{}
+			address, watch := "", ""
+			if tc.base != "" {
+				address, watch = tc.base+"/?"+zsh.ID(), tc.base+"/_tunneld"
+			}
+			if got := c.Address(zsh); got != address {
+				t.Errorf("Address(zsh) = %q, want %q", got, address)
+			}
+			if got := c.WatchURL(""); got != watch {
+				t.Errorf("WatchURL() = %q, want %q", got, watch)
+			}
+			if got := c.Machine().Tunnel; got != tc.host {
+				t.Errorf("Machine().Tunnel = %q, want %q", got, tc.host)
+			}
+		})
+	}
+	if got := (Context{}).Address(zsh); got != "" {
+		t.Errorf("Address(zsh) without a cache = %q, want nothing", got)
 	}
 }

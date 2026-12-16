@@ -121,18 +121,18 @@ func run() tool.RunFunc[In, types.Origin] {
 		machine := c.Machine()
 		// Every served origin is told its address again, the one just
 		// started among them.
-		if c.Attached != nil && machine.Tunnel != "" {
+		if c.Attached != nil && c.Address(added) != "" {
 			all := c.Origins.All()
 			public := make([]string, len(all))
 			for i, o := range all {
-				public[i] = tool.Address(machine.Tunnel, o)
+				public[i] = c.Address(o)
 			}
 			c.Attached.Announce(public)
 		}
 		c.Logged(ctx, "origin_add", "ok", start)
 		return nil, types.Origin{
 			Machine: machine,
-			Session: v1types.Session{Origin: added, ID: added.ID(), Address: tool.Address(machine.Tunnel, added)},
+			Session: v1types.Session{Origin: added, ID: added.ID(), Address: c.Address(added)},
 		}, nil
 	}
 }

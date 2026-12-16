@@ -31,6 +31,20 @@ const (
 	HostnameEnv = "TUNNELD_HOSTNAME"
 )
 
+// Origin is the public origin a run's cache file names, scheme, host and port,
+// with no trailing slash: its v1.HTTPOriginEnv line, or https:// on its
+// HostnameEnv line for a file with no usable origin. "" for neither. get is a
+// line of the file by name.
+func Origin(get func(name string) string) string {
+	if u, err := url.Parse(get(v1.HTTPOriginEnv)); err == nil && u.Scheme != "" && u.Host != "" {
+		return u.Scheme + "://" + u.Host
+	}
+	if host := get(HostnameEnv); host != "" {
+		return "https://" + host
+	}
+	return ""
+}
+
 // Tunnel is one tunnel, from its create request until it ends. New starts
 // it; Tunnel reads where it has got to.
 type Tunnel interface {

@@ -58,15 +58,24 @@ func served(run Run) (raws, ids []string) {
 	return raws, ids
 }
 
+// base is run's public address as its cached settings name it, with its
+// trailing slash, "" for none.
+func base(run Run) string {
+	origin := tunnel.Origin(func(name string) string { return run.Env[name] })
+	if origin == "" {
+		return ""
+	}
+	return origin + "/"
+}
+
 // Addresses is what run is printed on stdout, one per line, the way a run
 // prints them: one per origin, each named by its ?<id>, and the bare address
 // for a run with none. None with no cached settings.
 func Addresses(run Run) []string {
-	host := run.Env[tunnel.HostnameEnv]
-	if host == "" {
+	base := base(run)
+	if base == "" {
 		return nil
 	}
-	base := "https://" + host + "/"
 	origins, ids := served(run)
 	if len(origins) == 0 {
 		return []string{base}
@@ -97,17 +106,16 @@ func Summary(w io.Writer, run Run, already bool, s Style) {
 	}
 	lines = append(lines, "")
 
-	host := run.Env[tunnel.HostnameEnv]
-	if host == "" {
+	base := base(run)
+	if base == "" {
 		lines = append(lines, "  Your application is now available at the address above.", "")
 	} else {
-		base := "https://" + host + "/"
 		origins, ids := served(run)
 		columns := s.Columns
 		if columns <= 0 || columns > 78 {
 			columns = 78
 		}
-		lines = append(lines, prose(host, origins, columns, s)...)
+		lines = append(lines, prose(base, origins, columns, s)...)
 		lines = append(lines, "")
 		arrow := s.dim("→")
 		if len(origins) == 0 {
@@ -136,8 +144,8 @@ func List(w io.Writer, runs []Run) {
 	}
 	for _, r := range runs {
 		fields := []string{pad(strconv.Itoa(r.Pid), width)}
-		if host := r.Env[tunnel.HostnameEnv]; host != "" {
-			fields = append(fields, "https://"+host+"/")
+		if base := base(r); base != "" {
+			fields = append(fields, base)
 			if pwd := r.Env["PWD"]; pwd != "" {
 				fields = append(fields, home(pwd))
 			}
@@ -180,8 +188,8 @@ func ListJSON(w io.Writer, runs []Run) error {
 	for _, r := range runs {
 		origins, _ := served(r)
 		l := listed{Pid: r.Pid, Key: r.Key, Cwd: r.Env["PWD"], Origins: origins, Env: absolute(r.EnvPath), Log: absolute(r.LogPath)}
-		if host := r.Env[tunnel.HostnameEnv]; host != "" {
-			l.Address = "https://" + host + "/"
+		if base := base(r); base != "" {
+			l.Address = base
 			l.Addresses = Addresses(r)
 		}
 		out = append(out, l)
@@ -192,7 +200,7 @@ func ListJSON(w io.Writer, runs []Run) error {
 // prose is what the run shares, said as a sentence: the origins, the address
 // they are tunneled through, and that the list below is where each one
 // answers. In lines of at most columns, indent included.
-func prose(host string, origins []string, columns int, s Style) []string {
+func prose(base string, origins []string, columns int, s Style) []string {
 	type word struct{ text, shown string }
 	plain := func(text string) []word {
 		var out []word
@@ -206,7 +214,6 @@ func prose(host string, origins []string, columns int, s Style) []string {
 	for i, o := range origins {
 		labels[i] = label(o)
 	}
-	base := "https://" + host + "/"
 	var words []word
 	words = append(words, plain(choose(one, "Your application", "Your applications"))...)
 	words = append(words, plain("("+strings.Join(labels, ", ")+")")...)

@@ -655,17 +655,17 @@ func (r *RouterImpl) status(next http.Handler) http.Handler {
 			toAgentShell(agentShell, "/").ServeHTTP(w, req)
 			return
 		}
-		machine := tool.Context{Cache: c}.Machine()
+		run := tool.Context{Cache: c}
 		out := struct {
 			Version  string            `json:"version,omitempty"`
 			Provider string            `json:"provider"`
 			Machine  v1types.Machine   `json:"machine"`
 			Origins  []v1types.Session `json:"origins"`
-		}{c.Get("TUNNELD_VERSION"), r.origin(), machine, []v1types.Session{}}
+		}{c.Get("TUNNELD_VERSION"), r.origin(), run.Machine(), []v1types.Session{}}
 		if r.origins != nil {
 			all := r.origins.All()
 			for _, o := range all {
-				out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(machine.Tunnel, o)})
+				out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: run.Address(o)})
 			}
 		}
 		w.Header().Set("Content-Type", "application/json")

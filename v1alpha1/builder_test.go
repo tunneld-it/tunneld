@@ -4512,17 +4512,18 @@ func TestATokenHandedInWins(t *testing.T) {
 }
 
 // TestPayloadOriginWins pins a run payload's HTTP_ORIGIN kept once the tunnel
-// is up, over the https://<hostname> tunneld would set; and tunneld's own when
-// the payload has none.
+// is up, over the tunnel's own, which is set when the payload has none; and
+// the one kept saved beside the bare hostname.
 func TestPayloadOriginWins(t *testing.T) {
 	for name, tc := range map[string]struct {
-		payload, want string
+		host, payload, want string
 	}{
-		"payload":    {"http://name.localhost:8787", "http://name.localhost:8787"},
-		"no payload": {"", "https://name.localhost"},
+		"payload":    {"name.localhost", "http://name.localhost:8787", "http://name.localhost:8787"},
+		"no payload": {"name.localhost", "", "https://name.localhost"},
+		"a port":     {"name.localhost:8787", "", "https://name.localhost:8787"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan struct{})}
+			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: tc.host, Path: "/"}, done: make(chan struct{})}
 			h := newRunHarness(t, fake, "http://localhost:3000")
 			t.Setenv(v1.HTTPOriginEnv, "")
 			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
@@ -4544,6 +4545,12 @@ func TestPayloadOriginWins(t *testing.T) {
 			}
 			if origin != tc.want {
 				t.Errorf("%s once up = %q, want %q", v1.HTTPOriginEnv, origin, tc.want)
+			}
+			if got := h.cache.tracking[v1.HTTPOriginEnv]; got != tc.want {
+				t.Errorf("saved %s = %q, want %q", v1.HTTPOriginEnv, got, tc.want)
+			}
+			if got := h.cache.tracking[tunnel.HostnameEnv]; got != "name.localhost" {
+				t.Errorf("saved %s = %q, want the bare hostname", tunnel.HostnameEnv, got)
 			}
 		})
 	}
