@@ -547,15 +547,16 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	r.screen = screen
 	// After the URL is live, so what gets cached is a tunnel that
 	// came up rather than one that was merely asked for.
-	// The hostname and the origin beside the rest of what the run settled on:
-	// a next run never reads them, but every link to this one is built from
-	// them (tunnel.Origin).
+	// The hostname and the public URL beside the rest of what the run settled
+	// on: a next run never reads them, but every link to this one is made from
+	// them (tunnel.BaseURL). The provider's URL, never the payload's
+	// HTTP_ORIGIN, which a sandbox's creator can set.
 	tracking := maps.Clone(r.tracking)
 	if tracking == nil {
 		tracking = map[string]string{}
 	}
 	tracking[tunnel.HostnameEnv] = public.Hostname()
-	tracking[v1.HTTPOriginEnv] = cmp.Or(payload, origin)
+	tracking[tunnel.PublicURLEnv] = public.String()
 	saved := tun.Token()
 	token.Save(
 		cache.WithOrigins(origins),

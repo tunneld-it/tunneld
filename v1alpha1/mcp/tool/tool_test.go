@@ -235,9 +235,9 @@ func TestMachineWithoutACache(t *testing.T) {
 	}
 }
 
-// TestAddress pins an origin's public address, its ?<id> on the origin the
-// run's .env names, and the agent shell's watch page beside it: https on a
-// file's hostname alone, the saved scheme and port over it, and nothing while
+// TestAddress pins an origin's public address, its ?<id> on the base URL
+// the run's .env names, and the agent shell's watch page beside it: https on a
+// file's hostname alone, the saved URL, any path included, over it, and nothing while
 // the tunnel is unknown. machine.tunnel stays the bare hostname.
 func TestAddress(t *testing.T) {
 	zsh := v1.Origin{Index: 2, Scheme: v1.ExecScheme, Ref: "/bin/zsh"}
@@ -245,9 +245,10 @@ func TestAddress(t *testing.T) {
 		tracking   map[string]string
 		base, host string
 	}{
-		"a hostname alone": {map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}, "https://0tabc.tunneld.domain", "0tabc.tunneld.domain"},
-		"production":       {map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain", "HTTP_ORIGIN": "https://0tabc.tunneld.domain"}, "https://0tabc.tunneld.domain", "0tabc.tunneld.domain"},
-		"a local stack":    {map[string]string{"TUNNELD_HOSTNAME": "name.localhost", "HTTP_ORIGIN": "http://name.localhost:8787"}, "http://name.localhost:8787", "name.localhost"},
+		"a hostname alone": {map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}, "https://0tabc.tunneld.domain/", "0tabc.tunneld.domain"},
+		"production":       {map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain", "TUNNELD_PUBLIC_URL": "https://0tabc.tunneld.domain/"}, "https://0tabc.tunneld.domain/", "0tabc.tunneld.domain"},
+		"a local stack":    {map[string]string{"TUNNELD_HOSTNAME": "name.localhost", "TUNNELD_PUBLIC_URL": "http://name.localhost:8787/"}, "http://name.localhost:8787/", "name.localhost"},
+		"a path":           {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_PUBLIC_URL": "https://t.example/a/"}, "https://t.example/a/", "t.example"},
 		"not known yet":    {nil, "", ""},
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -255,7 +256,7 @@ func TestAddress(t *testing.T) {
 			c.AgentShell.Terminal = struct{ attach.Terminal }{}
 			address, watch := "", ""
 			if tc.base != "" {
-				address, watch = tc.base+"/?"+zsh.ID(), tc.base+"/_tunneld"
+				address, watch = tc.base+"?"+zsh.ID(), tc.base+"_tunneld"
 			}
 			if got := c.Address(zsh); got != address {
 				t.Errorf("Address(zsh) = %q, want %q", got, address)

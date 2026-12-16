@@ -6,6 +6,7 @@ package tool
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -223,5 +224,18 @@ func TestProgress(t *testing.T) {
 	}
 	if sent := call(map[string]any{"ms": 200}, nil); len(sent) != 0 {
 		t.Errorf("progress without a token = %d notifications, want none", len(sent))
+	}
+
+	// The call's span is on the last notification even when a tick lands as
+	// the call ends: the ticks stop before the span ends.
+	tick = time.Millisecond
+	for i := range 40 {
+		sent := call(map[string]any{"ms": 3}, fmt.Sprint("tick ", i))
+		if len(sent) == 0 {
+			t.Fatalf("call %d: no notifications, want a last one", i)
+		}
+		if _, ok := sent[len(sent)-1].Meta["otlp.tunneld.it/traces"]; !ok {
+			t.Fatalf("call %d: the last of %d notifications carries no span, want the call's", i, len(sent))
+		}
 	}
 }

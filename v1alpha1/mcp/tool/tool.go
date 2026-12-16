@@ -101,8 +101,7 @@ func New[In, Out any](def sdk.Tool, run RunFunc[In, Out], attrs Attributes[In, O
 			case res != nil && res.IsError:
 				span.SetStatus(codes.Error, "refused")
 			}
-			span.End()
-			p.close()
+			p.close(func() { span.End() })
 			return res, out, err
 		})
 	}}
@@ -163,7 +162,7 @@ func (c Context) Changed() v1types.Machine {
 	if c.Cache != nil {
 		c.Cache.Save()
 	}
-	if c.Attached != nil && c.origin() != "" && c.Origins != nil {
+	if c.Attached != nil && c.base() != "" && c.Origins != nil {
 		all := c.Origins.All()
 		public := make([]string, len(all))
 		for i, o := range all {
@@ -244,37 +243,37 @@ func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time
 }
 
 // WatchURL is where a person watches the terminal url names, read-only: the
-// agent shell's page, <origin>/_tunneld, when url is none and the run
+// agent shell's page, <base>_tunneld, when url is none and the run
 // has one; "" for any other, or while the tunnel is not known.
 func (c Context) WatchURL(url string) string {
 	if url != "" || c.AgentShell.Terminal == nil {
 		return ""
 	}
-	base := c.origin()
+	base := c.base()
 	if base == "" {
 		return ""
 	}
-	return base + strings.TrimSuffix(v1.ControlPath, "/")
+	return base + strings.Trim(v1.ControlPath, "/")
 }
 
 // Address is origin's public address on the run's tunnel, named by its ?<id>
 // as the run prints it, the first's and a lone one's included. Empty while the
 // tunnel is not known.
 func (c Context) Address(origin v1.Origin) string {
-	base := c.origin()
+	base := c.base()
 	if base == "" {
 		return ""
 	}
-	return base + "/?" + origin.ID()
+	return base + "?" + origin.ID()
 }
 
-// origin is the tunnel's public origin as the run's .env holds it, "" while
-// the tunnel is not known.
-func (c Context) origin() string {
+// base is the tunnel's public URL as the run's .env holds it, ending in "/":
+// what its links append to. "" while the tunnel is not known.
+func (c Context) base() string {
 	if c.Cache == nil {
 		return ""
 	}
-	return tunnel.Origin(c.Cache.Get)
+	return tunnel.BaseURL(c.Cache.Get)
 }
 
 // Machine is the run's own process as its .env holds it, read from the

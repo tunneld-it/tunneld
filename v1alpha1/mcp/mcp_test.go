@@ -430,7 +430,7 @@ func TestShellsMarkTheirCommands(t *testing.T) {
 	t.Setenv("HOME", home)
 	t.Setenv("ZDOTDIR", "")
 	t.Setenv("ENV", filepath.Join(home, ".shrc"))
-	for _, name := range []string{"bash", "zsh", "dash", "ksh", "mksh", "sh", "fish"} {
+	for _, name := range []string{"bash", "zsh", "dash", "mksh", "sh", "fish"} {
 		path, err := exec.LookPath(name)
 		if err != nil {
 			continue

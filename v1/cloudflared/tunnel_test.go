@@ -6,6 +6,11 @@ package cloudflared
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/cloudflare/cloudflared/ingress"
@@ -57,5 +62,64 @@ func TestAnswer(t *testing.T) {
 func TestNewTunnelRefusesAProviderItCannotAsk(t *testing.T) {
 	if _, err := NewTunnel(context.Background(), "http://127.0.0.1:9", nil, "tunneld/test", ""); err == nil {
 		t.Fatal("NewTunnel(an endpoint URL) = nil error, want the request's")
+	}
+}
+
+// The tunnel's URL is the answer's X-Tunneld-Url as given, any path included, or its hostname on the provider's scheme
+// and port when the header is missing or not a full URL: for a new tunnel, signed in to, and a resumed one.
+func TestNewTunnelURL(t *testing.T) {
+	var header string
+	var provider *httptest.Server
+	provider = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/resource":
+			_, _ = fmt.Fprintf(w, `{"resource": "r", "authorization_servers": [%q]}`, provider.URL)
+		case r.URL.Path == "/.well-known/oauth-authorization-server":
+			_, _ = fmt.Fprintf(w, `{"token_endpoint": %q}`, provider.URL+"/token")
+		case r.URL.Path == "/token":
+			_, _ = fmt.Fprint(w, `{"access_token": "access", "token_type": "Bearer"}`)
+		case r.Header.Get("Authorization") == "":
+			w.Header().Set("WWW-Authenticate", `Bearer resource_metadata="`+provider.URL+`/resource"`)
+			w.WriteHeader(http.StatusUnauthorized)
+		default:
+			if header != "" {
+				w.Header().Set("X-Tunneld-Url", header)
+			}
+			_, _ = fmt.Fprint(w, `{"supervisor": {"hostname": "a.localhost"}}`)
+		}
+	}))
+	defer provider.Close()
+	port := provider.URL[strings.LastIndex(provider.URL, ":")+1:]
+	derived := "http://a.localhost:" + port + "/"
+	for name, tc := range map[string]struct{ header, want string }{
+		"as given":       {"https://a.test/", "https://a.test/"},
+		"a port":         {"http://a.localhost:8787/", "http://a.localhost:8787/"},
+		"a path":         {"https://a.test/t/", "https://a.test/t/"},
+		"missing":        {"", derived},
+		"a bare host":    {"a.test", derived},
+		"not a URL":      {"http://[", derived},
+		"without a host": {"https:///t/", derived},
+	} {
+		for kind, token := range map[string]string{"new": "", "resumed": "token"} {
+			t.Run(name+", "+kind, func(t *testing.T) {
+				header = tc.header
+				tunnel, err := NewTunnel(t.Context(), "localhost:"+port, nil, "tunneld/test", token)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if got := tunnel.URL(); got != tc.want {
+					t.Errorf("URL() = %q, want %q", got, tc.want)
+				}
+			})
+		}
+	}
+}
+
+// Derived, a hosted provider's tunnel is on https, with no port.
+func TestURLOfAHostedProvider(t *testing.T) {
+	tunnel := Tunnel{provider: &url.URL{Scheme: "https", Host: "tunneld.to", Path: "/cloudflared"}}
+	tunnel.Supervisor.Hostname = "a.tunneld.to"
+	if got := tunnel.URL(); got != "https://a.tunneld.to/" {
+		t.Errorf("URL() = %q, want https://a.tunneld.to/", got)
 	}
 }
