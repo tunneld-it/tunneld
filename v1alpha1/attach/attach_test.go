@@ -1980,9 +1980,9 @@ func dialable(list v1.Origins) []*url.URL {
 	return out
 }
 
-// TestAgentShell pins ServeAgentShell: a program served on loopback outside
-// the run's origins, its session what AgentShell answers and never a
-// Terminal(i), served once and started by Start; and a viewer at
+// TestAgentShell pins AgentShell: a program served on loopback outside the
+// run's origins, its session never a Terminal(i), served once and started by
+// Start; and a viewer at
 // /attach/watch is read-only: what it types reaches nothing, while what a
 // viewer at /attach types, and the agent's own line, reach the program.
 func TestAgentShell(t *testing.T) {
@@ -1993,24 +1993,18 @@ func TestAgentShell(t *testing.T) {
 		t.Fatalf("Attach: %v", err)
 	}
 	defer func() { _ = attached.Close() }()
-	if _, ok := attached.AgentShell(); ok {
-		t.Fatal("an agent shell before ServeAgentShell")
-	}
 	shell := mustOrigins(t, "exec:///bin/sh")[0]
-	at, err := attached.ServeAgentShell(shell)
-	if err != nil || at == nil {
-		t.Fatalf("ServeAgentShell = %v, %v", at, err)
+	agentShell, err := attached.AgentShell(shell)
+	if err != nil || agentShell.At == nil || agentShell.Terminal == nil {
+		t.Fatalf("AgentShell = %+v, %v; want its terminal and where it is served", agentShell, err)
 	}
-	if _, err := attached.ServeAgentShell(shell); err == nil {
-		t.Error("a second ServeAgentShell served, want it refused")
+	if _, err := attached.AgentShell(shell); err == nil {
+		t.Error("a second AgentShell served, want it refused")
 	}
-	if _, err := attached.ServeAgentShell(mustOrigins(t, "http://localhost:3000")[0]); err == nil {
+	if _, err := attached.AgentShell(mustOrigins(t, "http://localhost:3000")[0]); err == nil {
 		t.Error("an address served as the agent shell, want it refused")
 	}
-	term, ok := attached.AgentShell()
-	if !ok {
-		t.Fatal("no agent shell after ServeAgentShell")
-	}
+	term, at := agentShell.Terminal, agentShell.At
 	if _, ok := attached.Terminal(0); ok || display.Len() != 0 {
 		t.Errorf("the agent shell is origin 0 of %d, want no origin", display.Len())
 	}

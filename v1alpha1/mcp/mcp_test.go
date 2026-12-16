@@ -537,8 +537,9 @@ func TestTheAgentShellIsTheTerminalNamedByNone(t *testing.T) {
 		t.Fatalf("Attach: %v", err)
 	}
 	defer func() { _ = attached.Close() }()
-	if _, err := attached.ServeAgentShell(tooltest.Origins(t, "exec://"+sh).At(0)); err != nil {
-		t.Fatalf("ServeAgentShell: %v", err)
+	agentShell, err := attached.AgentShell(tooltest.Origins(t, "exec://"+sh).At(0))
+	if err != nil {
+		t.Fatalf("AgentShell: %v", err)
 	}
 	call := func(cs *sdk.ClientSession, args map[string]any) map[string]any {
 		t.Helper()
@@ -555,7 +556,7 @@ func TestTheAgentShellIsTheTerminalNamedByNone(t *testing.T) {
 		return out
 	}
 
-	cs := connect(t, New(WithOrigins(list), WithAttached(attached), WithCache(tracked)))
+	cs := connect(t, New(WithOrigins(list), WithAttached(attached), WithAgentShell(agentShell.Terminal), WithCache(tracked)))
 	got := call(cs, map[string]any{"command": "echo agent-$((6 * 7))", "timeout_ms": 10000})
 	if !strings.Contains(fmt.Sprint(got["text"]), "agent-42") || got["exit_code"] != float64(0) {
 		t.Errorf("terminal_exec with no url = %v, want the agent shell's echo, exit_code 0", got)

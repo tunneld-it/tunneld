@@ -680,8 +680,8 @@ type fakeAttacher struct {
 	// mirrored is the prefixes Mirror was handed, nil when compose output
 	// was not turned on.
 	mirrored []string
-	// agentShell is the origin ServeAgentShell was handed, nil when the run
-	// asked for no agent shell.
+	// agentShell is the origin AgentShell was handed, nil when the run asked
+	// for no agent shell.
 	agentShell *v1.Origin
 	// onStart fires at each Start, after HTTP_ORIGIN is recorded.
 	onStart func()
@@ -728,9 +728,9 @@ func (m mirrorableAttacher) Show(ctx context.Context, _ io.Reader, _ io.Writer) 
 
 func (f *fakeAttacher) Close() error { f.closed = true; return nil }
 
-func (f *fakeAttacher) ServeAgentShell(origin v1.Origin) (*url.URL, error) {
+func (f *fakeAttacher) AgentShell(origin v1.Origin) (attach.AgentShell, error) {
 	f.agentShell = &origin
-	return &url.URL{Scheme: "http", Host: "127.0.0.1:1"}, nil
+	return attach.AgentShell{At: &url.URL{Scheme: "http", Host: "127.0.0.1:1"}}, nil
 }
 
 // Mirror is where compose output would copy the served origins' lines.

@@ -34,8 +34,11 @@ import (
 type Context struct {
 	Origins  v1.Origins
 	Attached attach.Attached
-	Cache    cache.Cache
-	Log      v1.Logger
+	// AgentShell is the run's agent shell, the terminal named by no url;
+	// nil without one.
+	AgentShell attach.Terminal
+	Cache      cache.Cache
+	Log        v1.Logger
 }
 
 // Tool is one MCP tool: how tools/list shows it, and how it is added to a
@@ -125,15 +128,13 @@ func (c Context) Terminal(ctx context.Context, tool, url string, start time.Time
 		c.Logged(ctx, tool, "refused", start)
 		return nil, refusals.NoTerminal()
 	}
-	if url == "" {
-		if term, ok := c.Attached.AgentShell(); ok {
-			scope := auth.Scope(v1.ExecScheme)
-			if access, byToken := auth.AccessOf(ctx); byToken && !access.Has(scope) {
-				c.Logged(ctx, tool, "refused", start)
-				return nil, refusals.NoScope(tool, scope)
-			}
-			return term, nil
+	if url == "" && c.AgentShell != nil {
+		scope := auth.Scope(v1.ExecScheme)
+		if access, byToken := auth.AccessOf(ctx); byToken && !access.Has(scope) {
+			c.Logged(ctx, tool, "refused", start)
+			return nil, refusals.NoScope(tool, scope)
 		}
+		return c.AgentShell, nil
 	}
 	origin, err := c.Origins.From(url)
 	if err != nil {
@@ -247,10 +248,7 @@ func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time
 // agent shell's page, https://<tunnel>/_tunneld, when url is none and the run
 // has one; "" for any other, or while the tunnel is not known.
 func (c Context) WatchURL(url string) string {
-	if url != "" || c.Attached == nil {
-		return ""
-	}
-	if _, ok := c.Attached.AgentShell(); !ok {
+	if url != "" || c.AgentShell == nil {
 		return ""
 	}
 	tunnel := c.Machine().Tunnel

@@ -24,6 +24,7 @@ import (
 	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
@@ -647,10 +648,10 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// "-" serves no shell as an origin, and the run's agent shell stands in:
 	// this machine's shell, as a run given nothing would expose, for the MCP
 	// terminal tools to type into and a person to watch at GET ControlPath.
-	var agentShell *url.URL
+	var agentShell attach.AgentShell
 	if slices.ContainsFunc(b.words(), func(w string) bool { return strings.TrimSpace(w) == "-" }) {
 		if shell := b.shell(log); shell != nil && shell.Len() > 0 {
-			if agentShell, err = attached.ServeAgentShell(shell.At(0)); err != nil {
+			if agentShell, err = attached.AgentShell(shell.At(0)); err != nil {
 				return err
 			}
 		}
@@ -740,7 +741,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// leave it serving with no tunnel to end it.
 	local, err := b.router.Route(ctx,
 		router.WithOrigins(origins),
-		router.WithAgentShell(agentShell),
+		router.WithAgentShell(agentShell.At),
 		router.WithRequestLog(stderr, requested),
 		// The run's cached token on the control path: the cache keeps the
 		// origins it was loaded under, above, and saved under once the
@@ -759,6 +760,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 			mcp.WithContext(ctx),
 			mcp.WithOrigins(origins),
 			mcp.WithAttached(attached),
+			mcp.WithAgentShell(agentShell.Terminal),
 			mcp.WithCache(token),
 			mcp.WithLog(log),
 			mcp.WithStdio(stage.Stdio()),
