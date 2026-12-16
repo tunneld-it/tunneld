@@ -111,14 +111,18 @@ func (p *progress) send() {
 	})
 }
 
-// close sends the last, after the call's span has ended and before its
-// answer goes out, and stops the ticks: nothing is sent after.
-func (p *progress) close() {
+// close stops the ticks, then ends the call's span with end, then sends the
+// last, before the call's answer goes out: nothing is sent after. In that
+// order, so the span goes on the last and never on a tick that lands as the
+// call ends. Without progress, end alone.
+func (p *progress) close(end func()) {
 	if p == nil {
+		end()
 		return
 	}
 	close(p.stop)
 	<-p.done
+	end()
 	p.send()
 	p.mu.Lock()
 	p.closed = true

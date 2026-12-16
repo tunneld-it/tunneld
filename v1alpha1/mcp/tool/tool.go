@@ -101,8 +101,7 @@ func New[In, Out any](def sdk.Tool, run RunFunc[In, Out], attrs Attributes[In, O
 			case res != nil && res.IsError:
 				span.SetStatus(codes.Error, "refused")
 			}
-			span.End()
-			p.close()
+			p.close(func() { span.End() })
 			return res, out, err
 		})
 	}}
