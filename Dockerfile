@@ -1,11 +1,12 @@
-# syntax=docker/dockerfile:1
+# syntax=mirror.gcr.io/docker/dockerfile:1
 
+# Docker Hub's images through Google's mirror, mirror.gcr.io: Docker Hub refuses CI's anonymous pulls.
 # Build stage: compile the static, stripped binary. CGO off so the result links
 # no libc and runs on a scratch-class base; -trimpath drops host paths for a
 # reproducible build. The builder runs on the native BUILDPLATFORM and Go
 # cross-compiles to the requested TARGETOS/TARGETARCH (both injected by
 # buildx), so a multi-arch image stays a fast native compile — no QEMU.
-FROM --platform=$BUILDPLATFORM golang:1.27 AS build
+FROM --platform=$BUILDPLATFORM mirror.gcr.io/library/golang:1.27 AS build
 WORKDIR /src
 
 # Warm the module cache on the manifests alone, so a source-only change doesn't
