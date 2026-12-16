@@ -58,14 +58,9 @@ func served(run Run) (raws, ids []string) {
 	return raws, ids
 }
 
-// base is run's public address as its cached settings name it, with its
-// trailing slash, "" for none.
+// base is run's public address as its cached settings name it, "" for none.
 func base(run Run) string {
-	origin := tunnel.Origin(func(name string) string { return run.Env[name] })
-	if origin == "" {
-		return ""
-	}
-	return origin + "/"
+	return tunnel.BaseURL(func(name string) string { return run.Env[name] })
 }
 
 // Addresses is what run is printed on stdout, one per line, the way a run

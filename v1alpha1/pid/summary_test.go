@@ -152,7 +152,7 @@ func TestAddresses(t *testing.T) {
 		"several":          {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b"}, []string{at(0, "a"), at(1, "b")}},
 		"the panel":        {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "a"), at(1, "b")}},
 		"nothing":          {nil, nil},
-		"a local stack":    {map[string]string{"TUNNELD_HOSTNAME": "t.localhost", "HTTP_ORIGIN": "http://t.localhost:8787", "TUNNELD_ORIGINS": "a"}, []string{address("http://t.localhost:8787/", 0, "a")}},
+		"a local stack":    {map[string]string{"TUNNELD_HOSTNAME": "t.localhost", "TUNNELD_PUBLIC_URL": "http://t.localhost:8787/", "TUNNELD_ORIGINS": "a"}, []string{address("http://t.localhost:8787/", 0, "a")}},
 		"one, added":       {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "exec:///bin/sh", "TUNNELD_ADDED_ORIGINS": "b,c", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "exec:///bin/sh"), at(1, "b"), at(2, "c")}},
 		"the panel, added": {map[string]string{"TUNNELD_HOSTNAME": "t.example", "TUNNELD_ORIGINS": "a,b", "TUNNELD_ADDED_ORIGINS": "c", "TUNNELD_MULTIVIEW": "true"}, []string{at(0, "a"), at(1, "b"), at(2, "c")}},
 	} {
@@ -162,10 +162,10 @@ func TestAddresses(t *testing.T) {
 	}
 }
 
-// TestLocalOrigin pins the saved scheme and port in everything a run is shown
+// TestLocalURL pins the saved scheme and port in everything a run is shown
 // by: the summary, -l and its JSON, none of them https on the hostname.
-func TestLocalOrigin(t *testing.T) {
-	run := Run{Pid: 42, Env: map[string]string{"TUNNELD_HOSTNAME": "t.localhost", "HTTP_ORIGIN": "http://t.localhost:8787", "TUNNELD_ORIGINS": "http://localhost:3000"}}
+func TestLocalURL(t *testing.T) {
+	run := Run{Pid: 42, Env: map[string]string{"TUNNELD_HOSTNAME": "t.localhost", "TUNNELD_PUBLIC_URL": "http://t.localhost:8787/", "TUNNELD_ORIGINS": "http://localhost:3000"}}
 	var summary, list, asJSON strings.Builder
 	Summary(&summary, run, false, Style{Columns: 78})
 	List(&list, []Run{run})

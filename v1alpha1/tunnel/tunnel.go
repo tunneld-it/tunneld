@@ -15,6 +15,7 @@ import (
 	"log/slog"
 	"net/url"
 	"regexp"
+	"strings"
 	"sync"
 
 	"github.com/cloudflare/cloudflared/config"
@@ -25,24 +26,27 @@ import (
 )
 
 // The lines of a run's cache file that are the tunnel's: the token a run
-// resumes it by, and the hostname it saves beside it.
+// resumes it by, and the hostname and public URL it saves beside it.
 const (
-	TokenEnv    = "TUNNELD_TOKEN"
-	HostnameEnv = "TUNNELD_HOSTNAME"
+	TokenEnv     = "TUNNELD_TOKEN"
+	HostnameEnv  = "TUNNELD_HOSTNAME"
+	PublicURLEnv = "TUNNELD_PUBLIC_URL"
 )
 
-// Origin is the public origin a run's cache file names, scheme, host and port,
-// with no trailing slash: its v1.HTTPOriginEnv line, or https:// on its
-// HostnameEnv line for a file with no usable origin. "" for neither. get is a
+// BaseURL is what a run's links are made from by appending to it, any path kept
+// and always ending in "/": its cache file's PublicURLEnv line, or https:// on
+// its HostnameEnv line for a file with no usable URL. "" for neither. get is a
 // line of the file by name.
-func Origin(get func(name string) string) string {
-	if u, err := url.Parse(get(v1.HTTPOriginEnv)); err == nil && u.Scheme != "" && u.Host != "" {
-		return u.Scheme + "://" + u.Host
+func BaseURL(get func(name string) string) string {
+	base := get(PublicURLEnv)
+	if u, err := url.Parse(base); err != nil || u.Scheme == "" || u.Host == "" {
+		host := get(HostnameEnv)
+		if host == "" {
+			return ""
+		}
+		base = "https://" + host
 	}
-	if host := get(HostnameEnv); host != "" {
-		return "https://" + host
-	}
-	return ""
+	return strings.TrimSuffix(base, "/") + "/"
 }
 
 // Tunnel is one tunnel, from its create request until it ends. New starts
@@ -144,6 +148,9 @@ func (t *TunnelImpl) serve(ctx context.Context) error {
 	tunnel, err := cloudflared.NewTunnel(ctx, cmp.Or(t.provider, v1.DefaultProvider), rules, t.userAgent, t.token)
 	if err != nil {
 		return err
+	}
+	if given := tunnel.Headers().Get(cloudflared.URLHeader); given != "" && given != tunnel.URL() {
+		t.log.Warn("the provider's "+cloudflared.URLHeader+" is not a full URL; using the tunnel's hostname", "given", given, "url", tunnel.URL())
 	}
 	public, err := url.Parse(tunnel.URL())
 	if err != nil {

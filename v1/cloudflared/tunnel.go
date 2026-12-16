@@ -27,6 +27,10 @@ import (
 	"golang.org/x/oauth2"
 )
 
+// URLHeader is the answer's header naming the tunnel's public address in full, ending in "/". A provider may send none
+// (Tunnel.URL).
+const URLHeader = "X-Tunneld-Url"
+
 // Tunnel is a tunnel, as POST /cloudflared answers it: what cloudflared's supervisor and orchestrator run on.
 type Tunnel struct {
 	// The provider's /cloudflared it was created at.
@@ -201,8 +205,13 @@ func (t *Tunnel) TunnelID() string {
 // Hostname is the tunnel's hostname, where it serves its origin.
 func (t *Tunnel) Hostname() string { return t.Supervisor.Hostname }
 
-// URL is where the tunnel serves its origin: its hostname, on the provider's scheme and port.
+// URL is the tunnel's public address, what its links append to: the answer's URLHeader as given, or, when that isn't a
+// full URL, the tunnel's hostname on the provider's scheme and port.
 func (t *Tunnel) URL() string {
+	given := t.headers.Get(URLHeader)
+	if public, err := url.Parse(given); err == nil && public.Scheme != "" && public.Host != "" {
+		return given
+	}
 	host := t.Supervisor.Hostname
 	if t.provider.Port() != "" {
 		host += ":" + t.provider.Port()

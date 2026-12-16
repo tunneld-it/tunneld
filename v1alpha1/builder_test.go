@@ -4513,17 +4513,22 @@ func TestATokenHandedInWins(t *testing.T) {
 
 // TestPayloadOriginWins pins a run payload's HTTP_ORIGIN kept once the tunnel
 // is up, over the tunnel's own, which is set when the payload has none; and
-// the one kept saved beside the bare hostname.
+// the tunnel's public URL saved whole beside the bare hostname, payload or not.
 func TestPayloadOriginWins(t *testing.T) {
 	for name, tc := range map[string]struct {
-		host, payload, want string
+		public, payload, want, saved string
 	}{
-		"payload":    {"name.localhost", "http://name.localhost:8787", "http://name.localhost:8787"},
-		"no payload": {"name.localhost", "", "https://name.localhost"},
-		"a port":     {"name.localhost:8787", "", "https://name.localhost:8787"},
+		"payload":    {"https://name.localhost/", "http://name.localhost:8787", "http://name.localhost:8787", "https://name.localhost/"},
+		"no payload": {"https://name.localhost/", "", "https://name.localhost", "https://name.localhost/"},
+		"a port":     {"http://name.localhost:8787/", "", "http://name.localhost:8787", "http://name.localhost:8787/"},
+		"a path":     {"https://name.localhost/a/", "", "https://name.localhost", "https://name.localhost/a/"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: tc.host, Path: "/"}, done: make(chan struct{})}
+			public, err := url.Parse(tc.public)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fake := &fakeTunnel{url: public, done: make(chan struct{})}
 			h := newRunHarness(t, fake, "http://localhost:3000")
 			t.Setenv(v1.HTTPOriginEnv, "")
 			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
@@ -4546,8 +4551,8 @@ func TestPayloadOriginWins(t *testing.T) {
 			if origin != tc.want {
 				t.Errorf("%s once up = %q, want %q", v1.HTTPOriginEnv, origin, tc.want)
 			}
-			if got := h.cache.tracking[v1.HTTPOriginEnv]; got != tc.want {
-				t.Errorf("saved %s = %q, want %q", v1.HTTPOriginEnv, got, tc.want)
+			if got := h.cache.tracking[tunnel.PublicURLEnv]; got != tc.saved {
+				t.Errorf("saved %s = %q, want %q", tunnel.PublicURLEnv, got, tc.saved)
 			}
 			if got := h.cache.tracking[tunnel.HostnameEnv]; got != "name.localhost" {
 				t.Errorf("saved %s = %q, want the bare hostname", tunnel.HostnameEnv, got)
