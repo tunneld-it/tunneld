@@ -163,16 +163,15 @@ func (c Context) Changed() v1types.Machine {
 	if c.Cache != nil {
 		c.Cache.Save()
 	}
-	machine := c.Machine()
-	if c.Attached != nil && machine.Tunnel != "" && c.Origins != nil {
+	if c.Attached != nil && c.origin() != "" && c.Origins != nil {
 		all := c.Origins.All()
 		public := make([]string, len(all))
 		for i, o := range all {
-			public[i] = Address(machine.Tunnel, o)
+			public[i] = c.Address(o)
 		}
 		c.Attached.Announce(public)
 	}
-	return machine
+	return c.Machine()
 }
 
 // ChangesOrigins is nil when the caller may change the run's origins, else
@@ -245,27 +244,37 @@ func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time
 }
 
 // WatchURL is where a person watches the terminal url names, read-only: the
-// agent shell's page, https://<tunnel>/_tunneld, when url is none and the run
+// agent shell's page, <origin>/_tunneld, when url is none and the run
 // has one; "" for any other, or while the tunnel is not known.
 func (c Context) WatchURL(url string) string {
 	if url != "" || c.AgentShell.Terminal == nil {
 		return ""
 	}
-	tunnel := c.Machine().Tunnel
-	if tunnel == "" {
+	base := c.origin()
+	if base == "" {
 		return ""
 	}
-	return "https://" + tunnel + strings.TrimSuffix(v1.ControlPath, "/")
+	return base + strings.TrimSuffix(v1.ControlPath, "/")
 }
 
-// Address is origin's public address on tunnel, named by its ?<id> as the
-// run prints it, the first's and a lone one's included. Empty while the
+// Address is origin's public address on the run's tunnel, named by its ?<id>
+// as the run prints it, the first's and a lone one's included. Empty while the
 // tunnel is not known.
-func Address(tunnel string, origin v1.Origin) string {
-	if tunnel == "" {
+func (c Context) Address(origin v1.Origin) string {
+	base := c.origin()
+	if base == "" {
 		return ""
 	}
-	return "https://" + tunnel + "/?" + origin.ID()
+	return base + "/?" + origin.ID()
+}
+
+// origin is the tunnel's public origin as the run's .env holds it, "" while
+// the tunnel is not known.
+func (c Context) origin() string {
+	if c.Cache == nil {
+		return ""
+	}
+	return tunnel.Origin(c.Cache.Get)
 }
 
 // Machine is the run's own process as its .env holds it, read from the

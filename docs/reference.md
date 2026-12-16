@@ -436,8 +436,10 @@ old value until it is restarted (`Ctrl+K` then `q`, `r`). A signal would not
 do: a running program's environment cannot be changed from outside it.
 
 It also starts with `TUNNELD_ENV` naming the run's cache file, which exists by
-then and holds the hostname as `TUNNELD_HOSTNAME` among the run's other
-lines. With no file (`--no-cache`, or no cache directory) `TUNNELD_ENV` is
+then and holds the hostname as `TUNNELD_HOSTNAME` and the whole origin (scheme,
+host and any port) as `HTTP_ORIGIN` among the run's other lines. The addresses
+the MCP tools and `-l` give are built from that origin, or are
+`https://<hostname>` for a file without one. With no file (`--no-cache`, or no cache directory) `TUNNELD_ENV` is
 unset. Neither variable is ever inherited from a run this one was started
 under.
 

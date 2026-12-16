@@ -64,3 +64,21 @@ func TestNewEndsWhenRefused(t *testing.T) {
 		})
 	}
 }
+
+// TestOrigin pins the origin a cache file names: its HTTP_ORIGIN line's scheme,
+// host and port, or https on its hostname for a file without a usable one.
+func TestOrigin(t *testing.T) {
+	for name, tc := range map[string]struct{ origin, hostname, want string }{
+		"nothing":                {"", "", ""},
+		"a hostname alone":       {"", "t.example", "https://t.example"},
+		"an origin":              {"https://t.example", "t.example", "https://t.example"},
+		"a scheme and port":      {"http://t.localhost:8787", "t.localhost", "http://t.localhost:8787"},
+		"a trailing slash":       {"http://t.localhost:8787/", "t.localhost", "http://t.localhost:8787"},
+		"an origin that is none": {"t.example", "t.example", "https://t.example"},
+	} {
+		file := map[string]string{"HTTP_ORIGIN": tc.origin, HostnameEnv: tc.hostname}
+		if got := Origin(func(name string) string { return file[name] }); got != tc.want {
+			t.Errorf("%s: Origin = %q, want %q", name, got, tc.want)
+		}
+	}
+}

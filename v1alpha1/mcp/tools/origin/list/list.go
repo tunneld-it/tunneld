@@ -43,7 +43,7 @@ func run() tool.RunFunc[In, types.Origins] {
 		out := types.Origins{Machine: c.Machine(), Origins: []v1types.Session{}}
 		all := c.All()
 		for _, o := range all {
-			out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(out.Machine.Tunnel, o)})
+			out.Origins = append(out.Origins, v1types.Session{Origin: o, ID: o.ID(), Address: c.Address(o)})
 		}
 		c.Logged(ctx, "origin_list", "ok", start)
 		return nil, out, nil

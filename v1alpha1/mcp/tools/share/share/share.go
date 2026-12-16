@@ -99,7 +99,7 @@ func run() tool.RunFunc[In, types.Shared] {
 		machine := c.Changed()
 		out := types.Shared{Machine: machine, Sessions: []v1types.Session{}}
 		for _, o := range added {
-			out.Sessions = append(out.Sessions, v1types.Session{Origin: o, ID: o.ID(), Address: tool.Address(machine.Tunnel, o)})
+			out.Sessions = append(out.Sessions, v1types.Session{Origin: o, ID: o.ID(), Address: c.Address(o)})
 		}
 		c.Logged(ctx, "share", "ok", start)
 		return nil, out, nil
