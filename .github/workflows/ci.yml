@@ -269,6 +269,19 @@ jobs:
         # the same command.
         run: make race
 
+  # flake.nix as nix develop and nix run use it: the build at vendorHash, the
+  # root package's tests, and gofmt. A go.sum change without a new vendorHash
+  # fails here first.
+  nix:
+    needs: [prepare]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+
+      - run: nix flake check
+
   # The terminal shim: a rebuild must match the committed objects, the gate
   # must catch broken builds, and real programs must see a terminal through
   # it on musl and glibc. Native runners per architecture, no emulation.
