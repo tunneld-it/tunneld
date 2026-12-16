@@ -205,6 +205,10 @@ type viewer struct {
 // library's and has no room for one.
 type embeddedKey struct{}
 
+// watchingKey marks an attach request's context as a watcher's, from
+// /attach/watch: a read-only viewer, the way embeddedKey marks a tile.
+type watchingKey struct{}
+
 // watch builds the scanner that reads what a program says about itself, ahead
 // of the emulator. Split out of newSession so a frame test can drive a session
 // the way a real stream does.
@@ -764,10 +768,11 @@ func (s *session) AttachContainer(ctx context.Context, _, _, _ string, in io.Rea
 
 	width, height := s.window()
 	embedded, _ := ctx.Value(embeddedKey{}).(bool)
+	watching, _ := ctx.Value(watchingKey{}).(bool)
 
 	v := &viewer{wake: make(chan struct{}, 1), said: make(chan []byte, 64)}
 	v.prog = tea.NewProgram(
-		frame{sess: s, v: v, width: width, height: height, embedded: embedded},
+		frame{sess: s, v: v, width: width, height: height, embedded: embedded, watching: watching},
 		tea.WithContext(ctx),
 		tea.WithInput(in),
 		tea.WithOutput(out),

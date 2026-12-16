@@ -644,6 +644,18 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	}
 	defer attached.Close()
 
+	// "-" serves no shell as an origin, and the run's agent shell stands in:
+	// this machine's shell, as a run given nothing would expose, for the MCP
+	// terminal tools to type into and a person to watch at GET ControlPath.
+	var agentShell *url.URL
+	if slices.ContainsFunc(b.words(), func(w string) bool { return strings.TrimSpace(w) == "-" }) {
+		if shell := b.shell(log); shell != nil && shell.Len() > 0 {
+			if agentShell, err = attached.ServeAgentShell(shell.At(0)); err != nil {
+				return err
+			}
+		}
+	}
+
 	log.Info("tunneld starting", "version", Version(), "origins", origins.Len())
 
 	// The banner goes out before the tunnel is asked for a URL, not after it
@@ -728,6 +740,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// leave it serving with no tunnel to end it.
 	local, err := b.router.Route(ctx,
 		router.WithOrigins(origins),
+		router.WithAgentShell(agentShell),
 		router.WithRequestLog(stderr, requested),
 		// The run's cached token on the control path: the cache keeps the
 		// origins it was loaded under, above, and saved under once the
@@ -1034,6 +1047,16 @@ func (b *BuilderImpl) settle() *origins.OriginsImpl {
 	// it just means the warnings below go nowhere.
 	log, _ := b.logger()
 
+	settled := b.words()
+	if len(settled) == 0 {
+		return b.auto()
+	}
+	return origins.Parse(log, settled)
+}
+
+// words is the origins as given, before any is read: the arguments, else
+// TUNNELD_ORIGINS, else the seed.
+func (b *BuilderImpl) words() []string {
 	settled := b.origins
 	if env := b.environment(); env.IsSet(originsKey) {
 		settled = splitList(env.GetString(originsKey))
@@ -1041,11 +1064,7 @@ func (b *BuilderImpl) settle() *origins.OriginsImpl {
 	if args, _ := b.argv(); len(args) > 0 {
 		settled = args
 	}
-
-	if len(settled) == 0 {
-		return b.auto()
-	}
-	return origins.Parse(log, settled)
+	return settled
 }
 
 // auto is what a run exposes when no origin is given anywhere (no
@@ -1093,14 +1112,14 @@ func (b *BuilderImpl) shell(log v1.Logger) *origins.OriginsImpl {
 	if sh := os.Getenv("SHELL"); sh == "" {
 		log.Debug("$SHELL is not set; looking for another shell")
 	} else if path, ok := origins.Resolve(sh); ok {
-		log.Info("no origin given; exposing this machine's shell", "shell", path)
+		log.Info("using this machine's shell", "shell", path)
 		return origins.Parse(log, []string{path})
 	} else {
 		log.Warn("not exposing $SHELL", "shell", sh, "reason", "it names no program that can be run; looking for another shell")
 	}
 	for _, name := range shell.Shells {
 		if path, ok := origins.Resolve(name); ok {
-			log.Info("no origin given; exposing this machine's shell", "shell", path)
+			log.Info("using this machine's shell", "shell", path)
 			return origins.Parse(log, []string{path})
 		}
 		log.Debug("no shell of that name on $PATH", "shell", name)

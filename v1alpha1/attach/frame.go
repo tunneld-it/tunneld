@@ -258,6 +258,10 @@ type frame struct {
 	// page once per terminal plus the panel's own, so an embedded frame draws
 	// none. The page says which it is on the socket's path; see index.html.
 	embedded bool
+	// watching is this viewer being read-only, from /attach/watch: nothing
+	// it types, pastes or scrolls reaches the program, and it is offered
+	// neither quit nor restart.
+	watching bool
 }
 
 // Init asks for nothing. The first render happens as soon as the program
@@ -381,14 +385,19 @@ func (f frame) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Dropped rather than forwarded, this is text that simply vanishes.
 		//
 		// It reaches the container as a paste too, so an app that asked to be
-		// told the difference still is.
-		f.sess.paste(msg.Content)
+		// told the difference still is; a watcher's reaches nothing.
+		if !f.watching {
+			f.sess.paste(msg.Content)
+		}
 		return f, nil
 
 	case tea.ClipboardMsg:
 		// A viewer's terminal answered an OSC 52 read the container made. The
-		// session decides whether it was asked for; the frame only carries it.
-		f.sess.clipboard(msg.Selection, msg.Content)
+		// session decides whether it was asked for; the frame only carries it,
+		// and a watcher's is no answer.
+		if !f.watching {
+			f.sess.clipboard(msg.Selection, msg.Content)
+		}
 		return f, nil
 
 	case tea.KeyPressMsg:
@@ -426,6 +435,14 @@ func (f frame) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if f.command {
 			return f.commanded(tea.Key(msg))
+		}
+		// A watcher's keys are its own: ^K opens the frame's commands, and
+		// nothing else reaches the program.
+		if f.watching {
+			if k := tea.Key(msg); k.Code == 'k' && k.Mod == tea.ModCtrl {
+				f.command, f.menu = true, nil
+			}
+			return f, nil
 		}
 		// Typing is being present. The first keystroke for the program
 		// returns a viewer who scrolled back, or paused, to the live screen,
@@ -513,6 +530,8 @@ func (f frame) wheeled(m tea.MouseWheelMsg) frame {
 	}
 
 	switch {
+	case f.watching && (f.sess.mouseWanted() || f.sess.altScreen()):
+		return f // a watcher's wheel moves nothing that is the program's
 	case f.sess.mouseWanted():
 		// In the program's coordinates: the frame's border is not its
 		// screen, and a window shrunk under the box has less of the screen
@@ -766,13 +785,13 @@ var commands = []action{
 var quitting = []action{
 	// The whole run: the command ends and everything it started comes down
 	// with it, once the program has returned the terminal; see exiting.
-	{key: 'q', label: "quit", when: always, run: func(f frame) (frame, tea.Cmd) {
+	{key: 'q', label: "quit", when: func(f frame) bool { return !f.watching }, run: func(f frame) (frame, tea.Cmd) {
 		f.exiting = true
 		return f, tea.Quit
 	}},
 	// Only where the program can be started over; a container cannot. Off
 	// this goroutine: ending a program takes as long as it takes to leave.
-	{key: 'r', label: "restart", when: func(f frame) bool { return f.sess.restartable() }, run: func(f frame) (frame, tea.Cmd) {
+	{key: 'r', label: "restart", when: func(f frame) bool { return f.sess.restartable() && !f.watching }, run: func(f frame) (frame, tea.Cmd) {
 		go f.sess.restart()
 		return f, nil
 	}},

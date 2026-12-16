@@ -26,13 +26,15 @@ type Reply struct {
 	Matched   bool             `json:"matched" jsonschema:"whether until matched"`
 	TimedOut  bool             `json:"timed_out" jsonschema:"whether timeout_ms passed first; neither this nor matched means the program fell quiet, or exited"`
 	Truncated bool             `json:"truncated" jsonschema:"whether text was cut to its last 64 KiB"`
+	WatchURL  string           `json:"watch_url,omitempty" jsonschema:"where a person can watch this terminal, read-only, when it is the agent shell"`
 	Refusal   *refusals.Detail `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
 }
 
 // Screen is what terminal_screen answers: the terminal's screen as it is.
 type Screen struct {
 	attach.Screen
-	Refusal *refusals.Detail `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
+	WatchURL string           `json:"watch_url,omitempty" jsonschema:"where a person can watch this terminal, read-only, when it is the agent shell"`
+	Refusal  *refusals.Detail `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
 }
 
 // Read is what terminal_read answers.
@@ -45,6 +47,7 @@ type Read struct {
 	// how.
 	Program   *attach.Program  `json:"program,omitempty" jsonschema:"the terminal's program, absent for a container: whether it has exited and how"`
 	Truncated bool             `json:"truncated" jsonschema:"whether text was cut to its last 64 KiB"`
+	WatchURL  string           `json:"watch_url,omitempty" jsonschema:"where a person can watch this terminal, read-only, when it is the agent shell"`
 	Refusal   *refusals.Detail `json:"refusal,omitempty" jsonschema:"why the call was refused, as data, on a tool error and only then"`
 }
 

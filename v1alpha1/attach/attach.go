@@ -494,6 +494,14 @@ type Attached interface {
 	// Remove closes what Add served for origin, by its Index, ending its
 	// program or its attach; nothing for an origin it does not serve.
 	Remove(origin v1.Origin) error
+	// ServeAgentShell serves origin, a program, as the run's agent shell:
+	// served on loopback like the rest and started with them, but never one
+	// of the run's origins, never mirrored and never what ends the run. It
+	// answers where its page is served, which also answers /alive and the
+	// read-only /attach/watch. Once, before or after Start.
+	ServeAgentShell(origin v1.Origin) (*url.URL, error)
+	// AgentShell is the agent shell's session, false without one.
+	AgentShell() (Terminal, bool)
 }
 
 // attached is every attach server an Attach call started, with the place in the
@@ -504,11 +512,15 @@ type Attached interface {
 // origins are told apart by their routing parameter, so origin n's address is
 // derived from n.
 type attached struct {
-	// mu guards origins, which Add grows while the run lasts.
-	mu      sync.RWMutex
-	origins []attachedOrigin
-	exits   *exits
-	asked   *ask
+	// mu guards origins, which Add grows while the run lasts, and the
+	// agent shell ServeAgentShell served, nil without one; started is
+	// whether Start has been called, after which nothing is held.
+	mu         sync.RWMutex
+	origins    []attachedOrigin
+	agentShell *Server
+	started    bool
+	exits      *exits
+	asked      *ask
 
 	// What Add serves with: the attacher's providers and frame, the
 	// run's origins, and the run's lifetime, not a caller's.
@@ -682,6 +694,11 @@ func (b *attached) Close() error {
 			err = cerr
 		}
 	}
+	if b.agentShell != nil {
+		if cerr := b.agentShell.Close(); err == nil {
+			err = cerr
+		}
+	}
 	return err
 }
 
@@ -697,13 +714,58 @@ func (b *attached) Mirror(w io.Writer, prefixes []string) {
 	}
 }
 
-// Start runs every program a server here was holding for it.
+// Start runs every program a server here was holding for it, the agent
+// shell's included.
 func (b *attached) Start() {
-	b.mu.RLock()
-	defer b.mu.RUnlock()
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.started = true
 	for _, o := range b.origins {
 		o.srv.Start()
 	}
+	if b.agentShell != nil {
+		b.agentShell.Start()
+	}
+}
+
+// ServeAgentShell implements Attached.
+func (b *attached) ServeAgentShell(origin v1.Origin) (*url.URL, error) {
+	if b.attacher == nil {
+		return nil, errors.New("attach: this run serves no agent shell")
+	}
+	u := origin.URL()
+	provider, served := b.attacher.targets[answers(v1.Scheme(u.Scheme), v1.Provider(u.Host))]
+	if !served || u.Scheme != string(v1.ExecScheme) {
+		return nil, fmt.Errorf("attach: an agent shell is a program, not %s", u.Redacted())
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.agentShell != nil {
+		return nil, errors.New("attach: this run serves an agent shell already")
+	}
+	target, err := provider.Open(b.ctx, origin, b.log)
+	if err != nil {
+		return nil, err
+	}
+	a := b.attacher
+	server, err := serve(b.ctx, target, a.banner(), a.logs, a.sinks, b.asked, a.hold && !b.started, b.log)
+	if err != nil {
+		_ = target.Close()
+		return nil, err
+	}
+	b.agentShell = server
+	b.log.Info("serving the agent shell", "program", u.Path, "at", server.URL())
+	return server.URL(), nil
+}
+
+// AgentShell implements Attached.
+func (b *attached) AgentShell() (Terminal, bool) {
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	if b.agentShell == nil {
+		return nil, false
+	}
+	return b.agentShell.session, true
 }
 
 // Announce gives each server the public address it answers on, taken from
@@ -940,7 +1002,7 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 	// once, in its own bar, and a viewer drawing them again inside every tile
 	// repeats the same warning down the page. Both paths are the same socket in every
 	// other respect, the Origin check included.
-	attach := func(w http.ResponseWriter, r *http.Request, embedded bool) {
+	attach := func(w http.ResponseWriter, r *http.Request, embedded, watching bool) {
 		// Refuse a handshake that came from somewhere else. A websocket is exempt
 		// from the same-origin policy — new WebSocket() reaches any host the page
 		// can resolve, with no preflight in the way — and the Handshake wsstream
@@ -989,6 +1051,9 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 		if embedded {
 			ctx = context.WithValue(ctx, embeddedKey{}, true)
 		}
+		if watching {
+			ctx = context.WithValue(ctx, watchingKey{}, true)
+		}
 
 		r = r.WithContext(ctx)
 
@@ -1006,8 +1071,13 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 			idleTimeout, remotecommand.DefaultStreamCreationTimeout,
 			remotecommand.SupportedStreamingProtocols)
 	}
-	mux.HandleFunc("GET /attach", func(w http.ResponseWriter, r *http.Request) { attach(w, r, false) })
-	mux.HandleFunc("GET /attach/embedded", func(w http.ResponseWriter, r *http.Request) { attach(w, r, true) })
+	mux.HandleFunc("GET /attach", func(w http.ResponseWriter, r *http.Request) { attach(w, r, false, false) })
+	mux.HandleFunc("GET /attach/embedded", func(w http.ResponseWriter, r *http.Request) { attach(w, r, true, false) })
+	// A watcher's socket: the same terminal, read-only. What a watcher types,
+	// pastes or scrolls into the program goes nowhere, and the frame offers
+	// it neither quit nor restart.
+	mux.HandleFunc("GET /attach/watch", func(w http.ResponseWriter, r *http.Request) { attach(w, r, false, true) })
+	mux.HandleFunc("GET /attach/watch/embedded", func(w http.ResponseWriter, r *http.Request) { attach(w, r, true, true) })
 
 	s.srv = &http.Server{
 		Handler:           mux,

@@ -28,7 +28,7 @@ var Tool = tool.New(sdk.Tool{
 
 // In is what terminal_wait takes.
 type In struct {
-	URL    string `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?<id> for the origin with that id"`
+	URL    string `json:"url,omitempty" jsonschema:"the address of a terminal on this machine: https://hostname/?<id> for the origin with that id; left out, the agent shell, when the run has one"`
 	Cursor string `json:"cursor,omitempty" jsonschema:"where to read on from: a cursor a terminal tool answered; left out, from where this sign-in last stopped"`
 	output.For
 }
@@ -50,6 +50,7 @@ func run() tool.RunFunc[In, types.Reply] {
 		if err != nil {
 			return errors.ErrWait(err)
 		}
+		reply.WatchURL = c.WatchURL(in.URL)
 		c.Logged(ctx, "terminal_wait", "read", start)
 		return nil, reply, nil
 	}

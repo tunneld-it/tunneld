@@ -180,6 +180,7 @@ type env struct {
 	auth       auth.Auth
 	mcp        mcp.Mcp
 	hooks      hooks.Hooks
+	agentShell *url.URL
 	registered map[string]bool
 }
 
@@ -193,7 +194,9 @@ type routes struct {
 // a logger that discards, and the mux that answers the ControlPath with the
 // router's own endpoints:
 //
-//	GET ControlPath          200 the run's status, as JSON (see status)
+//	GET ControlPath          200 the run's status, as JSON (see status), or
+//	                         with Accept: text/html the agent shell's page
+//	                         (see WithAgentShell)
 //	DELETE ControlPath       202 the run ends, as a signal would (see WithEnd)
 //	GET ControlPath+"ping"   200 "pong": this tunnel reaches this tunneld
 //
@@ -252,6 +255,53 @@ func WithMcp(m mcp.Mcp) Option {
 			m.Handler().ServeHTTP(w, req)
 		})
 	}
+}
+
+// WithAgentShell watches the run's agent shell, served at at, from the
+// ControlPath, behind the secret like the rest of it (see authorize): GET
+// ControlPath asking for text/html is its terminal page, and its socket,
+// ControlPath+"attach" (and "attach/embedded", from a framed page), reaches
+// it read-only, at its /attach/watch; ControlPath+"alive" is its /alive.
+// Applied again, it replaces the shell rather than registering the paths
+// twice; once nil, they are a 404 and GET ControlPath is JSON alone.
+func WithAgentShell(at *url.URL) Option {
+	return func(r *RouterImpl) {
+		e := r.env
+		e.mu.Lock()
+		defer e.mu.Unlock()
+		e.agentShell = at
+		if at == nil || e.registered[ControlPath+"attach"] {
+			return
+		}
+		if e.registered == nil {
+			e.registered = map[string]bool{}
+		}
+		for name, path := range map[string]string{"attach": "/attach/watch", "attach/embedded": "/attach/watch/embedded", "alive": "/alive"} {
+			e.registered[ControlPath+name] = true
+			r.mux.HandleFunc("GET "+ControlPath+name, func(w http.ResponseWriter, req *http.Request) {
+				e.mu.Lock()
+				at := e.agentShell
+				e.mu.Unlock()
+				if at == nil {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				toAgentShell(at, path).ServeHTTP(w, req)
+			})
+		}
+	}
+}
+
+// toAgentShell is the agent shell's server at at answering path: the query
+// and the tunnel's secret dropped, the inbound Host kept, which is what its
+// socket's Origin check compares against. A socket's upgrade passes through.
+func toAgentShell(at *url.URL, path string) http.Handler {
+	return &httputil.ReverseProxy{Rewrite: func(p *httputil.ProxyRequest) {
+		p.SetURL(at)
+		p.Out.URL.Path, p.Out.URL.RawPath, p.Out.URL.RawQuery = path, "", ""
+		p.Out.Host = p.In.Host
+		p.Out.Header.Del("Authorization")
+	}}
 }
 
 // WithHooks puts h's HooksService (Hooks.Handler) at hooks.ServicePath on
@@ -578,7 +628,8 @@ func (r *RouterImpl) Route(ctx context.Context, opts ...Option) (*url.URL, error
 }
 
 // status answers the ControlPath itself, and the prefix without its slash.
-// GET and HEAD answer the run as JSON: its version, the provider it created
+// GET and HEAD asking for text/html, with an agent shell (WithAgentShell),
+// answer its terminal page. Otherwise GET and HEAD answer the run as JSON: its version, the provider it created
 // against, the machine as terminal_sessions gives it, and every origin, as
 // origin_list gives them; never an origin's arguments or URI. DELETE answers
 // 202 and then ends the run, which exits as a signal would. Behind authorize
@@ -596,8 +647,12 @@ func (r *RouterImpl) status(next http.Handler) http.Handler {
 			return
 		}
 		r.env.mu.Lock()
-		c := r.env.cache
+		c, agentShell := r.env.cache, r.env.agentShell
 		r.env.mu.Unlock()
+		if agentShell != nil && strings.Contains(req.Header.Get("Accept"), "text/html") {
+			toAgentShell(agentShell, "/").ServeHTTP(w, req)
+			return
+		}
 		machine := tool.Context{Cache: c}.Machine()
 		out := struct {
 			Version  string            `json:"version,omitempty"`
