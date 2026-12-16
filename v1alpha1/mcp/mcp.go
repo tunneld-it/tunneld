@@ -40,7 +40,7 @@ type Option = v1.Option[*McpImpl]
 type McpImpl struct {
 	origins    v1.Origins
 	attached   attach.Attached
-	agentShell attach.Terminal
+	agentShell attach.AgentShell
 	log        v1.Logger
 	cache      cache.Cache
 	ctx        context.Context
@@ -120,9 +120,9 @@ func WithAttached(attached attach.Attached) Option {
 	return func(m *McpImpl) { m.attached = attached }
 }
 
-// WithAgentShell sets the run's agent shell, the terminal the terminal tools
-// type into when given no url; nil, the run has none.
-func WithAgentShell(agentShell attach.Terminal) Option {
+// WithAgentShell sets the run's agent shell, whose terminal the terminal
+// tools type into when given no url; the zero AgentShell, the run has none.
+func WithAgentShell(agentShell attach.AgentShell) Option {
 	return func(m *McpImpl) { m.agentShell = agentShell }
 }
 

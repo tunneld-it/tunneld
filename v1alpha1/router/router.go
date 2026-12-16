@@ -44,6 +44,7 @@ import (
 
 	v1 "github.com/tunneld-it/tunneld/v1"
 	v1types "github.com/tunneld-it/tunneld/v1/types"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/hooks"
@@ -257,20 +258,21 @@ func WithMcp(m mcp.Mcp) Option {
 	}
 }
 
-// WithAgentShell watches the run's agent shell, served at at, from the
+// WithAgentShell watches the run's agent shell, served at its At, from the
 // ControlPath, behind the secret like the rest of it (see authorize): GET
 // ControlPath asking for text/html is its terminal page, and its socket,
 // ControlPath+"attach" (and "attach/embedded", from a framed page), reaches
 // it read-only, at its /attach/watch; ControlPath+"alive" is its /alive.
 // Applied again, it replaces the shell rather than registering the paths
-// twice; once nil, they are a 404 and GET ControlPath is JSON alone.
-func WithAgentShell(at *url.URL) Option {
+// twice; with none (the zero AgentShell), they are a 404 and GET ControlPath
+// is JSON alone.
+func WithAgentShell(agentShell attach.AgentShell) Option {
 	return func(r *RouterImpl) {
 		e := r.env
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.agentShell = at
-		if at == nil || e.registered[ControlPath+"attach"] {
+		e.agentShell = agentShell.At
+		if agentShell.At == nil || e.registered[ControlPath+"attach"] {
 			return
 		}
 		if e.registered == nil {

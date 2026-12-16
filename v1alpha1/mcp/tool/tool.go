@@ -34,9 +34,9 @@ import (
 type Context struct {
 	Origins  v1.Origins
 	Attached attach.Attached
-	// AgentShell is the run's agent shell, the terminal named by no url;
-	// nil without one.
-	AgentShell attach.Terminal
+	// AgentShell is the run's agent shell, whose terminal no url names; the
+	// zero AgentShell without one.
+	AgentShell attach.AgentShell
 	Cache      cache.Cache
 	Log        v1.Logger
 }
@@ -128,13 +128,13 @@ func (c Context) Terminal(ctx context.Context, tool, url string, start time.Time
 		c.Logged(ctx, tool, "refused", start)
 		return nil, refusals.NoTerminal()
 	}
-	if url == "" && c.AgentShell != nil {
+	if url == "" && c.AgentShell.Terminal != nil {
 		scope := auth.Scope(v1.ExecScheme)
 		if access, byToken := auth.AccessOf(ctx); byToken && !access.Has(scope) {
 			c.Logged(ctx, tool, "refused", start)
 			return nil, refusals.NoScope(tool, scope)
 		}
-		return c.AgentShell, nil
+		return c.AgentShell.Terminal, nil
 	}
 	origin, err := c.Origins.From(url)
 	if err != nil {
@@ -248,7 +248,7 @@ func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time
 // agent shell's page, https://<tunnel>/_tunneld, when url is none and the run
 // has one; "" for any other, or while the tunnel is not known.
 func (c Context) WatchURL(url string) string {
-	if url != "" || c.AgentShell == nil {
+	if url != "" || c.AgentShell.Terminal == nil {
 		return ""
 	}
 	tunnel := c.Machine().Tunnel

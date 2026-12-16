@@ -556,7 +556,7 @@ func TestTheAgentShellIsTheTerminalNamedByNone(t *testing.T) {
 		return out
 	}
 
-	cs := connect(t, New(WithOrigins(list), WithAttached(attached), WithAgentShell(agentShell.Terminal), WithCache(tracked)))
+	cs := connect(t, New(WithOrigins(list), WithAttached(attached), WithAgentShell(agentShell), WithCache(tracked)))
 	got := call(cs, map[string]any{"command": "echo agent-$((6 * 7))", "timeout_ms": 10000})
 	if !strings.Contains(fmt.Sprint(got["text"]), "agent-42") || got["exit_code"] != float64(0) {
 		t.Errorf("terminal_exec with no url = %v, want the agent shell's echo, exit_code 0", got)

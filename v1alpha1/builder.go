@@ -741,7 +741,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// leave it serving with no tunnel to end it.
 	local, err := b.router.Route(ctx,
 		router.WithOrigins(origins),
-		router.WithAgentShell(agentShell.At),
+		router.WithAgentShell(agentShell),
 		router.WithRequestLog(stderr, requested),
 		// The run's cached token on the control path: the cache keeps the
 		// origins it was loaded under, above, and saved under once the
@@ -760,7 +760,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 			mcp.WithContext(ctx),
 			mcp.WithOrigins(origins),
 			mcp.WithAttached(attached),
-			mcp.WithAgentShell(agentShell.Terminal),
+			mcp.WithAgentShell(agentShell),
 			mcp.WithCache(token),
 			mcp.WithLog(log),
 			mcp.WithStdio(stage.Stdio()),

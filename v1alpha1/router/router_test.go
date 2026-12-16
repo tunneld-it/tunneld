@@ -40,6 +40,7 @@ import (
 	hooksv1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/hooks"
@@ -467,7 +468,7 @@ func TestAgentShell(t *testing.T) {
 	t.Cleanup(shell.Close)
 	at, _ := url.Parse(shell.URL)
 	r := New()
-	status := controlOf(t, r, "", WithCache(cacheOf{"x\n", secret, runKey}), WithAgentShell(at))
+	status := controlOf(t, r, "", WithCache(cacheOf{"x\n", secret, runKey}), WithAgentShell(attach.AgentShell{At: at}))
 	base := strings.TrimSuffix(status, "/")
 	host, _, _ := strings.Cut(strings.TrimPrefix(base, "https://"), "/")
 	html := func(path, auth string) (*http.Response, string) {
