@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -2452,5 +2453,42 @@ func TestClickingTheAddressCopiesIt(t *testing.T) {
 	want := "\x1b]52;c;" + base64.StdEncoding.EncodeToString([]byte(addr)) + "\a"
 	if raw, ok := cmd().(tea.RawMsg); !ok || fmt.Sprint(raw.Msg) != want {
 		t.Errorf("a click on the address sent %#v, want the address in OSC 52", cmd())
+	}
+}
+
+// TestAWatcherIsReadOnly pins a watcher's frame: a key, Ctrl-C and a paste
+// reach nothing, ^K still opens the frame's commands, and ^K q offers it
+// detach alone, where a viewer that may type is offered the run's quit too.
+func TestAWatcherIsReadOnly(t *testing.T) {
+	quitMenu := func(h *harness) []rune {
+		t.Helper()
+		h.press(t, tea.Key{Code: 'k', Mod: tea.ModCtrl})
+		if !h.f.command {
+			t.Fatal("^K opened no commands")
+		}
+		h.press(t, tea.Key{Code: 'q', Text: "q"})
+		var keys []rune
+		for _, a := range h.f.offered() {
+			keys = append(keys, a.key)
+		}
+		return keys
+	}
+
+	h := newFrameHarness(t)
+	h.f.watching = true
+	h.press(t, tea.Key{Code: 'x', Text: "x"})
+	h.press(t, tea.Key{Code: 'c', Mod: tea.ModCtrl})
+	h.paste(t, "pasted")
+	select {
+	case got := <-h.typed:
+		t.Errorf("a watcher's input reached the program as %q, want nothing", got)
+	case <-time.After(200 * time.Millisecond):
+	}
+	if got := quitMenu(h); !slices.Equal(got, []rune{'d'}) {
+		t.Errorf("a watcher's ^K q offers %q, want detach alone", string(got))
+	}
+
+	if got := quitMenu(newFrameHarness(t)); !slices.Contains(got, 'q') {
+		t.Errorf("a viewer's ^K q offers %q, want quit among them", string(got))
 	}
 }

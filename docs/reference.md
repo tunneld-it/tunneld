@@ -172,7 +172,9 @@ Everything else is the origins', passed through exactly as it was sent.
 
 | Path | Auth | Answers |
 | ---- | ---- | ------- |
-| `GET /_tunneld/` | token | the run's status, `application/json`: `{version, provider, machine: {tunnel, hostname, username, pid, pwd}, origins: [{scheme, provider, ref, id, address}]}`, every origin as [`origin_list`](#agents) gives it, never its arguments or URI |
+| `GET /_tunneld/` | token | the run's status, `application/json`: `{version, provider, machine: {tunnel, hostname, username, pid, pwd}, origins: [{scheme, provider, ref, id, address}]}`, every origin as [`origin_list`](#agents) gives it, never its arguments or URI; asked with `Accept: text/html` on a run with an [agent shell](#no-arguments-at-all), its read-only terminal page instead |
+| `GET /_tunneld/attach` | token | the agent shell's terminal socket, read-only (`/_tunneld/attach/embedded` from a framed page); a `404` without one |
+| `GET /_tunneld/alive` | token | the agent shell's liveness, what its page asks once its socket has dropped; a `404` without one |
 | `DELETE /_tunneld/` | token | `202`, then the run ends as Ctrl-C ends it: the tunnel drains, and tunneld exits `0` |
 | `GET /_tunneld/ping` | none | `200 pong`: the edge, the tunnel and tunneld are all up, whatever state the origins are in |
 | `GET /_tunneld/.env` | token | the run's cache file as last saved — `TUNNELD_TOKEN` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
@@ -274,6 +276,12 @@ It offers these tools so far:
 | `share` | `tunnel:origins`, for a port only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may start a program; a token an unowned public tunnel let in is refused | shares what `tunneld 'npm run dev' :3000` would, answering `{machine, sessions}`, each session's `address` its `?<id>`. `exec` is one program and its arguments as typed in a terminal (`npm run dev --port 3000`); no shell runs it, so a line one would act on (`;`, `|`, `&&`, `2>&1`, `$VAR`, `$(…)`, a glob) is refused, and `bash -c '…'` asks for a shell. `port` is a port on this machine, a number or its text, shared as `http://localhost:<port>`. Give either or both; both share the program, then its port. With `exec` only, `workdir` is the absolute directory the program runs in and `env` names to values added to its environment; neither is in an address, an ID, the run's file or `-l`. A refusal shares nothing |
 | `shared` | as `terminal_sessions` | everything the tunnel shares, `{machine, sessions}`, each session as `terminal_sessions` gives one |
 | `unshare` | `tunnel:origins`, for a port only, as for `share` | stops sharing what `share` (or `origin_add`) shared, by `id`, or by its address: it leaves the run, a program ends, and every served origin is told its address again; the others keep theirs. Answers `{machine, sessions}`, the session unshared. What tunneld was started with is refused (`not_shared`) |
+
+**The agent shell.** On a run started with `-`, a terminal tool given no
+`url` acts on the [agent shell](#no-arguments-at-all), and answers about it
+carry `watch_url`, the address of its read-only page for a person to watch;
+a `url` still names an origin, a program it shared included, with no
+`watch_url`.
 
 **Commands, and how they exit.** The shell tunneld starts marks its commands
 (OSC 133): a prompt, a command starting, and a command ending with its
@@ -794,6 +802,20 @@ a `503` until an origin is added with `origin_add`. `TUNNELD_ORIGINS=-` and a
 `-` seed are the same. Beside other origins it adds nothing, so
 `tunneld - :3000` is `tunneld :3000`. A run with no terminal, its stdin a pipe
 as in CI or a sandbox, has none to serve, and there `-` is always nothing.
+
+**The agent shell.** `-` also starts the run's agent shell: this machine's
+shell, chosen as a run given nothing chooses one, started with the run and
+ready before anything is asked of it. It is not an origin: no `?<id>` reaches
+it, `GET /_tunneld/`'s JSON, `shared`, `origin_list` and `-l` leave it out,
+and it never ends the run. The MCP terminal tools use it when they are given
+no `url`, and their answer about it carries `watch_url`,
+`https://<tunnel>/_tunneld`, where a person can watch it, read-only:
+`GET /_tunneld` with the tunnel's secret and `Accept: text/html` is its
+terminal page, whose socket (`/_tunneld/attach`) and liveness check
+(`/_tunneld/alive`) take the same secret. A browser cannot send that header,
+so a provider that holds the secret, as tunneld.it does, decides who may
+watch and adds it. What a watcher types, pastes or scrolls reaches nothing,
+and its frame offers no quit or restart; the agent's tools type.
 
 **In a Kubernetes pod** (`KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`
 set), a bare run first looks for the pod's own apps: TCP sockets already

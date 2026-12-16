@@ -680,6 +680,9 @@ type fakeAttacher struct {
 	// mirrored is the prefixes Mirror was handed, nil when compose output
 	// was not turned on.
 	mirrored []string
+	// agentShell is the origin AgentShell was handed, nil when the run asked
+	// for no agent shell.
+	agentShell *v1.Origin
 	// onStart fires at each Start, after HTTP_ORIGIN is recorded.
 	onStart func()
 	// onAnnounce fires when it arrives, which is after the URL is live and
@@ -724,6 +727,11 @@ func (m mirrorableAttacher) Show(ctx context.Context, _ io.Reader, _ io.Writer) 
 }
 
 func (f *fakeAttacher) Close() error { f.closed = true; return nil }
+
+func (f *fakeAttacher) AgentShell(origin v1.Origin) (attach.AgentShell, error) {
+	f.agentShell = &origin
+	return attach.AgentShell{At: &url.URL{Scheme: "http", Host: "127.0.0.1:1"}}, nil
+}
 
 // Mirror is where compose output would copy the served origins' lines.
 func (f *fakeAttacher) Mirror(_ io.Writer, prefixes []string) { f.mirrored = prefixes }
@@ -3004,6 +3012,37 @@ func TestReportNamesAnEmptyRunsAddress(t *testing.T) {
 	}
 	if want := public + "\n"; h.stdout.String() != want {
 		t.Errorf("stdout = %q, want %q", h.stdout.String(), want)
+	}
+}
+
+// TestAnEmptyRunServesAnAgentShell pins what "-" adds: no origin, and this
+// machine's shell served as the run's agent shell; a run given an origin
+// serves none.
+func TestAnEmptyRunServesAnAgentShell(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on $PATH to be the shell")
+	}
+	t.Setenv("SHELL", sh)
+	for _, tc := range []struct {
+		word string
+		want bool
+	}{{"-", true}, {":3000", false}} {
+		h := newRunHarness(t, live("https://foo.tunneld.domain/"), tc.word)
+		ctx, cancel := context.WithCancel(t.Context())
+		h.cache.onSave = cancel
+		if err := h.run(t, ctx); err != nil {
+			t.Fatalf("%s: run() = %v", tc.word, err)
+		}
+		got := h.attacher.agentShell
+		switch {
+		case !tc.want && got != nil:
+			t.Errorf("%s: agent shell %v, want none", tc.word, got.URL())
+		case tc.want && (got == nil || got.Scheme != v1.ExecScheme || got.Ref == ""):
+			t.Errorf("%s: agent shell %v, want this machine's shell", tc.word, got)
+		case tc.want && h.router.origins.Len() != 0:
+			t.Errorf("%s: %d origins routed, want none", tc.word, h.router.origins.Len())
+		}
 	}
 }
 

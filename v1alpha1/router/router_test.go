@@ -40,6 +40,7 @@ import (
 	hooksv1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/hooks"
@@ -440,6 +441,84 @@ func ask(t *testing.T, method, url, auth string) (*http.Response, string) {
 		req.Header.Set("Authorization", auth)
 	}
 	return get(t, loopback, req)
+}
+
+// TestAgentShell pins watching the agent shell from the ControlPath, behind
+// the secret: GET ControlPath asking for text/html is the shell's page, and
+// attach, attach/embedded and alive reach its read-only socket and its
+// /alive; each without the secret or the query, with the inbound Host, and a
+// socket's upgrade through. Without the secret, refused; without asking for
+// HTML, the JSON; with no agent shell, the JSON and a 404.
+func TestAgentShell(t *testing.T) {
+	secret := []byte("s3cr3t")
+	shell := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Upgrade") == "websocket" {
+			conn, rw, err := http.NewResponseController(w).Hijack()
+			if err != nil {
+				t.Errorf("hijack: %v", err)
+				return
+			}
+			defer conn.Close()
+			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n" + r.URL.Path)
+			_ = rw.Flush()
+			return
+		}
+		fmt.Fprintf(w, "%s|%s|%s|%s", r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), r.Host)
+	}))
+	t.Cleanup(shell.Close)
+	at, _ := url.Parse(shell.URL)
+	r := New()
+	status := controlOf(t, r, "", WithCache(cacheOf{"x\n", secret, runKey}), WithAgentShell(attach.AgentShell{At: at}))
+	base := strings.TrimSuffix(status, "/")
+	host, _, _ := strings.Cut(strings.TrimPrefix(base, "https://"), "/")
+	html := func(path, auth string) (*http.Response, string) {
+		t.Helper()
+		req, _ := http.NewRequest("GET", path, nil)
+		req.Header.Set("Accept", "text/html,application/xhtml+xml")
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		return get(t, loopback, req)
+	}
+	for path, want := range map[string]string{
+		base:                       "/|||" + host,
+		status + "?w=1":            "/|||" + host,
+		status + "attach?w=1":      "/attach/watch|||" + host,
+		status + "attach/embedded": "/attach/watch/embedded|||" + host,
+		status + "alive":           "/alive|||" + host,
+	} {
+		if resp, body := html(path, tokenOf(secret)); resp.StatusCode != 200 || body != want {
+			t.Errorf("GET %s = %d %q, want 200 %q", path, resp.StatusCode, body, want)
+		}
+	}
+	if resp, _ := html(status, ""); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the page without the secret = %d, want 401", resp.StatusCode)
+	}
+	if resp, body := ask(t, "GET", status, tokenOf(secret)); !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") || !strings.Contains(body, `"origins"`) {
+		t.Errorf("GET %s asking for no HTML = %s %q, want the JSON", status, resp.Header.Get("Content-Type"), body)
+	}
+
+	req, _ := http.NewRequest("GET", status+"attach", nil)
+	req.Header.Set("Authorization", tokenOf(secret))
+	req.Header.Set("Connection", "Upgrade")
+	req.Header.Set("Upgrade", "websocket")
+	resp, err := loopback.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	said, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusSwitchingProtocols || string(said) != "/attach/watch" {
+		t.Errorf("a socket at %sattach = %d %q, want 101 and the shell's /attach/watch", status, resp.StatusCode, said)
+	}
+
+	none := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
+	if resp, _ := html(none, tokenOf(secret)); !strings.HasPrefix(resp.Header.Get("Content-Type"), "application/json") {
+		t.Errorf("the page with no agent shell = %s, want the JSON", resp.Header.Get("Content-Type"))
+	}
+	if resp, _ := ask(t, "GET", none+"attach", tokenOf(secret)); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("a socket with no agent shell = %d, want 404", resp.StatusCode)
+	}
 }
 
 // TestAuthorize pins what guards the ControlPath: everything under it but

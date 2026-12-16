@@ -31,7 +31,7 @@ var Tool = tool.New(sdk.Tool{
 
 // In is what terminal_exec takes.
 type In struct {
-	URL         string         `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?<id> for the origin with that id"`
+	URL         string         `json:"url,omitempty" jsonschema:"the address of a terminal on this machine: https://hostname/?<id> for the origin with that id; left out, the agent shell, when the run has one"`
 	Attachments []Attachment   `json:"attachments,omitempty" jsonschema:"files written to this machine before anything is typed, 1 MiB in all"`
 	Input       []attach.Input `json:"input,omitempty" jsonschema:"what to send, in order: each step exactly one of text or key"`
 	Command     string         `json:"command,omitempty" jsonschema:"a line typed after input, then Enter"`
@@ -81,7 +81,7 @@ func run() tool.RunFunc[In, types.Reply] {
 		}
 		if len(input) == 0 {
 			c.Logged(ctx, "terminal_exec", "wrote", start)
-			return nil, types.Reply{}, nil
+			return nil, types.Reply{WatchURL: c.WatchURL(in.URL)}, nil
 		}
 		reader := c.Caller(ctx)
 		var sent, typed string
@@ -96,7 +96,7 @@ func run() tool.RunFunc[In, types.Reply] {
 		}
 		if in.Until == "" && in.IdleMs != nil && *in.IdleMs == 0 {
 			c.Logged(ctx, "terminal_exec", "sent", start)
-			reply := types.Reply{Output: attach.Output{Cursor: sent}}
+			reply := types.Reply{Output: attach.Output{Cursor: sent}, WatchURL: c.WatchURL(in.URL)}
 			if state, ok := term.Command(typed); ok {
 				reply.Command = &state
 			}
@@ -109,6 +109,7 @@ func run() tool.RunFunc[In, types.Reply] {
 		if err != nil {
 			return errors.ErrExec(err)
 		}
+		reply.WatchURL = c.WatchURL(in.URL)
 		c.Logged(ctx, "terminal_exec", "sent", start)
 		return nil, reply, nil
 	}

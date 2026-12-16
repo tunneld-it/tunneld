@@ -331,7 +331,11 @@
   // page inside somebody else's.
   let embedded = false;
   try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
-  const path = embedded ? '/attach/embedded' : '/attach';
+  // Served as the agent shell's watch page at /_tunneld, the page asks under
+  // that path, which takes the same Authorization the page did, and tunneld
+  // answers its socket read-only there.
+  const base = location.pathname.replace(/\/$/, '') === '/_tunneld' ? '/_tunneld' : '';
+  const path = base + (embedded ? '/attach/embedded' : '/attach');
   const ws = new WebSocket(proto + '//' + location.host + path + location.search,
                            ['v4.channel.k8s.io']);
   ws.binaryType = 'arraybuffer';
@@ -401,7 +405,7 @@
 
     again.hidden = true;
     if (reason) return; // an explicit one is already the whole story
-    fetch('/alive' + location.search, { cache: 'no-store' })
+    fetch(base + '/alive' + location.search, { cache: 'no-store' })
       .then((r) => (r.ok ? r.text() : ''))
       .then((offer) => {
         // Both words are the server's, because only it knows whether the run

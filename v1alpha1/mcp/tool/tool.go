@@ -11,6 +11,7 @@ import (
 	"context"
 	"log/slog"
 	"strconv"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -33,8 +34,11 @@ import (
 type Context struct {
 	Origins  v1.Origins
 	Attached attach.Attached
-	Cache    cache.Cache
-	Log      v1.Logger
+	// AgentShell is the run's agent shell, whose terminal no url names; the
+	// zero AgentShell without one.
+	AgentShell attach.AgentShell
+	Cache      cache.Cache
+	Log        v1.Logger
 }
 
 // Tool is one MCP tool: how tools/list shows it, and how it is added to a
@@ -117,11 +121,20 @@ func (c Context) All() []v1.Origin {
 
 // Terminal is the terminal at url, or why not, logged: url names an origin
 // of the run, the run serves it with a terminal, and the caller holds the
-// scope of its scheme (tunnel:exec for a program).
+// scope of its scheme (tunnel:exec for a program). No url is the agent shell,
+// when the run has one, with a program's scope.
 func (c Context) Terminal(ctx context.Context, tool, url string, start time.Time) (attach.Terminal, error) {
 	if c.Origins == nil || c.Attached == nil {
 		c.Logged(ctx, tool, "refused", start)
 		return nil, refusals.NoTerminal()
+	}
+	if url == "" && c.AgentShell.Terminal != nil {
+		scope := auth.Scope(v1.ExecScheme)
+		if access, byToken := auth.AccessOf(ctx); byToken && !access.Has(scope) {
+			c.Logged(ctx, tool, "refused", start)
+			return nil, refusals.NoScope(tool, scope)
+		}
+		return c.AgentShell.Terminal, nil
 	}
 	origin, err := c.Origins.From(url)
 	if err != nil {
@@ -229,6 +242,20 @@ func Capped(text string) (string, bool) {
 func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time) {
 	access, _ := auth.AccessOf(ctx)
 	c.Log.InfoContext(ctx, "mcp: call", "tool", tool, "sub", access.Sub, "actor", access.Actor, "ended", ended, "took", time.Since(start).Round(time.Millisecond))
+}
+
+// WatchURL is where a person watches the terminal url names, read-only: the
+// agent shell's page, https://<tunnel>/_tunneld, when url is none and the run
+// has one; "" for any other, or while the tunnel is not known.
+func (c Context) WatchURL(url string) string {
+	if url != "" || c.AgentShell.Terminal == nil {
+		return ""
+	}
+	tunnel := c.Machine().Tunnel
+	if tunnel == "" {
+		return ""
+	}
+	return "https://" + tunnel + strings.TrimSuffix(v1.ControlPath, "/")
 }
 
 // Address is origin's public address on tunnel, named by its ?<id> as the

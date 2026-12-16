@@ -1979,3 +1979,85 @@ func dialable(list v1.Origins) []*url.URL {
 	}
 	return out
 }
+
+// TestAgentShell pins AgentShell: a program served on loopback outside the
+// run's origins, its session never a Terminal(i), served once and started by
+// Start; and a viewer at
+// /attach/watch is read-only: what it types reaches nothing, while what a
+// viewer at /attach types, and the agent's own line, reach the program.
+func TestAgentShell(t *testing.T) {
+	target := newFakeTarget("sh", true, true)
+	display := shown(t)
+	attached, err := New(WithTargets(oneTarget{target}), WithHold()).Attach(t.Context(), display, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer func() { _ = attached.Close() }()
+	shell := mustOrigins(t, "exec:///bin/sh")[0]
+	agentShell, err := attached.AgentShell(shell)
+	if err != nil || agentShell.At == nil || agentShell.Terminal == nil {
+		t.Fatalf("AgentShell = %+v, %v; want its terminal and where it is served", agentShell, err)
+	}
+	if _, err := attached.AgentShell(shell); err == nil {
+		t.Error("a second AgentShell served, want it refused")
+	}
+	if _, err := attached.AgentShell(mustOrigins(t, "http://localhost:3000")[0]); err == nil {
+		t.Error("an address served as the agent shell, want it refused")
+	}
+	term, at := agentShell.Terminal, agentShell.At
+	if _, ok := attached.Terminal(0); ok || display.Len() != 0 {
+		t.Errorf("the agent shell is origin 0 of %d, want no origin", display.Len())
+	}
+	attached.Start()
+
+	dialed := func(path string) *websocket.Conn {
+		t.Helper()
+		d := websocket.Dialer{Subprotocols: []string{"v4.channel.k8s.io"}}
+		c, resp, err := d.Dial("ws://"+at.Host+path, nil)
+		if err != nil {
+			t.Fatalf("dial %s: %v", path, err)
+		}
+		_ = resp.Body.Close()
+		t.Cleanup(func() { _ = c.Close() })
+		return c
+	}
+	session := term.(*session)
+	viewers := func(n int) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); session.count() < n; time.Sleep(5 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("%d viewers, want %d", session.count(), n)
+			}
+		}
+	}
+	reached := func(want string) {
+		t.Helper()
+		select {
+		case got := <-target.seenIn:
+			if got != want {
+				t.Errorf("the program read %q, want %q", got, want)
+			}
+		case <-time.After(5 * time.Second):
+			t.Errorf("the program never read %q", want)
+		}
+	}
+
+	watcher := dialed("/attach/watch")
+	viewers(1)
+	writeFrame(t, watcher, 0, "w")
+	select {
+	case got := <-target.seenIn:
+		t.Errorf("a watcher's key reached the program as %q, want nothing", got)
+	case <-time.After(300 * time.Millisecond):
+	}
+
+	viewer := dialed("/attach")
+	viewers(2)
+	writeFrame(t, viewer, 0, "v")
+	reached("v")
+
+	if _, err := term.Send("agent", Input{Text: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	reached("a")
+}

@@ -26,7 +26,7 @@ var Tool = tool.New(sdk.Tool{
 
 // In is what terminal_screen takes.
 type In struct {
-	URL string `json:"url" jsonschema:"the address of a terminal on this machine: https://hostname/, or https://hostname/?<id> for the origin with that id"`
+	URL string `json:"url,omitempty" jsonschema:"the address of a terminal on this machine: https://hostname/?<id> for the origin with that id; left out, the agent shell, when the run has one"`
 }
 
 // run reads the screen of the terminal url names.
@@ -38,7 +38,7 @@ func run() tool.RunFunc[In, types.Screen] {
 			return errors.ErrScreen(err)
 		}
 		c.Logged(ctx, "terminal_screen", "read", start)
-		return nil, types.Screen{Screen: term.Screen()}, nil
+		return nil, types.Screen{Screen: term.Screen(), WatchURL: c.WatchURL(in.URL)}, nil
 	}
 }
 

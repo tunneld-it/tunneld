@@ -25,6 +25,7 @@ import (
 	v1 "github.com/tunneld-it/tunneld/v1"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool/tooltest"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
@@ -512,6 +513,69 @@ func TestShellsMarkTheirCommands(t *testing.T) {
 				t.Errorf("sleep 30 after Ctrl-C = %v, want it ended, not 0", ended)
 			}
 		})
+	}
+}
+
+// TestTheAgentShellIsTheTerminalNamedByNone pins the terminal tools on a run
+// with an agent shell: no url is the agent shell, its answer carrying
+// watch_url, https://<tunnel>/_tunneld; a url still names an origin, with no
+// watch_url; and a run without one answers no watch_url either.
+func TestTheAgentShellIsTheTerminalNamedByNone(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("no shell to serve")
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on $PATH")
+	}
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("ENV", "")
+	tracked := cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}))
+	list := origins.New()
+	attached, err := attach.New(attach.WithTargets(shell.New())).Attach(t.Context(), list, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer func() { _ = attached.Close() }()
+	agentShell, err := attached.AgentShell(tooltest.Origins(t, "exec://"+sh).At(0))
+	if err != nil {
+		t.Fatalf("AgentShell: %v", err)
+	}
+	call := func(cs *sdk.ClientSession, args map[string]any) map[string]any {
+		t.Helper()
+		res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "terminal_exec", Arguments: args})
+		if err != nil {
+			t.Fatalf("terminal_exec: %v", err)
+		}
+		raw, _ := json.Marshal(res.StructuredContent)
+		var out map[string]any
+		_ = json.Unmarshal(raw, &out)
+		if res.IsError {
+			out = map[string]any{"error": res.Content[0].(*sdk.TextContent).Text}
+		}
+		return out
+	}
+
+	cs := connect(t, New(WithOrigins(list), WithAttached(attached), WithAgentShell(agentShell), WithCache(tracked)))
+	got := call(cs, map[string]any{"command": "echo agent-$((6 * 7))", "timeout_ms": 10000})
+	if !strings.Contains(fmt.Sprint(got["text"]), "agent-42") || got["exit_code"] != float64(0) {
+		t.Errorf("terminal_exec with no url = %v, want the agent shell's echo, exit_code 0", got)
+	}
+	if got["watch_url"] != "https://0tabc.tunneld.domain/_tunneld" {
+		t.Errorf("watch_url = %v, want https://0tabc.tunneld.domain/_tunneld", got["watch_url"])
+	}
+	if got := call(cs, map[string]any{"url": "https://0tabc.tunneld.domain/", "command": "true"}); got["watch_url"] != nil {
+		t.Errorf("terminal_exec naming a url = %v, want no watch_url", got)
+	}
+
+	plain, err := attach.New(attach.WithTargets(shell.New())).Attach(t.Context(), tooltest.Origins(t, "exec://"+sh), slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Attach: %v", err)
+	}
+	defer func() { _ = plain.Close() }()
+	cs = connect(t, New(WithOrigins(tooltest.Origins(t, "exec://"+sh)), WithAttached(plain), WithCache(tracked)))
+	if got := call(cs, map[string]any{"command": "true", "timeout_ms": 10000}); got["watch_url"] != nil {
+		t.Errorf("terminal_exec on a run with no agent shell = %v, want no watch_url", got)
 	}
 }
 
