@@ -42,6 +42,9 @@ go.work.sum
 # Built by `make binary`.
 /tunneld
 
+# nix build's link to what it built.
+/result
+
 # Subagent-driven development scratch: ledgers, briefs, review packages.
 # Regenerated per plan; the git history is the durable record.
 .superpowers/

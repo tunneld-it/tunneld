@@ -172,6 +172,17 @@ npm run dev -- -d :3000   # the launcher against dist/'s binary for the host, bu
 the launcher on it, so trying a launcher change is one line rather than a
 publish.
 
+With [Nix](https://nixos.org), [`flake.nix`](./flake.nix) has the rest:
+
+```sh
+nix develop          # Go, make, Node and jq
+nix run . -- version # build and run tunneld; it reports version nix
+nix flake check      # the build, root package's tests and gofmt
+```
+
+`vendorHash` in `flake.nix` pins `go.sum`'s modules: a change to `go.sum`
+needs it updated, to the hash `nix build` reports when it no longer matches.
+
 The container tests under [`v1alpha1/attach/`](./v1alpha1/attach) skip
 themselves unless a Docker daemon answers *and* the `alpine` image is already
 local, so `make test` goes green on a machine that has neither — and a skipped
