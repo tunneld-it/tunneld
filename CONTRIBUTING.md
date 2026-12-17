@@ -176,7 +176,7 @@ With [Nix](https://nixos.org), [`flake.nix`](./flake.nix) has the rest:
 
 ```sh
 nix develop          # Go, make, Node and jq
-nix run . -- version # build and run tunneld; it reports version nix
+nix run . -- version # build and run tunneld; it reports nix-<commit>
 nix flake check      # the build, root package's tests and gofmt
 ```
 
