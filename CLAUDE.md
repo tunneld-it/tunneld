@@ -94,7 +94,7 @@ REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
   - Check: `gh api repos/$REPO/branches/main/protection >/dev/null 2>&1 && echo protected || echo UNPROTECTED`
   - Fix (require every `ci.yml` gating check, block force-push). The required
     contexts are the matrix cells `build-test (<os>, <go>)`, not bare `build-test`, plus the
-    standalone `race` lane — list the live names first, then require them:
+    standalone `race` and `nix` lanes — list the live names first, then require them:
     ```sh
     # discover the real check names from the latest commit on main
     gh api repos/$REPO/commits/main/check-runs --jq '.check_runs[].name'
@@ -104,7 +104,7 @@ REPO=$(gh repo view --json nameWithOwner -q .nameWithOwner)
        "build-test (ubuntu-24.04, stable)","build-test (windows-2025, stable)",
        "build-test (ubuntu-24.04-arm, stable)","build-test (windows-11-arm, stable)",
        "build-test (macos-26-intel, stable)",
-       "race","ttyshim (amd64)","ttyshim (arm64)"]},
+       "race","nix","ttyshim (amd64)","ttyshim (arm64)"]},
      "enforce_admins":true,"required_pull_request_reviews":null,"restrictions":null,
      "allow_force_pushes":false,"allow_deletions":false}
     JSON
