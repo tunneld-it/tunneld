@@ -1,8 +1,8 @@
 name: Check
 
 # tunneld's checks in flake.nix's dev shell, for another repository's tree that has tunneld in it, as tunneld-it/dev
-# has it in tunneld/: nix flake check (the build, the root package's tests, gofmt) and make check (fmt-check, vet, the
-# windows build, test and e2e). ci.yml is this repository's own CI, with its matrix and release; this is the part of it
+# has it in tunneld/: nix flake check (the build, the root package's tests, gofmt) and make check's targets (fmt-check,
+# vet, the windows build, test), with e2e -short. ci.yml is this repository's own CI, with its matrix and release; this is the part of it
 # others call.
 on:
   workflow_call:
@@ -24,11 +24,13 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # By its full name: a caller's ./ is its own checkout.
-      - uses: tunneld-it/tunneld/.github/actions/nix@main
-        with:
-          working-directory: ${{ inputs.working-directory }}
+      # Its own steps, by SHA, not .github/actions/nix@<ref>: a caller pinning this file to a commit gets that commit's
+      # every step.
+      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
       - run: nix flake check
 
-      - run: make check
+      - run: nix develop -c make fmt-check vet windows test
+
+      # e2e as make e2e runs it, -short: no live row, so no caller's run makes a tunnel on tunneld.to.
+      - run: nix develop -c go test -short -count=1 -v ./e2e

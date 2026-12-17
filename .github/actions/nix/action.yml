@@ -1,7 +1,9 @@
 name: nix
 description: >-
   Installs Nix and puts a flake's dev shell in every later step: its PATH, and the variables it exports, as
-  `nix develop` would. Its shellHook doesn't run.
+  `nix develop` would, less SOURCE_DATE_EPOCH and NIX_ENFORCE_PURITY, which would stamp a later build's files 1980 and
+  refuse its paths outside the store. stdenv's compiler variables (CC, NIX_CFLAGS_COMPILE, NIX_LDFLAGS) stay, as in
+  `nix develop`. Its shellHook doesn't run.
 
 inputs:
   installable:
@@ -17,7 +19,8 @@ runs:
     - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
 
     # The shell's variables, less the ones that describe its own build or this machine (HOME, the temporary
-    # directories, the terminal) and the derivation's lowercase attributes. Its PATH's directories go first, in order.
+    # directories, the terminal), the two that would change what a later build makes, and the derivation's lowercase
+    # attributes. Its PATH's directories go first, in order.
     - name: Export the dev shell
       shell: bash
       working-directory: ${{ inputs.working-directory }}
@@ -32,7 +35,8 @@ runs:
           | select(.value.type == "exported")
           | select(.key | test("^[A-Z_][A-Z0-9_]*$"))
           | select(.key | IN("PATH", "HOME", "HOST_PATH", "TMP", "TMPDIR", "TEMP", "TEMPDIR", "NIX_BUILD_TOP",
-              "NIX_LOG_FD", "PWD", "OLDPWD", "SHLVL", "SHELL", "TERM", "TZ") | not)
+              "NIX_LOG_FD", "PWD", "OLDPWD", "SHLVL", "SHELL", "TERM", "TZ", "SOURCE_DATE_EPOCH",
+              "NIX_ENFORCE_PURITY") | not)
           | "\(.key)<<\($delimiter)\n\(.value.value)\n\($delimiter)"
         ' <<<"$devShell" >> "$GITHUB_ENV"
         jq -r '.variables.PATH.value | split(":") | reverse[]' <<<"$devShell" >> "$GITHUB_PATH"

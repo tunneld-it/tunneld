@@ -16,21 +16,21 @@
     in
     {
       packages = forEachSystem (pkgs: {
-        default = pkgs.buildGoModule {
+        default = pkgs.buildGoModule (tunneldPackage: {
           pname = "tunneld";
-          version = (builtins.fromJSON (builtins.readFile ./package.json)).version;
+          # nix-<the commit it's built from>, as `tunneld version` reports it.
+          version = "nix-${self.shortRev or self.dirtyShortRev or "unknown"}";
           src = self;
           vendorHash = "sha256-Psq2eO3oLqfMkdlAeDk5P2KETJxMm3SAZkYfUqsDphU=";
           subPackages = [ "." ];
           env.CGO_ENABLED = 0;
-          # `tunneld version` names how it was built, as the Dockerfile's VERSION=docker does.
           ldflags = [
             "-s"
             "-w"
-            "-X github.com/tunneld-it/tunneld/v1alpha1.version=nix"
+            "-X github.com/tunneld-it/tunneld/v1alpha1.version=${tunneldPackage.version}"
           ];
           meta.mainProgram = "tunneld";
-        };
+        });
       });
 
       checks = forEachSystem (pkgs: {
