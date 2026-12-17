@@ -271,7 +271,7 @@ jobs:
 
   # flake.nix as nix develop and nix run use it: the build at vendorHash, the
   # root package's tests, and gofmt. A go.sum change without a new vendorHash
-  # fails here first. Its shell comes from .github/actions/nix-develop, the
+  # fails here first. Its shell comes from .github/actions/nix, the
   # action other repositories use for theirs, so this job exercises it too.
   nix:
     needs: [prepare]
@@ -279,7 +279,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: ./.github/actions/nix-develop
+      - uses: ./.github/actions/nix
 
       - run: nix flake check
 

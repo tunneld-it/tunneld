@@ -1,4 +1,4 @@
-name: nix develop
+name: nix
 description: >-
   Installs Nix and puts a flake's dev shell in every later step: its PATH, and the variables it exports, as
   `nix develop` would. Its shellHook doesn't run.
