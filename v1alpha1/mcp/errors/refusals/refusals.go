@@ -57,8 +57,7 @@ func refusal(detail Detail, usage string, errs ...error) error {
 // NotImplemented is the refusal for tool, which this tunneld offers but
 // does not do yet.
 func NotImplemented(tool string) error {
-	return refusal(Detail{Code: "not_implemented"}, "This run's origins are the ones tunneld was started with; terminal_sessions lists them",
-		fmt.Errorf("%s is not implemented yet", tool))
+	return refusal(Detail{Code: "not_implemented"}, "", fmt.Errorf("%s is not implemented yet", tool))
 }
 
 // NoTerminal is the refusal for a run with nothing a terminal tool can

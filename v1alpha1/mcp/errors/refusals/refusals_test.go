@@ -58,7 +58,7 @@ func TestSays(t *testing.T) {
 		err  error
 		says []string
 	}{
-		"NotImplemented": {NotImplemented("origin_add"), []string{"origin_add is not implemented yet", "This run's origins are the ones tunneld was started with; terminal_sessions lists them"}},
+		"NotImplemented": {NotImplemented("origin_add"), []string{"origin_add is not implemented yet"}},
 		"NoTerminal":     {NoTerminal(), []string{"This run serves no terminal: it has no program (exec) or container (attach) to type into", "A terminal is there once tunneld runs a program or attaches a container; terminal_sessions with scheme http lists the web addresses it serves, if any"}},
 		"Unlisted":       {Unlisted("https://h/?5", fmt.Errorf("names origin 5")), []string{"names origin 5", "terminal_sessions lists the terminals"}},
 		"NotATerminal":   {NotATerminal("https://0tabc.tunneld.domain/", v1.Origin{URI: *shell, Scheme: v1.HttpScheme}), []string{"https://0tabc.tunneld.domain/ is not a terminal: origin " + v1.Origin{URI: *shell, Scheme: v1.HttpScheme}.ID() + " is http", "terminal_sessions lists the terminals"}},
