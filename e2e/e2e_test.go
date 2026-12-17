@@ -831,10 +831,6 @@ func TestExamples(t *testing.T) {
 		assert []func(t *testing.T, r *runner)
 	}{
 		{"basic", "", func(t *testing.T) bool {
-			// -short is a caller's run, check.yml's: no tunnel of its own.
-			if testing.Short() {
-				return true
-			}
 			// Everywhere else it runs for whoever is developing, and on one
 			// CI cell — a push costs one tunnel rather than one per matrix
 			// cell, against a provider that owes this repo nothing.
