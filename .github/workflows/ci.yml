@@ -271,16 +271,21 @@ jobs:
 
   # flake.nix as nix develop and nix run use it: the build at vendorHash, the
   # root package's tests, and gofmt. A go.sum change without a new vendorHash
-  # fails here first.
+  # fails here first. Its shell comes from .github/actions/nix-develop, the
+  # action other repositories use for theirs, so this job exercises it too.
   nix:
     needs: [prepare]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: cachix/install-nix-action@f0447bf06aa65bf41cbcb8dc59be1676534b620c # v32.1.1
+      - uses: ./.github/actions/nix-develop
 
       - run: nix flake check
+
+      # The action put the dev shell's Go, flake.lock's, ahead of the runner's.
+      - run: |
+          case "$(command -v go)" in /nix/store/*) go version ;; *) echo "go is $(command -v go), not the dev shell's" >&2; exit 1 ;; esac
 
   # The terminal shim: a rebuild must match the committed objects, the gate
   # must catch broken builds, and real programs must see a terminal through
