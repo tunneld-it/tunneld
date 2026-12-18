@@ -27,6 +27,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool/tooltest"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 )
 
 // TestShellIsListed pins shell's listing: its annotations and a description.
@@ -239,7 +240,7 @@ func TestShell(t *testing.T) {
 		}
 	}
 	out = call(`{"command":"sleep 5; echo never","background":true,"timeout":300}`)
-	for deadline := time.Now().Add(3 * time.Second); alive(out.PID); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(3 * time.Second); !procutil.Exited(out.PID); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("shell in the background with a timeout of 300ms = %+v: still running after 3s", out)
 		}

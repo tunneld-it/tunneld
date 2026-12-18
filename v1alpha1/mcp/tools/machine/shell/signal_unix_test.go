@@ -13,6 +13,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 )
 
 // TestTerminate pins terminate: the group the subshell leads ends, what it
@@ -39,7 +41,7 @@ func TestTerminate(t *testing.T) {
 		t.Fatal(err)
 	}
 	_ = subshell.Wait()
-	for deadline := time.Now().Add(10 * time.Second); alive(started); time.Sleep(20 * time.Millisecond) {
+	for deadline := time.Now().Add(10 * time.Second); !procutil.Exited(started); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			_ = syscall.Kill(started, syscall.SIGKILL)
 			t.Fatalf("what the subshell started, %d, outlived terminate", started)

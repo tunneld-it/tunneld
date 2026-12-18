@@ -13,13 +13,13 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/util/cacheutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 )
 
 // Tool is shell.
@@ -289,7 +289,7 @@ func run() tool.RunFunc[In, Out] {
 				if err == nil && in.Background {
 					break
 				}
-				if err == nil && !alive(subshell) {
+				if err == nil && procutil.Exited(subshell) {
 					// Its status is written before it ends and moved to .code
 					// after: neither there is a subshell that never wrote it.
 					signalled = !exists(partFile) && !exists(codeFile)
@@ -421,16 +421,4 @@ func run() tool.RunFunc[In, Out] {
 		}
 		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: out.Output}}}, out, nil
 	}
-}
-
-// alive is whether the process pid is still running: false once it has
-// ended, and true for anything else, one this process may not signal
-// included.
-func alive(pid int) bool {
-	process, err := os.FindProcess(pid)
-	if err != nil {
-		return false
-	}
-	err = process.Signal(syscall.Signal(0))
-	return !errors.Is(err, os.ErrProcessDone) && !errors.Is(err, syscall.ESRCH)
 }
