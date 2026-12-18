@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"slices"
 	"strings"
 	"sync"
@@ -1981,8 +1982,9 @@ func dialable(list v1.Origins) []*url.URL {
 }
 
 // TestAgentShell pins AgentShell: a program served on loopback outside the
-// run's origins, its session never a Terminal(i), served once and started by
-// Start; and a viewer at
+// run's origins, its session never a Terminal(i), served once, the one every
+// later AgentShell answers, and started by Start; a nil one answering no
+// terminal; and a viewer at
 // /attach/watch is read-only: what it types reaches nothing, while what a
 // viewer at /attach types, and the agent's own line, reach the program.
 func TestAgentShell(t *testing.T) {
@@ -1994,17 +1996,33 @@ func TestAgentShell(t *testing.T) {
 	}
 	defer func() { _ = attached.Close() }()
 	shell := mustOrigins(t, "exec:///bin/sh")[0]
-	agentShell, err := attached.AgentShell(shell)
-	if err != nil || agentShell.At == nil || agentShell.Terminal == nil {
-		t.Fatalf("AgentShell = %+v, %v; want its terminal and where it is served", agentShell, err)
-	}
-	if _, err := attached.AgentShell(shell); err == nil {
-		t.Error("a second AgentShell served, want it refused")
-	}
 	if _, err := attached.AgentShell(mustOrigins(t, "http://localhost:3000")[0]); err == nil {
 		t.Error("an address served as the agent shell, want it refused")
 	}
-	term, at := agentShell.Terminal, agentShell.At
+	agentShell, err := attached.AgentShell(shell)
+	if err != nil {
+		t.Fatalf("AgentShell: %v", err)
+	}
+	term, err := agentShell.Terminal()
+	if err != nil {
+		t.Fatalf("Terminal: %v", err)
+	}
+	at, err := agentShell.At()
+	if err != nil {
+		t.Fatalf("At: %v", err)
+	}
+	// Served once: a second asks for the same, whatever it names.
+	again, err := attached.AgentShell(mustOrigins(t, "exec:///bin/bash")[0])
+	if err != nil {
+		t.Fatalf("a second AgentShell: %v", err)
+	}
+	if t2, _ := again.Terminal(); t2 != term {
+		t.Error("a second AgentShell answered another terminal, want the one served")
+	}
+	var none *AgentShell
+	if _, err := none.Terminal(); err == nil {
+		t.Error("a run without an agent shell answered a terminal, want an error")
+	}
 	if _, ok := attached.Terminal(0); ok || display.Len() != 0 {
 		t.Errorf("the agent shell is origin 0 of %d, want no origin", display.Len())
 	}
@@ -2060,4 +2078,46 @@ func TestAgentShell(t *testing.T) {
 		t.Fatal(err)
 	}
 	reached("a")
+}
+
+// TestAgentShellPrograms pins which program an agent shell runs, as Program
+// names it too: zsh, bash, sh, ksh or dash as named; any other, sh in its place; and with no sh on this
+// machine, no agent shell at all.
+func TestAgentShellPrograms(t *testing.T) {
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on $PATH")
+	}
+	for name, tc := range map[string]struct {
+		program, path, want string
+	}{
+		"zsh as named":    {"/bin/zsh", os.Getenv("PATH"), "/bin/zsh"},
+		"bash as named":   {"/usr/local/bin/bash", os.Getenv("PATH"), "/usr/local/bin/bash"},
+		"fish runs sh":    {"/usr/bin/fish", os.Getenv("PATH"), sh},
+		"no sh, no shell": {"/usr/bin/fish", "", ""},
+		"dash as named":   {"/bin/dash", os.Getenv("PATH"), "/bin/dash"},
+		"mksh runs sh":    {"/bin/mksh", os.Getenv("PATH"), sh},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("PATH", tc.path)
+			programs := &stubTargets{verb: v1.ExecScheme, local: true}
+			attached, err := New(WithTargets(programs)).Attach(t.Context(), shown(t), slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = attached.Close() }()
+			agentShell, err := attached.AgentShell(mustOrigins(t, "exec://"+tc.program)[0])
+			switch {
+			case tc.want == "" && err == nil:
+				t.Errorf("served %q, want no agent shell", programs.asked)
+			case tc.want != "" && (err != nil || len(programs.asked) != 1 || programs.asked[0] != tc.want):
+				t.Errorf("served %q, %v; want %s", programs.asked, err, tc.want)
+			case tc.want != "":
+				// Program names what it runs, sh when sh stands in.
+				if program, err := agentShell.Program(); err != nil || program != tc.want {
+					t.Errorf("Program() = %q, %v; want %s", program, err, tc.want)
+				}
+			}
+		})
+	}
 }

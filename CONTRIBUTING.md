@@ -962,8 +962,14 @@ git switch -c <type>/<topic>                              # 1. branch
 git push -u origin <type>/<topic>
 gh pr create --title "<type>: …" --body "…"               # 2. PR
 # CI green ⇒
-gh pr merge <pr#> --squash --delete-branch
+gh pr merge <pr#> --merge --delete-branch
 ```
+
+**Every PR merges with a merge commit**; squash and rebase merges are off.
+Branches come from the hub repo, tunneld-it/dev, by `git subtree push`, and
+share their history with its `tunneld/` subtree: a squash or a rebase rewrites
+it, and the next subtree push or pull breaks. For the same reason, a pushed
+branch is never rebased or force-pushed.
 
 **A PR may carry several fixes**, with or without issues behind them. Name the
 branch for what they share (`feat/mcp-stdio`) and give every issue it closes
@@ -985,20 +991,18 @@ PR's branch carries the next step while the first is in review:
   the unit tests on one Linux runner, a few minutes rather than the matrix,
   the builds and the signing. `ci.yml` runs only for PRs into `main`.
 - Merge bottom-up, into `main` only — never into another PR's branch. When
-  the bottom one squash-merges, its branch is deleted and GitHub retargets the
-  next onto `main`.
-- The squash rewrote the commits the next PR was built on, so rebase it off
-  them and push. That push runs `ci.yml` in full, which is what its merge
-  needs:
+  the bottom one merges, its branch is deleted and GitHub retargets the next
+  onto `main`.
+- Its commits are on `main` already, through the merge commit, so nothing is
+  rewritten. A retarget runs no CI, so merge `main` into the next branch and
+  push, which runs `ci.yml` in full, as its merge needs:
 
   ```sh
   git fetch origin
-  git rebase --onto origin/main <old-base-tip> <next-branch>
-  git push --force-with-lease
+  git switch <next-branch>
+  git merge origin/main
+  git push
   ```
-
-  `<old-base-tip>` is the last commit of the branch that merged. Locally,
-  `git rebase --update-refs` keeps a stack's branches moving together.
 - `pr.yml`'s check is not a required one: branch protection guards `main`
   alone, so there is nothing to add to its required contexts.
 

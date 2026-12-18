@@ -13,7 +13,10 @@
 package router
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -28,13 +31,17 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"math/big"
+	"mime"
 	"net"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
+	"os"
+	"path/filepath"
 	"slices"
 	"strconv"
 	"strings"
@@ -50,7 +57,9 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/hooks"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/cacheutil"
 	"github.com/tunneld-it/tunneld/v1alpha1/util/netutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/signutil"
 )
 
 // ControlPath is the prefix tunneld keeps for itself on the tunnel hostname:
@@ -181,7 +190,7 @@ type env struct {
 	auth       auth.Auth
 	mcp        mcp.Mcp
 	hooks      hooks.Hooks
-	agentShell *url.URL
+	agentShell *attach.AgentShell
 	registered map[string]bool
 }
 
@@ -200,6 +209,11 @@ type routes struct {
 //	                         (see WithAgentShell)
 //	DELETE ControlPath       202 the run ends, as a signal would (see WithEnd)
 //	GET ControlPath+"ping"   200 "pong": this tunnel reaches this tunneld
+//	GET ControlPath+"files/<folder>/<name>"
+//	                         200 a file a machine tool keeps in its cache
+//	                         folder, or a directory one names, as a tarball
+//	                         or a zip (see serveFile), to the secret or a URL
+//	                         signed for it (see signutil)
 //
 // and, once WithCache has been applied, whatever the cache's Handlers answer —
 // the default cache's being:
@@ -215,6 +229,7 @@ func New(opts ...Option) *RouterImpl {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		_, _ = io.WriteString(w, "pong")
 	})
+	mux.HandleFunc("GET "+ControlPath+"files/{folder}/{name}", serveFile)
 	return v1.Apply(&RouterImpl{
 		log: discard, mux: mux, live: &routes{}, env: &env{auth: fallback, cache: cache.None{}},
 		origin: func() string { return ProviderOrigin("") },
@@ -258,21 +273,21 @@ func WithMcp(m mcp.Mcp) Option {
 	}
 }
 
-// WithAgentShell watches the run's agent shell, served at its At, from the
-// ControlPath, behind the secret like the rest of it (see authorize): GET
+// WithAgentShell watches the run's agent shell, served where its At answers,
+// from the ControlPath, behind the secret like the rest of it (see authorize): GET
 // ControlPath asking for text/html is its terminal page, and its socket,
 // ControlPath+"attach" (and "attach/embedded", from a framed page), reaches
 // it read-only, at its /attach/watch; ControlPath+"alive" is its /alive.
 // Applied again, it replaces the shell rather than registering the paths
-// twice; with none (the zero AgentShell), they are a 404 and GET ControlPath
-// is JSON alone.
-func WithAgentShell(agentShell attach.AgentShell) Option {
+// twice; with none (nil), they are a 404 and GET ControlPath is JSON alone.
+// An agent shell that cannot be served is a 503.
+func WithAgentShell(agentShell *attach.AgentShell) Option {
 	return func(r *RouterImpl) {
 		e := r.env
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.agentShell = agentShell.At
-		if agentShell.At == nil || e.registered[ControlPath+"attach"] {
+		e.agentShell = agentShell
+		if agentShell == nil || e.registered[ControlPath+"attach"] {
 			return
 		}
 		if e.registered == nil {
@@ -282,10 +297,15 @@ func WithAgentShell(agentShell attach.AgentShell) Option {
 			e.registered[ControlPath+name] = true
 			r.mux.HandleFunc("GET "+ControlPath+name, func(w http.ResponseWriter, req *http.Request) {
 				e.mu.Lock()
-				at := e.agentShell
+				agentShell := e.agentShell
 				e.mu.Unlock()
-				if at == nil {
+				if agentShell == nil {
 					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				at, err := agentShell.At()
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusServiceUnavailable)
 					return
 				}
 				toAgentShell(at, path).ServeHTTP(w, req)
@@ -652,7 +672,12 @@ func (r *RouterImpl) status(next http.Handler) http.Handler {
 		c, agentShell := r.env.cache, r.env.agentShell
 		r.env.mu.Unlock()
 		if agentShell != nil && strings.Contains(req.Header.Get("Accept"), "text/html") {
-			toAgentShell(agentShell, "/").ServeHTTP(w, req)
+			at, err := agentShell.At()
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			toAgentShell(at, "/").ServeHTTP(w, req)
 			return
 		}
 		run := tool.Context{Cache: c}
@@ -712,6 +737,12 @@ func (r *RouterImpl) authorize(next http.Handler) http.Handler {
 		secret := c.Secret()
 		want := "token " + base64.StdEncoding.EncodeToString(secret)
 		if len(secret) > 0 && subtle.ConstantTimeCompare([]byte(req.Header.Get("Authorization")), []byte(want)) == 1 {
+			next.ServeHTTP(w, req)
+			return
+		}
+		// A file opens to a URL signed for it, until it expires.
+		if query := req.URL.Query(); strings.HasPrefix(name, "files/") && (req.Method == http.MethodGet || req.Method == http.MethodHead) &&
+			signutil.Valid(secret, req.URL.Path, query.Get("expires"), query.Get("signature"), time.Now()) {
 			next.ServeHTTP(w, req)
 			return
 		}
@@ -1345,4 +1376,206 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 		return fmt.Errorf("%s is on this machine or its network, not a public address", host)
 	}
 	return nil
+}
+
+// fileFolders are the cache folders a file is served from, the machine
+// tools' own: never the cache's root, which holds every run's token.
+var fileFolders = []string{"read", "shell", "write", "edit"}
+
+// shownTypes are the files a browser is let show, not only download: none
+// that can run script on the tunnel's hostname, so neither HTML nor SVG, and
+// text only as plain text.
+var shownTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp", "application/pdf", "text/plain"}
+
+// serveFile answers ControlPath+"files/{folder}/{name}": name in one of the
+// fileFolders of the cache, by its own name and no path, nothing a browser
+// can run. A type in shownTypes is shown in the browser unless download is
+// asked for; any other is a download. Its cache lasts no longer than the
+// signature it came with.
+func serveFile(w http.ResponseWriter, req *http.Request) {
+	folder, name := req.PathValue("folder"), req.PathValue("name")
+	cacheDir := cacheutil.Dir()
+	if !slices.Contains(fileFolders, folder) || name == "" || name != filepath.Base(name) || strings.HasPrefix(name, ".") || cacheDir == "" {
+		http.NotFound(w, req)
+		return
+	}
+	// A .tar.gz or .zip there is none of, but a .dir beside it names a
+	// directory, is that directory as a tarball or a zip as it is now.
+	for suffix, serve := range map[string]func(http.ResponseWriter, *http.Request, string){".tar.gz": serveTarball, ".zip": serveZip} {
+		archived, ok := strings.CutSuffix(name, suffix)
+		if !ok {
+			continue
+		}
+		if target, err := os.ReadFile(filepath.Join(cacheDir, folder, archived+".dir")); err == nil {
+			if _, err := os.Stat(filepath.Join(cacheDir, folder, name)); os.IsNotExist(err) {
+				serve(w, req, string(target))
+				return
+			}
+		}
+	}
+	file, err := os.Open(filepath.Join(cacheDir, folder, name))
+	if err != nil {
+		http.NotFound(w, req)
+		return
+	}
+	defer func() { _ = file.Close() }()
+	info, err := file.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		http.NotFound(w, req)
+		return
+	}
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(file, head)
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	contentType := http.DetectContentType(head[:n])
+	disposition := "attachment"
+	if base, _, _ := strings.Cut(contentType, ";"); slices.Contains(shownTypes, base) && req.URL.Query().Get("download") == "" {
+		disposition = "inline"
+	}
+	cacheControl := "private, no-store"
+	if expires, err := strconv.ParseInt(req.URL.Query().Get("expires"), 10, 64); err == nil {
+		cacheControl = "private, max-age=" + strconv.FormatInt(max(0, expires-time.Now().Unix()), 10)
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Cache-Control", cacheControl)
+	http.ServeContent(w, req, name, info.ModTime(), file)
+}
+
+// serveTarball answers with the directory at dir as a gzipped tarball, as
+// it is now, streamed as it is read: everything in it, hidden or not, modes
+// kept, each under dir's own name so it unpacks into a folder of that name;
+// a symlink as the link it is, never followed, and a socket alone left out,
+// tar having no way to hold one. A download, named after dir.
+func serveTarball(w http.ResponseWriter, req *http.Request, dir string) {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		http.NotFound(w, req)
+		return
+	}
+	cacheControl := "private, no-store"
+	if expires, err := strconv.ParseInt(req.URL.Query().Get("expires"), 10, 64); err == nil {
+		cacheControl = "private, max-age=" + strconv.FormatInt(max(0, expires-time.Now().Unix()), 10)
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(dir) + ".tar.gz"}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Cache-Control", cacheControl)
+	if req.Method == http.MethodHead {
+		return
+	}
+	compressed := gzip.NewWriter(w)
+	defer func() { _ = compressed.Close() }()
+	tarball := tar.NewWriter(compressed)
+	defer func() { _ = tarball.Close() }()
+	root := filepath.Base(dir)
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil
+		}
+		// A link's target in a tarball is written with /, as tar's are on
+		// every system, Windows' \ included.
+		link := ""
+		if info.Mode()&fs.ModeSymlink != 0 {
+			if link, err = os.Readlink(path); err != nil {
+				return nil
+			}
+			link = filepath.ToSlash(link)
+		}
+		header, err := tar.FileInfoHeader(info, link)
+		if err != nil {
+			return nil
+		}
+		header.Name = filepath.ToSlash(filepath.Join(root, rel))
+		if entry.IsDir() {
+			header.Name += "/"
+		}
+		if !info.Mode().IsRegular() {
+			return tarball.WriteHeader(header)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return nil
+		}
+		defer func() { _ = file.Close() }()
+		if err := tarball.WriteHeader(header); err != nil {
+			return err
+		}
+		_, err = io.CopyN(tarball, file, header.Size)
+		return err
+	})
+}
+
+// serveZip answers with the directory at dir zipped, as it is now, streamed
+// as it is read: its folders and regular files, hidden or not, each under
+// dir's own name; a symlink, a socket or a device left out, a zip having no
+// way every system reads to hold one. A download, named after dir.
+func serveZip(w http.ResponseWriter, req *http.Request, dir string) {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		http.NotFound(w, req)
+		return
+	}
+	cacheControl := "private, no-store"
+	if expires, err := strconv.ParseInt(req.URL.Query().Get("expires"), 10, 64); err == nil {
+		cacheControl = "private, max-age=" + strconv.FormatInt(max(0, expires-time.Now().Unix()), 10)
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(dir) + ".zip"}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Cache-Control", cacheControl)
+	if req.Method == http.MethodHead {
+		return
+	}
+	archive := zip.NewWriter(w)
+	defer func() { _ = archive.Close() }()
+	root := filepath.Base(dir)
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !(entry.IsDir() || info.Mode().IsRegular()) {
+			return nil
+		}
+		header, err := zip.FileInfoHeader(info)
+		if err != nil {
+			return nil
+		}
+		header.Name = filepath.ToSlash(filepath.Join(root, rel))
+		if entry.IsDir() {
+			header.Name += "/"
+			_, err = archive.CreateHeader(header)
+			return err
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return nil
+		}
+		defer func() { _ = file.Close() }()
+		header.Method = zip.Deflate
+		written, err := archive.CreateHeader(header)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(written, file)
+		return err
+	})
 }

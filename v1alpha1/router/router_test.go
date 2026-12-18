@@ -8,7 +8,10 @@ package router
 // plain HTTP to its listener — no tunnel, no edge.
 
 import (
+	"archive/tar"
+	"archive/zip"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -17,6 +20,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -37,6 +41,7 @@ import (
 	"github.com/cloudflare/cloudflared/tunnelrpc"
 	"github.com/cloudflare/cloudflared/tunnelrpc/pogs"
 	"github.com/google/uuid"
+	gorillaws "github.com/gorilla/websocket"
 	hooksv1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunneld-it/tunneld/v1"
@@ -47,8 +52,10 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/signutil"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/websocket"
+	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 )
 
 // The contract this implements is asserted in v1alpha1, which imports this
@@ -444,33 +451,26 @@ func ask(t *testing.T, method, url, auth string) (*http.Response, string) {
 }
 
 // TestAgentShell pins watching the agent shell from the ControlPath, behind
-// the secret: GET ControlPath asking for text/html is the shell's page, and
-// attach, attach/embedded and alive reach its read-only socket and its
-// /alive; each without the secret or the query, with the inbound Host, and a
-// socket's upgrade through. Without the secret, refused; without asking for
-// HTML, the JSON; with no agent shell, the JSON and a 404.
+// the secret, the shell a real attacher serves: GET ControlPath asking for
+// text/html is its page, alive its /alive, and attach a socket that reaches
+// it read-only, so a watcher's keystroke never reaches the program. Without
+// the secret, refused; without asking for HTML, the JSON; with no agent
+// shell, the JSON and a 404.
 func TestAgentShell(t *testing.T) {
 	secret := []byte("s3cr3t")
-	shell := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Upgrade") == "websocket" {
-			conn, rw, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				t.Errorf("hijack: %v", err)
-				return
-			}
-			defer conn.Close()
-			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n" + r.URL.Path)
-			_ = rw.Flush()
-			return
-		}
-		fmt.Fprintf(w, "%s|%s|%s|%s", r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), r.Host)
-	}))
-	t.Cleanup(shell.Close)
-	at, _ := url.Parse(shell.URL)
-	r := New()
-	status := controlOf(t, r, "", WithCache(cacheOf{"x\n", secret, runKey}), WithAgentShell(attach.AgentShell{At: at}))
+	program := stillTarget{typed: make(chan string, 8)}
+	attached, err := attach.New(attach.WithTargets(stillTargets{program})).Attach(t.Context(), origins.New(), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = attached.Close() })
+	shell, err := attached.AgentShell(origins.NewOrigin(&url.URL{Scheme: "exec", Path: "/bin/sh"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attached.Start()
+	status := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}), WithAgentShell(shell))
 	base := strings.TrimSuffix(status, "/")
-	host, _, _ := strings.Cut(strings.TrimPrefix(base, "https://"), "/")
 	html := func(path, auth string) (*http.Response, string) {
 		t.Helper()
 		req, _ := http.NewRequest("GET", path, nil)
@@ -480,16 +480,13 @@ func TestAgentShell(t *testing.T) {
 		}
 		return get(t, loopback, req)
 	}
-	for path, want := range map[string]string{
-		base:                       "/|||" + host,
-		status + "?w=1":            "/|||" + host,
-		status + "attach?w=1":      "/attach/watch|||" + host,
-		status + "attach/embedded": "/attach/watch/embedded|||" + host,
-		status + "alive":           "/alive|||" + host,
-	} {
-		if resp, body := html(path, tokenOf(secret)); resp.StatusCode != 200 || body != want {
-			t.Errorf("GET %s = %d %q, want 200 %q", path, resp.StatusCode, body, want)
+	for _, path := range []string{base, status, status + "?w=1"} {
+		if resp, body := html(path, tokenOf(secret)); resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(body, "xterm") {
+			t.Errorf("GET %s = %d %s, want the agent shell's page", path, resp.StatusCode, resp.Header.Get("Content-Type"))
 		}
+	}
+	if resp, _ := ask(t, "GET", status+"alive", tokenOf(secret)); resp.StatusCode != 200 {
+		t.Errorf("GET %salive = %d, want 200", status, resp.StatusCode)
 	}
 	if resp, _ := html(status, ""); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("the page without the secret = %d, want 401", resp.StatusCode)
@@ -498,18 +495,26 @@ func TestAgentShell(t *testing.T) {
 		t.Errorf("GET %s asking for no HTML = %s %q, want the JSON", status, resp.Header.Get("Content-Type"), body)
 	}
 
-	req, _ := http.NewRequest("GET", status+"attach", nil)
-	req.Header.Set("Authorization", tokenOf(secret))
-	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Upgrade", "websocket")
-	resp, err := loopback.Do(req)
+	dialer := gorillaws.Dialer{
+		Subprotocols: []string{"v4.channel.k8s.io"},
+		NetDialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return loopbackTLS(ctx, network, addr, "http/1.1")
+		},
+	}
+	header := http.Header{"Authorization": {tokenOf(secret)}}
+	watcher, resp, err := dialer.Dial("wss"+strings.TrimPrefix(status, "https")+"attach", header)
 	if err != nil {
+		t.Fatalf("a socket at %sattach: %v", status, err)
+	}
+	_ = resp.Body.Close()
+	t.Cleanup(func() { _ = watcher.Close() })
+	if err := watcher.WriteMessage(gorillaws.BinaryMessage, []byte("\x00w")); err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	said, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusSwitchingProtocols || string(said) != "/attach/watch" {
-		t.Errorf("a socket at %sattach = %d %q, want 101 and the shell's /attach/watch", status, resp.StatusCode, said)
+	select {
+	case got := <-program.typed:
+		t.Errorf("a watcher's key reached the program as %q, want nothing", got)
+	case <-time.After(300 * time.Millisecond):
 	}
 
 	none := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
@@ -519,6 +524,38 @@ func TestAgentShell(t *testing.T) {
 	if resp, _ := ask(t, "GET", none+"attach", tokenOf(secret)); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a socket with no agent shell = %d, want 404", resp.StatusCode)
 	}
+}
+
+// stillTarget is a program that holds its terminal open and says nothing,
+// the agent shell as TestAgentShell watches it; typed is what reaches its
+// stdin.
+type stillTarget struct{ typed chan string }
+
+func (stillTarget) Name() string   { return "sh" }
+func (stillTarget) Origin() string { return "exec:///bin/sh" }
+func (stillTarget) TTY() bool      { return true }
+func (stillTarget) Stdin() bool    { return true }
+func (stillTarget) Close() error   { return nil }
+func (s stillTarget) AttachContainer(_ context.Context, _, _, _ string, in io.Reader, _, _ io.WriteCloser, _ bool, _ <-chan remotecommand.TerminalSize) error {
+	buf := make([]byte, 256)
+	for {
+		n, err := in.Read(buf)
+		if n > 0 {
+			s.typed <- string(buf[:n])
+		}
+		if err != nil {
+			return nil
+		}
+	}
+}
+
+// stillTargets answers exec:// on this machine with its one program.
+type stillTargets struct{ program stillTarget }
+
+func (stillTargets) Scheme() v1.Scheme     { return v1.ExecScheme }
+func (stillTargets) Provider() v1.Provider { return "" }
+func (s stillTargets) Open(context.Context, v1.Origin, *slog.Logger) (attach.Target, error) {
+	return s.program, nil
 }
 
 // TestAuthorize pins what guards the ControlPath: everything under it but
@@ -2405,5 +2442,187 @@ func TestProxyHoldsTheScope(t *testing.T) {
 		if tc.want == 403 && !strings.Contains(rec.Header().Get("WWW-Authenticate"), `error="insufficient_scope", scope="`+tc.body+`"`) {
 			t.Errorf("%s holding %q: WWW-Authenticate %q, want insufficient_scope for %s", tc.target, tc.scopes, rec.Header().Get("WWW-Authenticate"), tc.body)
 		}
+	}
+}
+
+// TestServeFile pins the machine tools' files: one opens to the secret or a
+// URL signed for it, until that expires, never with the signature changed;
+// only from their folders, never the cache's root; a browser is let show an
+// image, a PDF or plain text, unless download is asked for, and downloads
+// any other, HTML included.
+func TestServeFile(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	for name, content := range map[string]string{
+		"read/1.png":  "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR",
+		"read/2.html": "<html><script>alert(1)</script></html>",
+		"read/3.txt":  "plain text\n",
+		"token.env":   "TUNNELD_TOKEN='secret'\n",
+	} {
+		path := filepath.Join(cacheDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := []byte("the tunnel's secret")
+	base := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
+	signed := func(name string, expires time.Time) string {
+		path := ControlPath + "files/" + name
+		return base + "files/" + name + "?expires=" + strconv.FormatInt(expires.Unix(), 10) + "&signature=" + signutil.Signature(secret, path, expires)
+	}
+	soon := time.Now().Add(10 * time.Minute)
+	for name, tc := range map[string]struct {
+		url, auth   string
+		status      int
+		disposition string
+	}{
+		"signed image":         {signed("read/1.png", soon), "", 200, "inline; filename=1.png"},
+		"signed text":          {signed("read/3.txt", soon), "", 200, "inline; filename=3.txt"},
+		"HTML, a download":     {signed("read/2.html", soon), "", 200, "attachment; filename=2.html"},
+		"a download asked for": {signed("read/1.png", soon) + "&download=1", "", 200, "attachment; filename=1.png"},
+		"the secret":           {base + "files/read/1.png", tokenOf(secret), 200, "inline; filename=1.png"},
+		"expired":              {signed("read/1.png", time.Now().Add(-time.Second)), "", 401, ""},
+		"another file's":       {strings.Replace(signed("read/3.txt", soon), "3.txt", "1.png", 1), "", 401, ""},
+		"no signature":         {base + "files/read/1.png", "", 401, ""},
+		"not a tool's folder":  {base + "files/x/token.env", tokenOf(secret), 404, ""},
+		"the root, by dot dot": {base + "files/read/..%2Ftoken.env", tokenOf(secret), 404, ""},
+		"a hidden name":        {base + "files/read/.env", tokenOf(secret), 404, ""},
+	} {
+		resp, _ := ask(t, "GET", tc.url, tc.auth)
+		if resp.StatusCode != tc.status || resp.Header.Get("Content-Disposition") != tc.disposition {
+			t.Errorf("%s = %d %q, want %d %q", name, resp.StatusCode, resp.Header.Get("Content-Disposition"), tc.status, tc.disposition)
+		}
+		if tc.status == 200 && (resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox") {
+			t.Errorf("%s answered without nosniff and a sandbox: %v", name, resp.Header)
+		}
+	}
+}
+
+// TestServeTarball pins a directory's tarball: fetched by a URL signed for
+// the .tar.gz a .dir beside it names, the directory as it is then, under its
+// own name, everything in it, hidden files too, its modes kept, a symlink as
+// the link it is, never followed; a download named after it; none for a
+// directory no longer there.
+func TestServeTarball(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	project := filepath.Join(t.TempDir(), "project")
+	for name, content := range map[string]string{"main.go": "package main\n", ".hidden": "h\n", "sub/inner.txt": "inner\n", "run.sh": "#!/bin/sh\n"} {
+		path := filepath.Join(project, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(project, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc", filepath.Join(project, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cacheDir, "read"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"7.dir": project, "8.dir": filepath.Join(project, "gone")} {
+		if err := os.WriteFile(filepath.Join(cacheDir, "read", name), []byte(target), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := []byte("the tunnel's secret")
+	base := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
+	signed := func(name string) string {
+		expires := time.Now().Add(10 * time.Minute)
+		path := ControlPath + "files/" + name
+		return base + "files/" + name + "?expires=" + strconv.FormatInt(expires.Unix(), 10) + "&signature=" + signutil.Signature(secret, path, expires)
+	}
+	resp, body := ask(t, "GET", signed("read/7.tar.gz"), "")
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/gzip" || resp.Header.Get("Content-Disposition") != "attachment; filename=project.tar.gz" {
+		t.Fatalf("the tarball = %d %v, want a download of project.tar.gz", resp.StatusCode, resp.Header)
+	}
+	decompressed, err := gzip.NewReader(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tarball := tar.NewReader(decompressed)
+	modes, links := map[string]os.FileMode{}, map[string]string{}
+	for {
+		header, err := tarball.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		modes[header.Name] = header.FileInfo().Mode().Perm()
+		if header.Typeflag == tar.TypeSymlink {
+			links[header.Name] = header.Linkname
+		}
+	}
+	names := slices.Sorted(maps.Keys(modes))
+	if want := []string{"project/", "project/.hidden", "project/main.go", "project/outside", "project/run.sh", "project/sub/", "project/sub/inner.txt"}; !slices.Equal(names, want) {
+		t.Errorf("the tarball holds %v, want %v: under the folder's name, the symlink as a link alone", names, want)
+	}
+	if links["project/outside"] != "/etc" {
+		t.Errorf("the tarball's symlinks = %v, want project/outside a link to /etc", links)
+	}
+	// Windows has no mode bits to keep.
+	if runtime.GOOS != "windows" && modes["project/run.sh"] != 0o755 {
+		t.Errorf("run.sh's mode in the tarball = %v, want 0755", modes["project/run.sh"])
+	}
+	if resp, _ := ask(t, "GET", signed("read/8.tar.gz"), ""); resp.StatusCode != 404 {
+		t.Errorf("the tarball of a directory gone = %d, want 404", resp.StatusCode)
+	}
+}
+
+// TestServeZip pins a directory's zip, a Windows run's: fetched by a URL
+// signed for the .zip a .dir beside it names, the directory as it is then,
+// under its own name, its hidden files and folders in it; no symlink, which a
+// zip holds no way every system reads; a download named after it.
+func TestServeZip(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	project := filepath.Join(t.TempDir(), "project")
+	for name, content := range map[string]string{"main.go": "package main\n", ".hidden": "h\n", "sub/inner.txt": "inner\n"} {
+		path := filepath.Join(project, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(project, filepath.Join(project, "loop")); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cacheDir, "read"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "read", "7.dir"), []byte(project), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := []byte("the tunnel's secret")
+	base := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
+	expires := time.Now().Add(10 * time.Minute)
+	path := ControlPath + "files/read/7.zip"
+	resp, body := ask(t, "GET", base+"files/read/7.zip?expires="+strconv.FormatInt(expires.Unix(), 10)+"&signature="+signutil.Signature(secret, path, expires), "")
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/zip" || resp.Header.Get("Content-Disposition") != "attachment; filename=project.zip" {
+		t.Fatalf("the zip = %d %v, want a download of project.zip", resp.StatusCode, resp.Header)
+	}
+	archive, err := zip.NewReader(strings.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, file := range archive.File {
+		names = append(names, file.Name)
+	}
+	slices.Sort(names)
+	if want := []string{"project/", "project/.hidden", "project/main.go", "project/sub/", "project/sub/inner.txt"}; !slices.Equal(names, want) {
+		t.Errorf("the zip holds %v, want %v: under the folder's name, no symlink", names, want)
 	}
 }

@@ -10,6 +10,7 @@ package tool
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -23,6 +24,8 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/errors/refusals"
 	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/cacheutil"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/signutil"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/trace"
@@ -34,11 +37,11 @@ import (
 type Context struct {
 	Origins  v1.Origins
 	Attached attach.Attached
-	// AgentShell is the run's agent shell, whose terminal no url names; the
-	// zero AgentShell without one.
-	AgentShell attach.AgentShell
-	Cache      cache.Cache
-	Log        v1.Logger
+	// Shell is the run's agent shell, whose terminal no url names, served
+	// the first time it is asked for; nil without one.
+	Shell *attach.AgentShell
+	Cache cache.Cache
+	Log   v1.Logger
 }
 
 // Tool is one MCP tool: how tools/list shows it, and how it is added to a
@@ -127,13 +130,19 @@ func (c Context) Terminal(ctx context.Context, tool, url string, start time.Time
 		c.Logged(ctx, tool, "refused", start)
 		return nil, refusals.NoTerminal()
 	}
-	if url == "" && c.AgentShell.Terminal != nil {
+	if url == "" && c.Shell != nil {
 		scope := auth.Scope(v1.ExecScheme)
 		if access, byToken := auth.AccessOf(ctx); byToken && !access.Has(scope) {
 			c.Logged(ctx, tool, "refused", start)
 			return nil, refusals.NoScope(tool, scope)
 		}
-		return c.AgentShell.Terminal, nil
+		term, err := c.Shell.Terminal()
+		if err != nil {
+			c.Logged(ctx, tool, "refused", start)
+			c.Log.WarnContext(ctx, "the agent shell could not be served", "error", err)
+			return nil, refusals.NoTerminal()
+		}
+		return term, nil
 	}
 	origin, err := c.Origins.From(url)
 	if err != nil {
@@ -242,11 +251,32 @@ func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time
 	c.Log.InfoContext(ctx, "mcp: call", "tool", tool, "sub", access.Sub, "actor", access.Actor, "ended", ended, "took", time.Since(start).Round(time.Millisecond))
 }
 
+// fileLife is how long FileURL's URL opens its file for.
+const fileLife = 10 * time.Minute
+
+// FileURL is where the file at path, in a machine tool's cache folder, is
+// fetched from over the tunnel for the next ten minutes, by a URL signed for
+// it: <base>_tunneld/files/<folder>/<name>?expires=…&signature=…. "" while
+// the tunnel or its secret is not known, or for a file not in such a folder.
+func (c Context) FileURL(path string) string {
+	base := c.base()
+	if base == "" || c.Cache == nil || len(c.Cache.Secret()) == 0 {
+		return ""
+	}
+	rel, err := filepath.Rel(cacheutil.Dir(), path)
+	if folder, name, ok := strings.Cut(filepath.ToSlash(rel), "/"); err != nil || !ok || folder == ".." || strings.Contains(name, "/") {
+		return ""
+	}
+	controlled := v1.ControlPath + "files/" + filepath.ToSlash(rel)
+	expires := time.Now().Add(fileLife)
+	return base + strings.TrimPrefix(controlled, "/") + "?expires=" + strconv.FormatInt(expires.Unix(), 10) + "&signature=" + signutil.Signature(c.Cache.Secret(), controlled, expires)
+}
+
 // WatchURL is where a person watches the terminal url names, read-only: the
 // agent shell's page, <base>_tunneld, when url is none and the run
 // has one; "" for any other, or while the tunnel is not known.
 func (c Context) WatchURL(url string) string {
-	if url != "" || c.AgentShell.Terminal == nil {
+	if url != "" || c.Shell == nil {
 		return ""
 	}
 	base := c.base()

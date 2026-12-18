@@ -27,6 +27,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/attach/shell"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool/tooltest"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
@@ -653,5 +654,41 @@ func TestOriginToolsWithoutAToken(t *testing.T) {
 		if !strings.Contains(rec.Body.String(), tc.says) {
 			t.Errorf("%s through the HTTP handler = %d %s; want %q", name, rec.Code, rec.Body, tc.says)
 		}
+	}
+}
+
+// TestBackgroundResults pins what every tool's answer carries: each
+// background job of its caller's that has ended, as OpenCode's
+// <background-result>, once, beside the tool's own answer.
+func TestBackgroundResults(t *testing.T) {
+	dir := t.TempDir()
+	files := machine.Files{PID: filepath.Join(dir, "7.pid"), Part: filepath.Join(dir, "7.part"), Code: filepath.Join(dir, "7.code"), Output: filepath.Join(dir, "7.out")}
+	_ = os.WriteFile(files.Output, []byte("built\n"), 0o600)
+	_ = os.WriteFile(files.Code, []byte("0\n"), 0o600)
+	// The in-memory client calls with no token: its caller is the secret.
+	job := &machine.Job{ID: "7", Command: "make", Caller: "secret", Started: time.Now(), Files: files}
+	machine.Start(job, time.Time{})
+	t.Cleanup(func() { machine.Take(job) })
+	<-job.Done()
+
+	cs := connect(t, New())
+	answers := func() []string {
+		t.Helper()
+		res, err := cs.CallTool(t.Context(), &sdk.CallToolParams{Name: "cancel", Arguments: map[string]any{"ids": []string{"none"}}})
+		if err != nil || res.IsError {
+			t.Fatalf("cancel = %+v, %v", res, err)
+		}
+		var texts []string
+		for _, content := range res.Content {
+			texts = append(texts, content.(*sdk.TextContent).Text)
+		}
+		return texts
+	}
+	want := []string{"No running background work with id none.", "<background-result kind=\"shell\" id=\"7\" state=\"completed\" command=\"make\">\nbuilt\n\n</background-result>"}
+	if got := answers(); !slices.Equal(got, want) {
+		t.Errorf("first answer after the job ended = %q, want %q", got, want)
+	}
+	if got := answers(); !slices.Equal(got, want[:1]) {
+		t.Errorf("next answer = %q, want the job reported only once", got)
 	}
 }
