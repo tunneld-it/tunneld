@@ -1481,11 +1481,14 @@ func serveTarball(w http.ResponseWriter, req *http.Request, dir string) {
 		if err != nil {
 			return nil
 		}
+		// A link's target in a tarball is written with /, as tar's are on
+		// every system, Windows' \ included.
 		link := ""
 		if info.Mode()&fs.ModeSymlink != 0 {
 			if link, err = os.Readlink(path); err != nil {
 				return nil
 			}
+			link = filepath.ToSlash(link)
 		}
 		header, err := tar.FileInfoHeader(info, link)
 		if err != nil {

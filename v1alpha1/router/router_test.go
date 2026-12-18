@@ -2569,7 +2569,8 @@ func TestServeTarball(t *testing.T) {
 	if links["project/outside"] != "/etc" {
 		t.Errorf("the tarball's symlinks = %v, want project/outside a link to /etc", links)
 	}
-	if modes["project/run.sh"] != 0o755 {
+	// Windows has no mode bits to keep.
+	if runtime.GOOS != "windows" && modes["project/run.sh"] != 0o755 {
 		t.Errorf("run.sh's mode in the tarball = %v, want 0755", modes["project/run.sh"])
 	}
 	if resp, _ := ask(t, "GET", signed("read/8.tar.gz"), ""); resp.StatusCode != 404 {
