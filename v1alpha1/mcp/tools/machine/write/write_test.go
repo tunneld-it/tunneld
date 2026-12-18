@@ -4,24 +4,159 @@
 package write
 
 import (
+	"encoding/json"
 	"log/slog"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"slices"
 	"strings"
 	"testing"
 
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	attachshell "github.com/tunneld-it/tunneld/v1alpha1/attach/shell"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool/tooltest"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
-// TestWriteIsNotImplemented pins write as listed and called while it is a scaffold:
-// listed with its annotations and a description, and refusing every call as
-// a tool error saying it is not implemented yet.
-func TestWriteIsNotImplemented(t *testing.T) {
+// TestWrite pins write, run through the agent shell: a new file, its
+// directories made, written verbatim and patched whole; an existing one
+// diffed, its byte-order mark kept; content a shell cannot carry, a path it
+// cannot write, and a run without an agent shell refused; and only the
+// output file kept.
+func TestWrite(t *testing.T) {
 	listed := tooltest.Listed(t, Tool)
 	if listed.Description == "" || listed.Annotations == nil {
 		t.Errorf("listed as %+v, want its annotations and a description", listed)
 	}
-	status, body := tooltest.Call(t, Tool, tool.Context{Log: slog.New(slog.DiscardHandler)}, nil, `{"path":"f","content":"x"}`)
-	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "write is not implemented yet") {
-		t.Errorf("write = %d %s, want a tool error saying it is not implemented yet", status, body)
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	log := slog.New(slog.DiscardHandler)
+	status, body := tooltest.Call(t, Tool, tool.Context{Log: log}, nil, `{"path":"x","content":"x"}`)
+	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "has no agent shell") {
+		t.Errorf("write on a run without an agent shell = %d %s, want a tool error saying it has none", status, body)
+	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("no shell to serve")
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on $PATH")
+	}
+	attached, err := attach.New(attach.WithTargets(attachshell.New())).Attach(t.Context(), origins.New(), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = attached.Close() }()
+	agentShell, err := attached.AgentShell(origins.NewOrigin(&url.URL{Scheme: "exec", Path: sh}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := tool.Context{Shell: agentShell, Log: log}
+	type reply struct {
+		Content []struct {
+			Text string `json:"text"`
+		} `json:"content"`
+		IsError           bool `json:"isError"`
+		StructuredContent Out  `json:"structuredContent"`
+	}
+	write := func(path, content string) reply {
+		t.Helper()
+		args, _ := json.Marshal(In{Path: path, Content: content})
+		status, body := tooltest.Call(t, Tool, c, nil, string(args))
+		var answer struct {
+			Result reply `json:"result"`
+		}
+		if status != 200 || json.Unmarshal([]byte(strings.TrimSpace(body[strings.Index(body, "data: ")+len("data: "):])), &answer) != nil {
+			t.Fatalf("write %s = %d %s", path, status, body)
+		}
+		return answer.Result
+	}
+	read := func(path string) string {
+		t.Helper()
+		written, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(written)
+	}
+
+	dir := t.TempDir()
+	for name, content := range map[string]string{
+		"lines":     "a\nb\n",
+		"unended":   "no newline at the end",
+		"empty":     "",
+		"blank":     "\n\n",
+		"verbatim":  "echo $HOME `date` 'single' \"double\" \\ EOF\nEOF\n",
+		"crlf":      "one\r\ntwo\r\n",
+		"no ending": "trailing\n\nlines",
+	} {
+		path := filepath.Join(dir, "new", name, "file.txt")
+		got := write(path, content)
+		if got.IsError || got.StructuredContent.Type != "create" || got.StructuredContent.FilePath != path || got.Content[0].Text != "Created file successfully: "+path {
+			t.Errorf("write of a new file %s = %+v, want it created", name, got)
+		}
+		if written := read(path); written != content {
+			t.Errorf("new file %s holds %q, want %q", name, written, content)
+		}
+		patch := got.StructuredContent.StructuredPatch
+		if content == "" && len(patch) != 0 || content != "" && (len(patch) != 1 || patch[0].OldStart != 0 || patch[0].NewStart != 1 || patch[0].NewLines != len(patch[0].Lines) || patch[0].Lines[0] != "+"+strings.SplitN(content, "\n", 2)[0]) {
+			t.Errorf("new file %s patched %+v, want one hunk of every line added", name, patch)
+		}
+	}
+
+	path := filepath.Join(dir, "update.txt")
+	_ = os.WriteFile(path, []byte("\ufeffa\nb\nc\n"), 0o600)
+	got := write(path, "a\nB\nc\n")
+	if got.IsError || got.StructuredContent.Type != "update" || got.Content[0].Text != "Wrote file successfully: "+path {
+		t.Errorf("write of a file that was there = %+v, want it updated", got)
+	}
+	if written := read(path); written != "\ufeffa\nB\nc\n" {
+		t.Errorf("updated file holds %q, want the new content, its byte-order mark kept", written)
+	}
+	if patch := got.StructuredContent.StructuredPatch; len(patch) != 1 || patch[0].OldStart != 1 || patch[0].OldLines != 3 || patch[0].NewLines != 3 || strings.Join(patch[0].Lines, "|") != " \ufeffa|-b|+B| c" {
+		t.Errorf("updated file patched %+v, want diff -u's one hunk", patch)
+	}
+	if got := write(path, "\ufeffa\nB\nc\n"); got.IsError || got.StructuredContent.StructuredPatch == nil || len(got.StructuredContent.StructuredPatch) != 0 {
+		t.Errorf("write of what the file already holds = %+v, want an empty patch", got)
+	}
+
+	// An escape in the content is written as it is, and its patch carries
+	// it, but the diff on the screen shows it as ^[.
+	if got := write(path, "\x1b[2Jcleared\n"); got.IsError || !slices.Contains(got.StructuredContent.StructuredPatch[0].Lines, "+\ufeff\x1b[2Jcleared") || read(path) != "\ufeff\x1b[2Jcleared\n" {
+		t.Errorf("write of content holding an escape = %+v, want it written and patched as it is", got)
+	}
+	terminal, err := agentShell.Terminal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows := strings.Join(terminal.Screen().Rows, "\n"); !strings.Contains(rows, "+^[[2Jcleared") {
+		t.Errorf("the agent shell's screen = %s, want the diff showing the escape as ^[", rows)
+	}
+
+	t.Chdir(dir)
+	if got := write("relative.txt", "here\n"); got.IsError || got.StructuredContent.FilePath != filepath.Join(dir, "relative.txt") || read(filepath.Join(dir, "relative.txt")) != "here\n" {
+		t.Errorf("write of a relative path = %+v, want it written beside the working directory", got)
+	}
+
+	for name, args := range map[string][2]string{
+		"a NUL byte":        {filepath.Join(dir, "nul.txt"), "a\x00b"},
+		"a path under file": {filepath.Join(path, "under.txt"), "x"},
+	} {
+		if got := write(args[0], args[1]); !got.IsError {
+			t.Errorf("write of %s = %+v, want a tool error", name, got)
+		}
+	}
+
+	kept, _ := filepath.Glob(filepath.Join(cacheDir, "write", "*"))
+	for _, name := range kept {
+		if !strings.HasSuffix(name, ".out") {
+			t.Errorf("%s kept in the write directory, want only its .out files", name)
+		}
 	}
 }

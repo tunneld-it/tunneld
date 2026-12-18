@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	v1 "github.com/tunneld-it/tunneld/v1"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
@@ -279,7 +279,7 @@ func TestShell(t *testing.T) {
 	// next one at once.
 	cancelled, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(300*time.Millisecond, cancel)
-	_, out, err = run()(c, cancelled, &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "shell"}}, In{Command: "sleep 5"})
+	_, out, err = Run(c, cancelled, &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "shell"}}, In{Command: "sleep 5"})
 	if err != nil || out.Killed != "killed" {
 		t.Errorf("shell cancelled = %+v, %v, want it killed", out, err)
 	}
@@ -346,23 +346,37 @@ func TestShellBusy(t *testing.T) {
 		}
 	}
 	// A command longer than the terminal is wide wraps inside the box, each
-	// of whose rows is as wide as the terminal.
+	// of whose rows is as wide as the terminal, a tab it starts with
+	// included.
 	long := strings.Repeat("x", 150)
-	if status, body := call(`{"command":"echo ` + long + `"}`); status != 200 || !strings.Contains(body, `"output":"`+long+`\n"`) {
+	if status, body := call(`{"command":"\techo ` + long + `"}`); status != 200 || !strings.Contains(body, `"output":"`+long+`\n"`) {
 		t.Errorf("shell of a long command = %d %s, want it run", status, body)
+	}
+	wide := strings.Repeat("日本語", 20)
+	if status, body := call(`{"command":"echo ` + wide + `"}`); status != 200 || !strings.Contains(body, `"output":"`+wide+`\n"`) {
+		t.Errorf("shell of a command of wide characters = %d %s, want it run", status, body)
 	}
 	shown := person.Screen()
 	var boxed int
 	for _, row := range shown.Rows {
-		if strings.HasPrefix(row, "╭") || strings.HasPrefix(row, "│ x") || strings.HasPrefix(row, "│ echo x") || strings.HasPrefix(row, "╰") {
+		if strings.HasPrefix(row, "╭") || strings.HasPrefix(row, "│ x") || strings.HasPrefix(row, "│         echo x") || strings.HasPrefix(row, "│ echo 日") || strings.HasPrefix(row, "│ 日") || strings.HasPrefix(row, "╰") {
 			boxed++
-			if width := utf8.RuneCountInString(row); width != shown.Width {
+			if width := ansi.StringWidth(row); width != shown.Width {
 				t.Errorf("box row %q is %d wide, want the terminal's %d", row, width, shown.Width)
 			}
 		}
 	}
 	if boxed < 4 {
 		t.Errorf("the agent shell's screen = %s, want the long command wrapped in a box of at least 4 rows", strings.Join(shown.Rows, "\n"))
+	}
+	// A control character in a command is shown in the box, never acted on:
+	// a clear-screen sequence leaves the screen as it was.
+	if status, body := call(`{"command":": '\u001b[2J\u001b[H'"}`); status != 200 || strings.Contains(body, `"isError":true`) {
+		t.Errorf("shell of a command holding escapes = %d %s, want it run", status, body)
+	}
+	rows = strings.Join(person.Screen().Rows, "\n")
+	if !strings.Contains(rows, "│ : '^[[2J^[[H'") || !strings.Contains(rows, wide[:9]) {
+		t.Errorf("the agent shell's screen = %s, want the escapes shown as ^[ and what was there before still there", rows)
 	}
 	// One that reads its input never gets this call's line: the call is
 	// refused once its timeout passes.
@@ -386,4 +400,22 @@ func TestShellBusy(t *testing.T) {
 	}
 	waitFor("the full-screen program gone", func() bool { _, running := person.Running(); return !running && !person.Screen().AltScreen })
 
+}
+
+// TestCells pins cells: a character each as it is safe to draw, a tab to
+// the next stop of eight and a control character in cat -v's notation.
+func TestCells(t *testing.T) {
+	for line, want := range map[string]string{
+		"plain":       "plain",
+		"a\tb":        "a       b",
+		"\x1b[2J":     "^[[2J",
+		"over\rwrite": "over^Mwrite",
+		"del\x7f":     "del^?",
+		"c1\u009b":    "c1M-^[",
+		"日本":          "日本",
+	} {
+		if got := strings.Join(cells(line), ""); got != want {
+			t.Errorf("cells(%q) = %q, want %q", line, got, want)
+		}
+	}
 }
