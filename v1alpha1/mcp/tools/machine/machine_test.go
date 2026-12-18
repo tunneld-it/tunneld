@@ -21,7 +21,7 @@ import (
 func filesIn(t *testing.T) Files {
 	t.Helper()
 	dir := t.TempDir()
-	files := Files{PID: filepath.Join(dir, "1.pid"), Part: filepath.Join(dir, "1.code.part"), Code: filepath.Join(dir, "1.code"), Output: filepath.Join(dir, "1.out")}
+	files := Files{PID: filepath.Join(dir, "1.pid"), Part: filepath.Join(dir, "1.part"), Code: filepath.Join(dir, "1.code"), Output: filepath.Join(dir, "1.out")}
 	if err := os.WriteFile(files.Output, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}

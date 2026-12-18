@@ -107,6 +107,11 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	ctx, cancel := context.WithTimeout(ctx, time.Duration(callTimeout)*time.Millisecond)
 	defer cancel()
 
+	// A shell cannot carry a NUL byte: each reads one its own way.
+	if strings.ContainsRune(in.Command, 0) || strings.ContainsRune(in.Workdir, 0) {
+		c.Logged(ctx, "shell", "refused", start)
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command or its workdir has a NUL byte, which a shell cannot carry."}}}, out, nil
+	}
 	terminal, err := c.Shell.Terminal()
 	if err != nil {
 		c.Logged(ctx, "shell", "refused", start)
@@ -183,6 +188,18 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		c.Logged(ctx, "shell", "refused", start)
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 	}
+	// The script is written, then sourced: a directory another can write,
+	// or one whose parent another can, would let them swap it between the
+	// two, and run what they put there as this user. Windows has no agent
+	// shell, nor these bits.
+	if runtime.GOOS != "windows" {
+		for _, dir := range []string{cacheDir, outputDir} {
+			if info, err := os.Stat(dir); err != nil || info.Mode().Perm()&0o022 != 0 {
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "shell: " + dir + " is writable by others, so a script written there could be swapped before it runs; make it writable by its owner alone (chmod go-w)."}}}, out, nil
+			}
+		}
+	}
 	outputFile, err := os.CreateTemp(outputDir, "*.out")
 	if err != nil {
 		c.Logged(ctx, "shell", "refused", start)
@@ -191,7 +208,7 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	_ = outputFile.Close()
 	// The random part of the .out file's name is the command's shellID,
 	// and names its other files: .pid, the pid of the subshell it runs in,
-	// as sh reports its parent's; .code.part, its status, written as the
+	// as sh reports its parent's; .part, its status, written as the
 	// subshell ends; and .code, that status moved into place once tee has
 	// written the last of its output, so a .code there means the command
 	// is over and all it printed is in the .out file.
@@ -201,7 +218,7 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		Script: filepath.Join(outputDir, out.ShellID+".sh"),
 		PID:    filepath.Join(outputDir, out.ShellID+".pid"),
 		Code:   filepath.Join(outputDir, out.ShellID+".code"),
-		Part:   filepath.Join(outputDir, out.ShellID+".code.part"),
+		Part:   filepath.Join(outputDir, out.ShellID+".part"),
 		Output: out.FullOutputPath,
 	}
 

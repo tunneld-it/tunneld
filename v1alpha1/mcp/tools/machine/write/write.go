@@ -65,8 +65,9 @@ var hunk = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
 // through shell, with nothing hidden: it makes the file's directory, keeps the
 // file as it was, writes the content from a here-document, verbatim, and
 // shows what changed, diff -u for a file that was there and wc -l for a new
-// one, its patch then built from the content, the diff shown through cat -v
-// so nothing in the content is acted on by the terminal. A content with a NUL byte is
+// one, its patch then built from the content, the diff shown with each
+// control character a ? so nothing in the content is acted on by the
+// terminal. A content with a NUL byte is
 // refused, a shell having no way to carry one; a file that began with a
 // byte-order mark keeps it, as OpenCode's does.
 func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
@@ -78,6 +79,9 @@ func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	}
 	if strings.ContainsRune(in.Content, 0) {
 		return refuse("write takes text: the content has a NUL byte, which a shell cannot carry")
+	}
+	if strings.ContainsRune(in.Path, 0) {
+		return refuse("the path has a NUL byte, which a shell cannot carry")
 	}
 	path, err := filepath.Abs(in.Path)
 	if err != nil {
@@ -123,21 +127,27 @@ func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		command = append(command, "cp -- "+quote(path)+" "+quote(kept.Name())+" &&")
 	}
 	// A here-document ends with a newline: content that ends with one gives
-	// it, and content that does not is read back through $(...), which
-	// drops the one the here-document added.
-	if strings.HasSuffix(content, "\n") {
+	// it; content that does not is cut to its length in bytes by head -c,
+	// never read back through $(...), whose here-document bash can misread
+	// as code; empty content is : >, head -c 0 being refused by BSD's head.
+	switch {
+	case content == "":
+		command = append(command, ": > "+quote(path)+" &&")
+	case strings.HasSuffix(content, "\n"):
 		command = append(command, "cat > "+quote(path)+" <<'"+end+"' &&")
 		command = append(command, contentLines[:len(contentLines)-1]...)
 		command = append(command, end)
-	} else {
-		command = append(command, "printf '%s' \"$(cat <<'"+end+"'")
+	default:
+		command = append(command, "cat <<'"+end+"' | head -c "+strconv.Itoa(len(content))+" > "+quote(path)+" &&")
 		command = append(command, contentLines...)
-		command = append(command, end, ")\" > "+quote(path)+" &&")
+		command = append(command, end)
 	}
-	// The diff is kept as it is, for its patch, and shown through cat -v, so
-	// no character the content holds is acted on by the terminal.
+	// The diff is kept as it is, for its patch, and shown with each control
+	// character a ?, so none the content holds is acted on by the terminal;
+	// byte by byte, a UTF-8 character's bytes, none a control, pass as they
+	// are.
 	if existed {
-		command = append(command, "{ diff -u "+quote(kept.Name())+" "+quote(path)+" > "+quote(diffed)+"; [ $? -le 1 ]; } && cat -v "+quote(diffed))
+		command = append(command, "{ diff -u "+quote(kept.Name())+" "+quote(path)+" > "+quote(diffed)+"; [ $? -le 1 ]; } && LC_ALL=C tr '\\001-\\010\\013-\\037\\177' '?' < "+quote(diffed))
 	} else {
 		command = append(command, "wc -l "+quote(path))
 	}

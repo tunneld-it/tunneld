@@ -87,7 +87,11 @@ func TestWrite(t *testing.T) {
 	}
 
 	dir := t.TempDir()
+	// What bash can misread as code when it sits in a here-document inside
+	// $(...): it is written as it is, and runs nothing.
+	hostile := "a ) ' \" ` $(touch " + filepath.Join(dir, "ran") + ")\nx)\"; touch " + filepath.Join(dir, "ran too") + " #"
 	for name, content := range map[string]string{
+		"hostile":   hostile,
 		"lines":     "a\nb\n",
 		"unended":   "no newline at the end",
 		"empty":     "",
@@ -110,6 +114,12 @@ func TestWrite(t *testing.T) {
 		}
 	}
 
+	for _, ran := range []string{"ran", "ran too"} {
+		if _, err := os.Stat(filepath.Join(dir, ran)); !os.IsNotExist(err) {
+			t.Errorf("writing the content %q ran what it holds: %s is there", hostile, ran)
+		}
+	}
+
 	path := filepath.Join(dir, "update.txt")
 	_ = os.WriteFile(path, []byte("\ufeffa\nb\nc\n"), 0o600)
 	got := write(path, "a\nB\nc\n")
@@ -127,16 +137,16 @@ func TestWrite(t *testing.T) {
 	}
 
 	// An escape in the content is written as it is, and its patch carries
-	// it, but the diff on the screen shows it as ^[.
-	if got := write(path, "\x1b[2Jcleared\n"); got.IsError || !slices.Contains(got.StructuredContent.StructuredPatch[0].Lines, "+\ufeff\x1b[2Jcleared") || read(path) != "\ufeff\x1b[2Jcleared\n" {
+	// it, but the diff on the screen shows it as ?, and UTF-8 as it is.
+	if got := write(path, "\x1b[2Jcleared\n日本語\n"); got.IsError || !slices.Contains(got.StructuredContent.StructuredPatch[0].Lines, "+\ufeff\x1b[2Jcleared") || read(path) != "\ufeff\x1b[2Jcleared\n日本語\n" {
 		t.Errorf("write of content holding an escape = %+v, want it written and patched as it is", got)
 	}
 	terminal, err := agentShell.Terminal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows := strings.Join(terminal.Screen().Rows, "\n"); !strings.Contains(rows, "+^[[2Jcleared") {
-		t.Errorf("the agent shell's screen = %s, want the diff showing the escape as ^[", rows)
+	if rows := strings.Join(terminal.Screen().Rows, "\n"); !strings.Contains(rows, "?[2Jcleared") || !strings.Contains(rows, "+日本語") {
+		t.Errorf("the agent shell's screen = %s, want the diff showing the escape as ? and UTF-8 as it is", rows)
 	}
 
 	t.Chdir(dir)
@@ -146,6 +156,7 @@ func TestWrite(t *testing.T) {
 
 	for name, args := range map[string][2]string{
 		"a NUL byte":        {filepath.Join(dir, "nul.txt"), "a\x00b"},
+		"a NUL in its path": {filepath.Join(dir, "nul\x00.txt"), "x"},
 		"a path under file": {filepath.Join(path, "under.txt"), "x"},
 	} {
 		if got := write(args[0], args[1]); !got.IsError {

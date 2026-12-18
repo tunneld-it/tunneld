@@ -662,7 +662,7 @@ func TestOriginToolsWithoutAToken(t *testing.T) {
 // <background-result>, once, beside the tool's own answer.
 func TestBackgroundResults(t *testing.T) {
 	dir := t.TempDir()
-	files := machine.Files{PID: filepath.Join(dir, "7.pid"), Part: filepath.Join(dir, "7.code.part"), Code: filepath.Join(dir, "7.code"), Output: filepath.Join(dir, "7.out")}
+	files := machine.Files{PID: filepath.Join(dir, "7.pid"), Part: filepath.Join(dir, "7.part"), Code: filepath.Join(dir, "7.code"), Output: filepath.Join(dir, "7.out")}
 	_ = os.WriteFile(files.Output, []byte("built\n"), 0o600)
 	_ = os.WriteFile(files.Code, []byte("0\n"), 0o600)
 	// The in-memory client calls with no token: its caller is the secret.

@@ -31,7 +31,7 @@ func started(t *testing.T, caller, id, command string) (*machine.Job, *exec.Cmd,
 	}
 	t.Cleanup(func() { _ = subshell.Process.Kill(); _ = subshell.Wait() })
 	dir := t.TempDir()
-	files := machine.Files{PID: filepath.Join(dir, id+".pid"), Part: filepath.Join(dir, id+".code.part"), Code: filepath.Join(dir, id+".code"), Output: filepath.Join(dir, id+".out")}
+	files := machine.Files{PID: filepath.Join(dir, id+".pid"), Part: filepath.Join(dir, id+".part"), Code: filepath.Join(dir, id+".code"), Output: filepath.Join(dir, id+".out")}
 	if err := os.WriteFile(files.PID, []byte(strconv.Itoa(subshell.Process.Pid)+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}

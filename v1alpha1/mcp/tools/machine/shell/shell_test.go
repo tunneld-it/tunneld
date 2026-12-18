@@ -89,7 +89,7 @@ func TestShell(t *testing.T) {
 	if !strings.Contains(body, `"watch_url":"https://0tabc.tunneld.domain/_tunneld"`) || !strings.Contains(body, `"exitCode":0`) || strings.Contains(body, `"pid":0`) || !strings.Contains(body, `"pid":`) {
 		t.Errorf("shell = %s, want its watch_url, exit code 0 and pid", body)
 	}
-	for _, file := range []string{".sh", ".pid", ".code", ".code.part"} {
+	for _, file := range []string{".sh", ".pid", ".code", ".part"} {
 		if _, err := os.Stat(filepath.Join(cacheDir, "shell", shellID[1]+file)); !os.IsNotExist(err) {
 			t.Errorf("%s%s left behind once the command ended: %v", shellID[1], file, err)
 		}
@@ -97,6 +97,31 @@ func TestShell(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cacheDir, "shell", shellID[1]+".out")); err != nil {
 		t.Errorf("%s.out not kept: %v", shellID[1], err)
 	}
+
+	// A NUL byte, which a shell cannot carry, is refused, in the command or
+	// its workdir.
+	for _, args := range []string{`{"command":"echo a\u0000b"}`, `{"command":"true","workdir":"/tmp\u0000"}`} {
+		if status, body := tooltest.Call(t, Tool, c, nil, args); status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "NUL byte") {
+			t.Errorf("shell %s = %d %s, want a tool error saying it has a NUL byte", args, status, body)
+		}
+	}
+
+	// A cache directory others can write, or a shell directory in it, is
+	// refused: a script written there could be swapped before it runs.
+	for _, open := range []string{"", "shell"} {
+		shared := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(shared, "shell"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(shared, open), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(v1.CacheDirEnv, shared)
+		if status, body := tooltest.Call(t, Tool, c, nil, `{"command":"true"}`); status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "writable by others") {
+			t.Errorf("shell with %s writable by others = %d %s, want a tool error saying so", filepath.Join(shared, open), status, body)
+		}
+	}
+	t.Setenv(v1.CacheDirEnv, cacheDir)
 
 	// A workdir that is no directory is refused, saying which, a relative
 	// one by its absolute path.
