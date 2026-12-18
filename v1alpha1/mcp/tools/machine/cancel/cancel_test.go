@@ -43,7 +43,8 @@ func started(t *testing.T, caller, id, command string) (*machine.Job, *exec.Cmd,
 	t.Cleanup(func() { machine.Take(job) })
 	return job, subshell, func(code int, output string) {
 		_ = os.WriteFile(files.Output, []byte(output), 0o600)
-		_ = os.WriteFile(files.Code, []byte(strconv.Itoa(code)+"\n"), 0o600)
+		_ = os.WriteFile(files.Part, []byte(strconv.Itoa(code)+"\n"), 0o600)
+		_ = os.Rename(files.Part, files.Code)
 	}
 }
 

@@ -120,7 +120,8 @@ func TestJobs(t *testing.T) {
 		t.Errorf("Notifications while it runs = %v, want none", notifications)
 	}
 	_ = os.WriteFile(files.Output, []byte("FAIL\n"), 0o600)
-	_ = os.WriteFile(files.Code, []byte("3\n"), 0o600)
+	_ = os.WriteFile(files.Part, []byte("3\n"), 0o600)
+	_ = os.Rename(files.Part, files.Code)
 	select {
 	case <-changed:
 	case <-time.After(5 * time.Second):
