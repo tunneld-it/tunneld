@@ -26,6 +26,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool/tooltest"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 )
@@ -182,6 +183,24 @@ func TestShell(t *testing.T) {
 		t.Errorf("shell after one left open = %+v, want it run", next)
 	}
 
+	// ended is the background job shellID names once it has ended, called
+	// without a token, so its caller is the secret.
+	ended := func(shellID string) *machine.Job {
+		t.Helper()
+		held := machine.Of("secret")
+		index := slices.IndexFunc(held, func(job *machine.Job) bool { return job.ID == shellID })
+		if index < 0 {
+			t.Fatalf("no background job %s", shellID)
+		}
+		select {
+		case <-held[index].Done():
+		case <-time.After(10 * time.Second):
+			t.Fatalf("background job %s not ended after 10s", shellID)
+		}
+		machine.Take(held[index])
+		return held[index]
+	}
+
 	// Past its timeout, the command goes on in the background, and the shell
 	// takes the next one at once, not once the first has ended.
 	out := call(`{"command":"sleep 2; echo late","timeout":200}`)
@@ -191,16 +210,8 @@ func TestShell(t *testing.T) {
 	if next := call(`{"command":"echo next"}`); next.Output != "next\n" || exitCode(next) != "0" || next.WallTimeSeconds > 1.5 {
 		t.Errorf("shell after one moved to the background = %+v, want it run", next)
 	}
-	code := filepath.Join(cacheDir, "shell", out.ShellID+".code")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		got, _ := os.ReadFile(code)
-		output, _ := os.ReadFile(out.FullOutputPath)
-		if strings.TrimSpace(string(got)) == "0" && strings.Contains(string(output), "late") {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s = %q, %s = %q: want the command moved to the background to have gone on, printed late and exited 0", out.FullOutputPath, output, code, got)
-		}
+	if job := ended(out.ShellID); exitCode(Out{ExitCode: job.Result.ExitCode}) != "0" || !strings.Contains(job.Result.Output, "late") {
+		t.Errorf("job moved to the background = %+v, want it to have gone on, printed late and exited 0", job.Result)
 	}
 
 	// In the background, it answers once the command has started, the shell
@@ -213,16 +224,8 @@ func TestShell(t *testing.T) {
 	if next := call(`{"command":"echo next"}`); next.Output != "next\n" || next.WallTimeSeconds > 0.9 {
 		t.Errorf("shell after one in the background = %+v, want it run at once", next)
 	}
-	code = filepath.Join(cacheDir, "shell", out.ShellID+".code")
-	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		got, _ := os.ReadFile(code)
-		output, _ := os.ReadFile(out.FullOutputPath)
-		if strings.TrimSpace(string(got)) == "0" && string(output) == "bg\n" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("%s = %q, %s = %q: want the command in the background to have printed bg and exited 0", out.FullOutputPath, output, code, got)
-		}
+	if job := ended(out.ShellID); exitCode(Out{ExitCode: job.Result.ExitCode}) != "0" || job.Result.Output != "bg\n" {
+		t.Errorf("job in the background = %+v, want it to have printed bg and exited 0", job.Result)
 	}
 	if screen, err := agentShell.Terminal(); err != nil || slices.Contains(screen.Screen().Rows, "bg") {
 		t.Errorf("the agent shell's screen shows what the command in the background printed: %v", err)
@@ -230,13 +233,9 @@ func TestShell(t *testing.T) {
 	// One that reads its input reads nothing, and is not stopped for reading
 	// the terminal: it ends, before its answer or after.
 	out = call(`{"command":"read line; echo read","background":true}`)
-	code = filepath.Join(cacheDir, "shell", out.ShellID+".code")
-	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
-		if got, _ := os.ReadFile(code); exitCode(out) == "0" || strings.TrimSpace(string(got)) == "0" {
-			break
-		}
-		if time.Now().After(deadline) {
-			t.Fatalf("shell in the background reading its input = %+v: not ended after 5s", out)
+	if exitCode(out) != "0" {
+		if job := ended(out.ShellID); exitCode(Out{ExitCode: job.Result.ExitCode}) != "0" {
+			t.Errorf("job in the background reading its input = %+v, want it ended, exit code 0", job.Result)
 		}
 	}
 	out = call(`{"command":"sleep 5; echo never","background":true,"timeout":300}`)

@@ -3,7 +3,7 @@
 
 //go:build !windows
 
-package shell
+package machine
 
 import (
 	"os"
@@ -13,10 +13,10 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// terminate asks the command whose subshell is pid to end, SIGTERM to its
+// Terminate asks the command whose subshell is pid to end, SIGTERM to its
 // job's process group, which the subshell leads, so what it started ends
 // with it.
-func terminate(pid int) error {
+func Terminate(pid int) error {
 	process, err := os.FindProcess(pid)
 	if err != nil {
 		return err

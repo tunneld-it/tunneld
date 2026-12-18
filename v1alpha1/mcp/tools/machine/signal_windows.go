@@ -3,16 +3,16 @@
 
 //go:build windows
 
-package shell
+package machine
 
 import (
 	"os"
 	"syscall"
 )
 
-// terminate ends the command whose subshell is pid. Windows has no SIGTERM
+// Terminate ends the command whose subshell is pid. Windows has no SIGTERM
 // and no process groups of the Unix kind to signal, so it is killed.
-func terminate(pid int) error {
+func Terminate(pid int) error {
 	process, err := os.FindProcess(pid)
 	if err != nil {
 		return err
