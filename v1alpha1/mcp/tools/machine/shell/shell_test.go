@@ -152,7 +152,12 @@ func TestShell(t *testing.T) {
 		}
 		data := strings.TrimSpace(body[strings.Index(body, "data: ")+len("data: "):])
 		if status != 200 || json.Unmarshal([]byte(data), &reply) != nil || reply.Result.IsError {
-			t.Fatalf("shell %s = %d %s, want an answer", args, status, body)
+			// The agent shell's screen says what the shell made of it.
+			var screen string
+			if terminal, err := agentShell.Terminal(); err == nil {
+				screen = strings.Join(terminal.Screen().Rows, "\n")
+			}
+			t.Fatalf("shell %s = %d %s, want an answer; the agent shell's screen:\n%s", args, status, body, screen)
 		}
 		return reply.Result.StructuredContent
 	}
@@ -199,12 +204,12 @@ func TestShell(t *testing.T) {
 		}
 	}
 
-	// One left open never starts: the shell cannot read it, and it is
-	// refused as soon as the shell is back at its prompt, not once its
-	// timeout passes; the shell takes the next.
+	// One left open never starts: the shell's own parser, run with -n before
+	// anything is typed, cannot read it, and it is refused at once with its
+	// words; the shell takes the next.
 	opened := time.Now()
 	status, body = tooltest.Call(t, Tool, c, nil, `{"command":"echo \"open"}`)
-	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "never started") || time.Since(opened) > 5*time.Second {
+	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "never started: sh could not read it") || time.Since(opened) > 5*time.Second {
 		t.Errorf("shell with a quote left open = %d %s after %v, want a tool error saying it never started, at once", status, body, time.Since(opened))
 	}
 	if next := call(`{"command":"echo closed"}`); next.Output != "closed\n" {

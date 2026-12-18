@@ -530,6 +530,17 @@ func (a *AgentShell) Terminal() (Terminal, error) {
 	return server.session, nil
 }
 
+// Program is the program the agent shell runs: the shell its origin names,
+// or sh in its place.
+func (a *AgentShell) Program() (string, error) {
+	if _, err := a.served(); err != nil {
+		return "", err
+	}
+	a.attached.mu.Lock()
+	defer a.attached.mu.Unlock()
+	return a.attached.agentShellProgram, nil
+}
+
 // At is where the agent shell's server answers, served now when it is not
 // yet: its page, /alive, and the read-only /attach/watch.
 func (a *AgentShell) At() (*url.URL, error) {
@@ -562,9 +573,11 @@ type attached struct {
 	mu         sync.RWMutex
 	origins    []attachedOrigin
 	agentShell *Server
-	started    bool
-	exits      *exits
-	asked      *ask
+	// agentShellProgram is the program the agent shell runs, once served.
+	agentShellProgram string
+	started           bool
+	exits             *exits
+	asked             *ask
 
 	// What Add serves with: the attacher's providers and frame, the
 	// run's origins, and the run's lifetime, not a caller's.
@@ -816,7 +829,7 @@ func (b *attached) serveAgentShell(origin v1.Origin) (*Server, error) {
 		_ = target.Close()
 		return nil, err
 	}
-	b.agentShell = server
+	b.agentShell, b.agentShellProgram = server, u.Path
 	b.log.Info("serving the agent shell", "program", u.Path, "at", server.URL())
 	return server, nil
 }

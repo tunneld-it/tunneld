@@ -28,7 +28,7 @@ var Tool = tool.New(sdk.Tool{
 	Description: "Writes a file to the local filesystem, overwriting if one exists.\n\nMissing parent directories are created automatically.\n\nUse this tool to create new files or overwrite existing files. For partial changes, use the edit tool instead.",
 	// Replaces a file whole; writing it again changes nothing more.
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), IdempotentHint: true, OpenWorldHint: new(false)},
-}, run, tool.Attributes[In, Out]{})
+}, Run, tool.Attributes[In, Out]{})
 
 // In is what write takes.
 type In struct {
@@ -58,13 +58,14 @@ type Out struct {
 // bom is UTF-8's byte-order mark: a file that starts with it keeps it.
 const bom = "\ufeff"
 
-// run writes in.Content to in.Path as a person at the agent shell would,
+// Run writes in.Content to in.Path as a person at the agent shell would,
 // through shell: the content from a here-document, verbatim, the command
 // nothing more. tunneld makes the file's directory, keeps the file as it
-// was, and works out what changed, which the patch answers. A content or path with a NUL byte is
-// refused, a shell having no way to carry one; a file that began with a
-// byte-order mark keeps it, as OpenCode's does.
-func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+// was, and works out what changed, which the patch answers. A content or
+// path with a NUL byte is refused, a shell having no way to carry one; a
+// file that began with a byte-order mark keeps it, as OpenCode's does.
+// write's own, and what edit writes its result through.
+func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 	start := time.Now()
 	var out Out
 	refuse := func(text string) (*sdk.CallToolResult, Out, error) {
