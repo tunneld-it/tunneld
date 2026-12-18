@@ -32,6 +32,8 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -45,6 +47,7 @@ import (
 
 	v1 "github.com/tunneld-it/tunneld/v1"
 	"github.com/tunneld-it/tunneld/v1alpha1/logs"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
 // pageHTML is the terminal page. Embedded rather than fetched, so a tunnel
@@ -494,20 +497,55 @@ type Attached interface {
 	// Remove closes what Add served for origin, by its Index, ending its
 	// program or its attach; nothing for an origin it does not serve.
 	Remove(origin v1.Origin) error
-	// AgentShell serves origin, a program, as the run's agent shell: served
-	// on loopback like the rest and started with them, but never one of the
-	// run's origins, never mirrored and never what ends the run. Once,
-	// before or after Start.
-	AgentShell(origin v1.Origin) (AgentShell, error)
+	// AgentShell is the run's agent shell, origin, a program, served now
+	// when the run serves none yet, and the one served when it does.
+	AgentShell(origin v1.Origin) (*AgentShell, error)
 }
 
-// AgentShell is the run's agent shell, as Attached.AgentShell served it.
+// AgentShell is the run's agent shell: a program on loopback like the rest,
+// held for Start when served before it, but never one of the run's origins,
+// never mirrored and never what ends the run. Its terminal and where it
+// answers are the one served, serving it first when it is not yet. A nil
+// AgentShell is a run without one, and answers so.
 type AgentShell struct {
-	// Terminal is its session, what the MCP terminal tools type into.
-	Terminal Terminal
-	// At is where its server answers: its page, /alive, and the read-only
-	// /attach/watch.
-	At *url.URL
+	attached *attached
+	origin   v1.Origin
+}
+
+// agentShellPrograms are the shells an agent shell runs as they are, by their
+// file names: those whose syntax what is typed into it is written in. Any
+// other runs sh in its place, and without sh there is no agent shell.
+var agentShellPrograms = []string{"zsh", "bash", "sh", "ksh", "dash"}
+
+// errNoAgentShell is what a nil AgentShell answers.
+var errNoAgentShell = errors.New("attach: this run has no agent shell; it has one when started with -")
+
+// Terminal is the agent shell's session, what the MCP terminal tools type
+// into, served now when it is not yet.
+func (a *AgentShell) Terminal() (Terminal, error) {
+	server, err := a.served()
+	if err != nil {
+		return nil, err
+	}
+	return server.session, nil
+}
+
+// At is where the agent shell's server answers, served now when it is not
+// yet: its page, /alive, and the read-only /attach/watch.
+func (a *AgentShell) At() (*url.URL, error) {
+	server, err := a.served()
+	if err != nil {
+		return nil, err
+	}
+	return server.URL(), nil
+}
+
+// served is the agent shell's server, served on its first ask.
+func (a *AgentShell) served() (*Server, error) {
+	if a == nil || a.attached == nil {
+		return nil, errNoAgentShell
+	}
+	return a.attached.serveAgentShell(a.origin)
 }
 
 // attached is every attach server an Attach call started, with the place in the
@@ -519,7 +557,7 @@ type AgentShell struct {
 // derived from n.
 type attached struct {
 	// mu guards origins, which Add grows while the run lasts, and the
-	// agent shell AgentShell served, nil without one; started is
+	// agent shell, nil until it is first asked for; started is
 	// whether Start has been called, after which nothing is held.
 	mu         sync.RWMutex
 	origins    []attachedOrigin
@@ -735,33 +773,52 @@ func (b *attached) Start() {
 }
 
 // AgentShell implements Attached.
-func (b *attached) AgentShell(origin v1.Origin) (AgentShell, error) {
+func (b *attached) AgentShell(origin v1.Origin) (*AgentShell, error) {
+	agentShell := &AgentShell{attached: b, origin: origin}
+	if _, err := agentShell.served(); err != nil {
+		return nil, err
+	}
+	return agentShell, nil
+}
+
+// serveAgentShell is the agent shell's server: the one served, or origin
+// served now when there is none yet.
+func (b *attached) serveAgentShell(origin v1.Origin) (*Server, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.agentShell != nil {
+		return b.agentShell, nil
+	}
 	if b.attacher == nil {
-		return AgentShell{}, errors.New("attach: this run serves no agent shell")
+		return nil, errors.New("attach: this run serves no agent shell")
 	}
 	u := origin.URL()
 	provider, served := b.attacher.targets[answers(v1.Scheme(u.Scheme), v1.Provider(u.Host))]
 	if !served || u.Scheme != string(v1.ExecScheme) {
-		return AgentShell{}, fmt.Errorf("attach: an agent shell is a program, not %s", u.Redacted())
+		return nil, fmt.Errorf("attach: an agent shell is a program, not %s", u.Redacted())
 	}
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.agentShell != nil {
-		return AgentShell{}, errors.New("attach: this run serves an agent shell already")
+	if !slices.Contains(agentShellPrograms, filepath.Base(u.Path)) {
+		sh, err := exec.LookPath("sh")
+		if err != nil {
+			return nil, fmt.Errorf("attach: no agent shell: %s is not %s, and this machine has no sh", u.Path, strings.Join(agentShellPrograms, ", "))
+		}
+		b.log.Warn("the agent shell is sh", "not", u.Path, "reason", "what is typed into it is written for "+strings.Join(agentShellPrograms, ", "))
+		origin = origins.NewOrigin(&url.URL{Scheme: string(v1.ExecScheme), Path: sh})
+		u = origin.URL()
 	}
 	target, err := provider.Open(b.ctx, origin, b.log)
 	if err != nil {
-		return AgentShell{}, err
+		return nil, err
 	}
 	a := b.attacher
 	server, err := serve(b.ctx, target, a.banner(), a.logs, a.sinks, b.asked, a.hold && !b.started, b.log)
 	if err != nil {
 		_ = target.Close()
-		return AgentShell{}, err
+		return nil, err
 	}
 	b.agentShell = server
 	b.log.Info("serving the agent shell", "program", u.Path, "at", server.URL())
-	return AgentShell{Terminal: server.session, At: server.URL()}, nil
+	return server, nil
 }
 
 // Announce gives each server the public address it answers on, taken from

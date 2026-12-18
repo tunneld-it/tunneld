@@ -181,7 +181,7 @@ type env struct {
 	auth       auth.Auth
 	mcp        mcp.Mcp
 	hooks      hooks.Hooks
-	agentShell *url.URL
+	agentShell *attach.AgentShell
 	registered map[string]bool
 }
 
@@ -258,21 +258,21 @@ func WithMcp(m mcp.Mcp) Option {
 	}
 }
 
-// WithAgentShell watches the run's agent shell, served at its At, from the
-// ControlPath, behind the secret like the rest of it (see authorize): GET
+// WithAgentShell watches the run's agent shell, served where its At answers,
+// from the ControlPath, behind the secret like the rest of it (see authorize): GET
 // ControlPath asking for text/html is its terminal page, and its socket,
 // ControlPath+"attach" (and "attach/embedded", from a framed page), reaches
 // it read-only, at its /attach/watch; ControlPath+"alive" is its /alive.
 // Applied again, it replaces the shell rather than registering the paths
-// twice; with none (the zero AgentShell), they are a 404 and GET ControlPath
-// is JSON alone.
-func WithAgentShell(agentShell attach.AgentShell) Option {
+// twice; with none (nil), they are a 404 and GET ControlPath is JSON alone.
+// An agent shell that cannot be served is a 503.
+func WithAgentShell(agentShell *attach.AgentShell) Option {
 	return func(r *RouterImpl) {
 		e := r.env
 		e.mu.Lock()
 		defer e.mu.Unlock()
-		e.agentShell = agentShell.At
-		if agentShell.At == nil || e.registered[ControlPath+"attach"] {
+		e.agentShell = agentShell
+		if agentShell == nil || e.registered[ControlPath+"attach"] {
 			return
 		}
 		if e.registered == nil {
@@ -282,10 +282,15 @@ func WithAgentShell(agentShell attach.AgentShell) Option {
 			e.registered[ControlPath+name] = true
 			r.mux.HandleFunc("GET "+ControlPath+name, func(w http.ResponseWriter, req *http.Request) {
 				e.mu.Lock()
-				at := e.agentShell
+				agentShell := e.agentShell
 				e.mu.Unlock()
-				if at == nil {
+				if agentShell == nil {
 					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				at, err := agentShell.At()
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusServiceUnavailable)
 					return
 				}
 				toAgentShell(at, path).ServeHTTP(w, req)
@@ -652,7 +657,12 @@ func (r *RouterImpl) status(next http.Handler) http.Handler {
 		c, agentShell := r.env.cache, r.env.agentShell
 		r.env.mu.Unlock()
 		if agentShell != nil && strings.Contains(req.Header.Get("Accept"), "text/html") {
-			toAgentShell(agentShell, "/").ServeHTTP(w, req)
+			at, err := agentShell.At()
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusServiceUnavailable)
+				return
+			}
+			toAgentShell(at, "/").ServeHTTP(w, req)
 			return
 		}
 		run := tool.Context{Cache: c}

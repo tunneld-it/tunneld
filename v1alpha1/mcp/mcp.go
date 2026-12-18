@@ -21,6 +21,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine"
 )
 
 // Mcp serves one run's origins to agents over streamable HTTP, and over stdio
@@ -38,12 +39,12 @@ type Option = v1.Option[*McpImpl]
 // McpImpl is the Mcp contract: one run's MCP server over its origins, a
 // handler to mount on the control path and a Close for the run's end.
 type McpImpl struct {
-	origins    v1.Origins
-	attached   attach.Attached
-	agentShell attach.AgentShell
-	log        v1.Logger
-	cache      cache.Cache
-	ctx        context.Context
+	origins  v1.Origins
+	attached attach.Attached
+	shell    *attach.AgentShell
+	log      v1.Logger
+	cache    cache.Cache
+	ctx      context.Context
 
 	server  *sdk.Server
 	handler http.Handler
@@ -67,10 +68,24 @@ type McpImpl struct {
 func New(opts ...Option) *McpImpl {
 	m := v1.Apply(&McpImpl{log: slog.New(slog.DiscardHandler)}, opts...)
 	m.server = sdk.NewServer(&sdk.Implementation{Name: "tunneld", Version: "0"}, nil)
-	c := tool.Context{Origins: m.origins, Attached: m.attached, AgentShell: m.agentShell, Cache: m.cache, Log: m.log}
+	c := tool.Context{Origins: m.origins, Attached: m.attached, Shell: m.shell, Cache: m.cache, Log: m.log}
 	for _, t := range tools {
 		t.Add(m.server, c)
 	}
+	// Every tool's answer carries the background jobs its caller started that
+	// have ended since, OpenCode's <background-result>s: stateless, the
+	// server has no other way to tell them.
+	m.server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			res, err := next(ctx, method, req)
+			if called, ok := res.(*sdk.CallToolResult); ok && err == nil && method == "tools/call" {
+				for _, notification := range machine.Notifications(c.Caller(ctx)) {
+					called.Content = append(called.Content, &sdk.TextContent{Text: notification})
+				}
+			}
+			return res, err
+		}
+	})
 	m.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return m.server }, &sdk.StreamableHTTPOptions{
 		Stateless:                    true,
 		DisableLocalhostProtection:   true,
@@ -121,9 +136,9 @@ func WithAttached(attached attach.Attached) Option {
 }
 
 // WithAgentShell sets the run's agent shell, whose terminal the terminal
-// tools type into when given no url; the zero AgentShell, the run has none.
-func WithAgentShell(agentShell attach.AgentShell) Option {
-	return func(m *McpImpl) { m.agentShell = agentShell }
+// tools type into when given no url; nil, the run has none.
+func WithAgentShell(agentShell *attach.AgentShell) Option {
+	return func(m *McpImpl) { m.shell = agentShell }
 }
 
 // WithCache sets the run's cache, which terminal_sessions reads the

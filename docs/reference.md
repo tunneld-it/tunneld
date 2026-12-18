@@ -807,7 +807,10 @@ a `503` until an origin is added with `origin_add`. `TUNNELD_ORIGINS=-` and a
 as in CI or a sandbox, has none to serve, and there `-` is always nothing.
 
 **The agent shell.** `-` also starts the run's agent shell: this machine's
-shell, chosen as a run given nothing chooses one, started with the run and
+shell, chosen as a run given nothing chooses one, when it is zsh, bash, sh,
+ksh or dash, the shells what is typed into it is written for; any other runs `sh` in
+its place, and a machine with no `sh` has no agent shell. It is started with
+the run and
 ready before anything is asked of it. It is not an origin: no `?<id>` reaches
 it, `GET /_tunneld/`'s JSON, `shared`, `origin_list` and `-l` leave it out,
 and it never ends the run. The MCP terminal tools use it when they are given

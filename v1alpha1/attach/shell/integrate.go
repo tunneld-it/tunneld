@@ -88,7 +88,8 @@ PS0=` + shellStart + `"${PS0-}"
 `
 
 // zshenv and zprofile read the person's own from their ZDOTDIR, or $HOME,
-// and give zsh back this directory for the next; zshrc reads theirs, adds
+// and give zsh back this directory for the next; zshrc reads theirs, lets
+// a line typed at the prompt be a comment, as every other shell does, adds
 // the marks, and leaves ZDOTDIR theirs for .zlogin and everything after.
 const (
 	zshenv = `__tunneld_zdotdir=$ZDOTDIR; ZDOTDIR=${TUNNELD_USER_ZDOTDIR:-$HOME}
@@ -102,6 +103,7 @@ TUNNELD_USER_ZDOTDIR=$ZDOTDIR; ZDOTDIR=$__tunneld_zdotdir; unset __tunneld_zdotd
 	zshrc = `ZDOTDIR=$TUNNELD_USER_ZDOTDIR; unset TUNNELD_USER_ZDOTDIR
 [ -f "$ZDOTDIR/.zshrc" ] && . "$ZDOTDIR/.zshrc"
 unset ${=` + unsetEnv + `} ` + unsetEnv + ` 2>/dev/null
+setopt interactive_comments
 __tunneld_precmd() { local s=$?; printf '` + markEnd + `' $s }
 __tunneld_preexec() { printf '` + markStart + `' }
 precmd_functions=(__tunneld_precmd $precmd_functions)

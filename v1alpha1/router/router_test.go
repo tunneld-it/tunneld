@@ -37,6 +37,7 @@ import (
 	"github.com/cloudflare/cloudflared/tunnelrpc"
 	"github.com/cloudflare/cloudflared/tunnelrpc/pogs"
 	"github.com/google/uuid"
+	gorillaws "github.com/gorilla/websocket"
 	hooksv1 "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1"
 	"github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1/hooksv1connect"
 	v1 "github.com/tunneld-it/tunneld/v1"
@@ -49,6 +50,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/websocket"
+	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
 )
 
 // The contract this implements is asserted in v1alpha1, which imports this
@@ -444,33 +446,26 @@ func ask(t *testing.T, method, url, auth string) (*http.Response, string) {
 }
 
 // TestAgentShell pins watching the agent shell from the ControlPath, behind
-// the secret: GET ControlPath asking for text/html is the shell's page, and
-// attach, attach/embedded and alive reach its read-only socket and its
-// /alive; each without the secret or the query, with the inbound Host, and a
-// socket's upgrade through. Without the secret, refused; without asking for
-// HTML, the JSON; with no agent shell, the JSON and a 404.
+// the secret, the shell a real attacher serves: GET ControlPath asking for
+// text/html is its page, alive its /alive, and attach a socket that reaches
+// it read-only, so a watcher's keystroke never reaches the program. Without
+// the secret, refused; without asking for HTML, the JSON; with no agent
+// shell, the JSON and a 404.
 func TestAgentShell(t *testing.T) {
 	secret := []byte("s3cr3t")
-	shell := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("Upgrade") == "websocket" {
-			conn, rw, err := http.NewResponseController(w).Hijack()
-			if err != nil {
-				t.Errorf("hijack: %v", err)
-				return
-			}
-			defer conn.Close()
-			_, _ = rw.WriteString("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n" + r.URL.Path)
-			_ = rw.Flush()
-			return
-		}
-		fmt.Fprintf(w, "%s|%s|%s|%s", r.URL.Path, r.URL.RawQuery, r.Header.Get("Authorization"), r.Host)
-	}))
-	t.Cleanup(shell.Close)
-	at, _ := url.Parse(shell.URL)
-	r := New()
-	status := controlOf(t, r, "", WithCache(cacheOf{"x\n", secret, runKey}), WithAgentShell(attach.AgentShell{At: at}))
+	program := stillTarget{typed: make(chan string, 8)}
+	attached, err := attach.New(attach.WithTargets(stillTargets{program})).Attach(t.Context(), origins.New(), discard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = attached.Close() })
+	shell, err := attached.AgentShell(origins.NewOrigin(&url.URL{Scheme: "exec", Path: "/bin/sh"}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	attached.Start()
+	status := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}), WithAgentShell(shell))
 	base := strings.TrimSuffix(status, "/")
-	host, _, _ := strings.Cut(strings.TrimPrefix(base, "https://"), "/")
 	html := func(path, auth string) (*http.Response, string) {
 		t.Helper()
 		req, _ := http.NewRequest("GET", path, nil)
@@ -480,16 +475,13 @@ func TestAgentShell(t *testing.T) {
 		}
 		return get(t, loopback, req)
 	}
-	for path, want := range map[string]string{
-		base:                       "/|||" + host,
-		status + "?w=1":            "/|||" + host,
-		status + "attach?w=1":      "/attach/watch|||" + host,
-		status + "attach/embedded": "/attach/watch/embedded|||" + host,
-		status + "alive":           "/alive|||" + host,
-	} {
-		if resp, body := html(path, tokenOf(secret)); resp.StatusCode != 200 || body != want {
-			t.Errorf("GET %s = %d %q, want 200 %q", path, resp.StatusCode, body, want)
+	for _, path := range []string{base, status, status + "?w=1"} {
+		if resp, body := html(path, tokenOf(secret)); resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(body, "xterm") {
+			t.Errorf("GET %s = %d %s, want the agent shell's page", path, resp.StatusCode, resp.Header.Get("Content-Type"))
 		}
+	}
+	if resp, _ := ask(t, "GET", status+"alive", tokenOf(secret)); resp.StatusCode != 200 {
+		t.Errorf("GET %salive = %d, want 200", status, resp.StatusCode)
 	}
 	if resp, _ := html(status, ""); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("the page without the secret = %d, want 401", resp.StatusCode)
@@ -498,18 +490,26 @@ func TestAgentShell(t *testing.T) {
 		t.Errorf("GET %s asking for no HTML = %s %q, want the JSON", status, resp.Header.Get("Content-Type"), body)
 	}
 
-	req, _ := http.NewRequest("GET", status+"attach", nil)
-	req.Header.Set("Authorization", tokenOf(secret))
-	req.Header.Set("Connection", "Upgrade")
-	req.Header.Set("Upgrade", "websocket")
-	resp, err := loopback.Do(req)
+	dialer := gorillaws.Dialer{
+		Subprotocols: []string{"v4.channel.k8s.io"},
+		NetDialTLSContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
+			return loopbackTLS(ctx, network, addr, "http/1.1")
+		},
+	}
+	header := http.Header{"Authorization": {tokenOf(secret)}}
+	watcher, resp, err := dialer.Dial("wss"+strings.TrimPrefix(status, "https")+"attach", header)
 	if err != nil {
+		t.Fatalf("a socket at %sattach: %v", status, err)
+	}
+	_ = resp.Body.Close()
+	t.Cleanup(func() { _ = watcher.Close() })
+	if err := watcher.WriteMessage(gorillaws.BinaryMessage, []byte("\x00w")); err != nil {
 		t.Fatal(err)
 	}
-	defer resp.Body.Close()
-	said, _ := io.ReadAll(resp.Body)
-	if resp.StatusCode != http.StatusSwitchingProtocols || string(said) != "/attach/watch" {
-		t.Errorf("a socket at %sattach = %d %q, want 101 and the shell's /attach/watch", status, resp.StatusCode, said)
+	select {
+	case got := <-program.typed:
+		t.Errorf("a watcher's key reached the program as %q, want nothing", got)
+	case <-time.After(300 * time.Millisecond):
 	}
 
 	none := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
@@ -519,6 +519,38 @@ func TestAgentShell(t *testing.T) {
 	if resp, _ := ask(t, "GET", none+"attach", tokenOf(secret)); resp.StatusCode != http.StatusNotFound {
 		t.Errorf("a socket with no agent shell = %d, want 404", resp.StatusCode)
 	}
+}
+
+// stillTarget is a program that holds its terminal open and says nothing,
+// the agent shell as TestAgentShell watches it; typed is what reaches its
+// stdin.
+type stillTarget struct{ typed chan string }
+
+func (stillTarget) Name() string   { return "sh" }
+func (stillTarget) Origin() string { return "exec:///bin/sh" }
+func (stillTarget) TTY() bool      { return true }
+func (stillTarget) Stdin() bool    { return true }
+func (stillTarget) Close() error   { return nil }
+func (s stillTarget) AttachContainer(_ context.Context, _, _, _ string, in io.Reader, _, _ io.WriteCloser, _ bool, _ <-chan remotecommand.TerminalSize) error {
+	buf := make([]byte, 256)
+	for {
+		n, err := in.Read(buf)
+		if n > 0 {
+			s.typed <- string(buf[:n])
+		}
+		if err != nil {
+			return nil
+		}
+	}
+}
+
+// stillTargets answers exec:// on this machine with its one program.
+type stillTargets struct{ program stillTarget }
+
+func (stillTargets) Scheme() v1.Scheme     { return v1.ExecScheme }
+func (stillTargets) Provider() v1.Provider { return "" }
+func (s stillTargets) Open(context.Context, v1.Origin, *slog.Logger) (attach.Target, error) {
+	return s.program, nil
 }
 
 // TestAuthorize pins what guards the ControlPath: everything under it but

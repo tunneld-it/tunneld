@@ -6,20 +6,46 @@ package shell
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
+	"path/filepath"
 	"runtime"
 	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/cacheutil"
 )
 
 // Tool is shell.
 var Tool = tool.New(sdk.Tool{
-	Name:        "shell",
-	Title:       "Run a command",
-	Description: description(),
+	Name:  "shell",
+	Title: "Run a command",
+	// OpenCode's, its background wording the one that offers wait, naming
+	// this machine's system and the shell $SHELL names when it names one.
+	Description: func() string {
+		system := map[string]string{"darwin": "macOS", "windows": "Windows", "linux": "Linux"}[runtime.GOOS]
+		if system == "" {
+			system = runtime.GOOS
+		}
+		lines := []string{"Execute a shell command and return its output."}
+		if sh := os.Getenv("SHELL"); sh != "" {
+			lines = append(lines, "Commands run on "+system+" using "+sh+".")
+		}
+		lines = append(lines,
+			"Quote file paths containing spaces or special characters.",
+			"Prefer dedicated tools over shell commands when possible.",
+			"When output is large, the full result is saved to a file and a truncated preview is returned.",
+			"Rely on automatic truncation unless filtering the output is more useful.",
+			"Commands still running after their timeout move to the background.",
+			"Background commands return immediately, and you will be notified when they complete.",
+		)
+		return strings.Join(lines, " ")
+	}(),
 	// Runs anything this machine can.
 	Annotations: &sdk.ToolAnnotations{DestructiveHint: new(true), OpenWorldHint: new(true)},
 }, run(), tool.Attributes[In, Out]{})
@@ -32,48 +58,311 @@ type In struct {
 	Background bool   "json:\"background,omitempty\" jsonschema:\"Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call `wait` if you need the result before continuing. Don't poll for completion.\""
 }
 
-// Out is what shell answers, OpenCode's StructuredOutput field for field: a
-// command that ended, or one still running in the background.
+// defaultTimeout and maxTimeout are In.Timeout's, in milliseconds: what it is
+// when left out, and the most it can be.
+const (
+	defaultTimeout = 120000
+	maxTimeout     = 600000
+)
+
+// turn is the agent shell's: whichever call holds it is the one typing into
+// it. A run has one agent shell.
+var turn = make(chan struct{}, 1)
+
+// Out is what shell answers, OpenCode's StructuredOutput field for field but
+// for shellID and fullOutputPath, in every answer so a command can be traced
+// to its output, which is kept, and watch_url, added: a command that ended,
+// or one still running in the background.
 type Out struct {
-	ShellID         string  `json:"shellID,omitempty" jsonschema:"Present only while the command is still running in the background. You will be notified when it exits. A result without shellID is final."`
+	ShellID         string  `json:"shellID,omitempty" jsonschema:"Names the command in every result; its output is kept at fullOutputPath under the same name. A result with an exitCode, signal or killed is final; one without is still running in the background, and you will be notified when it exits."`
 	ExitCode        *int    `json:"exitCode" jsonschema:"The exit code once the command has exited: 0 means success. null while it is still running, or when a signal ended it."`
 	Signal          string  `json:"signal,omitempty" jsonschema:"The signal that ended the command, if any"`
 	Killed          string  `json:"killed,omitempty" jsonschema:"Why the command ended without an exit code, when the reason is known"`
 	Truncated       bool    `json:"truncated"`
-	FullOutputPath  string  `json:"fullOutputPath,omitempty" jsonschema:"File with the full output, when output was truncated or the command is running in the background"`
+	FullOutputPath  string  `json:"fullOutputPath,omitempty" jsonschema:"File with the full output, in every result, kept after the command has ended"`
 	PID             int     `json:"pid,omitempty" jsonschema:"Process ID while the command is running in the background"`
 	WallTimeSeconds float64 `json:"wallTimeSeconds" jsonschema:"Seconds since the command started"`
+	WatchURL        string  `json:"watch_url,omitempty" jsonschema:"where a person can watch this terminal, read-only, when it is the agent shell"`
 	Output          string  `json:"output" jsonschema:"Combined stdout and stderr as one string; there are no separate stdout or stderr fields. While shellID is present it is a notice instead, and the full output streams to fullOutputPath."`
 }
 
 // run refuses, as OpenCode's ToolFailure does, a tool error saying why: shell
-// is not implemented yet.
+// is not implemented yet. It already finds the terminal it will type its
+// commands into, as a person at it would: the run's agent shell, refused on a
+// run without one.
 func run() tool.RunFunc[In, Out] {
-	return func(c tool.Context, ctx context.Context, _ *sdk.CallToolRequest, _ In) (*sdk.CallToolResult, Out, error) {
-		c.Logged(ctx, "shell", "refused", time.Now())
-		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "shell is not implemented yet"}}}, Out{}, nil
-	}
-}
+	return func(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		start := time.Now()
+		var out Out
+		timeout := defaultTimeout
+		if in.Timeout != nil && *in.Timeout > 0 {
+			timeout = min(*in.Timeout, maxTimeout)
+		}
+		// In the background the call waits only for the command to start, as
+		// long as one in the foreground would by default; its timeout is the
+		// command's, which stops it.
+		callTimeout := timeout
+		if in.Background {
+			callTimeout = defaultTimeout
+		}
+		ctx, cancel := context.WithTimeout(ctx, time.Duration(callTimeout)*time.Millisecond)
+		defer cancel()
 
-// description is what the model reads of shell: OpenCode's, its background
-// wording the one that offers wait, naming this machine's system and the
-// shell $SHELL names when it names one.
-func description() string {
-	system := map[string]string{"darwin": "macOS", "windows": "Windows", "linux": "Linux"}[runtime.GOOS]
-	if system == "" {
-		system = runtime.GOOS
+		terminal, err := c.Shell.Terminal()
+		if err != nil {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+		}
+		out.WatchURL = c.WatchURL("")
+		// A workdir that is no directory is refused before anything is typed,
+		// as OpenCode's is, rather than left to the shell's cd, whose status
+		// for it differs from shell to shell. A relative one is resolved
+		// against tunneld's own directory, where the agent shell starts, and
+		// cd is given that absolute path, so wherever the shell has moved
+		// since does not change where the command runs.
+		workdir := in.Workdir
+		if workdir != "" {
+			if workdir, err = filepath.Abs(workdir); err != nil {
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+			}
+			switch info, err := os.Stat(workdir); {
+			case err != nil:
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "Working directory does not exist: " + workdir}}}, out, nil
+			case !info.IsDir():
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "Working directory is not a directory: " + workdir}}}, out, nil
+			}
+		}
+
+		// One call at a time types into the agent shell, its turn held until
+		// it has its answer, so no call's keys reach another's command; and
+		// none into a full-screen program a person has open there, nor while
+		// a command still runs, until it ends. Either waits no longer than
+		// the call's own timeout.
+		select {
+		case turn <- struct{}{}:
+			defer func() { <-turn }()
+		case <-ctx.Done():
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The agent shell was busy with another call's command for all of this call's timeout."}}}, out, nil
+		}
+		for {
+			if terminal.Screen().AltScreen {
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The agent shell is showing a full-screen program; it takes no command until that program exits."}}}, out, nil
+			}
+			if _, running := terminal.Running(); !running {
+				break
+			}
+			select {
+			case <-ctx.Done():
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The agent shell was running another command for all of this call's timeout."}}}, out, nil
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+
+		// What a person at the shell would type: the command in a subshell of
+		// its own, inside one that cds to its workdir, so the cd moves this one
+		// command and not the shell every later one runs in, and an exit in
+		// the command still lets its status be written. Its status goes to a
+		// .code file beside its output, as tee's would stand for it in the
+		// pipeline's; its output and errors together through tee into the
+		// .out file; then Enter. It reads nothing: no one is there to answer a
+		// question it asks, and one moved to the background would be stopped
+		// for reading the terminal. Single-quoted, a ' written '\'', so
+		// nothing in a path is expanded.
+		quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+		cacheDir := cacheutil.Dir()
+		if cacheDir == "" {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "shell: this machine has no cache directory to keep a command's output in"}}}, out, nil
+		}
+		outputDir := filepath.Join(cacheDir, req.Params.Name)
+		if err := os.MkdirAll(outputDir, 0o700); err != nil {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+		}
+		outputFile, err := os.CreateTemp(outputDir, "*.out")
+		if err != nil {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+		}
+		_ = outputFile.Close()
+		// The random part of the .out file's name is the command's shellID,
+		// and names its other files: .pid, the pid of the subshell it runs in,
+		// as sh reports its parent's; .code.part, its status, written as the
+		// subshell ends; and .code, that status moved into place once tee has
+		// written the last of its output, so a .code there means the command
+		// is over and all it printed is in the .out file.
+		out.ShellID = strings.TrimSuffix(filepath.Base(outputFile.Name()), ".out")
+		out.FullOutputPath = outputFile.Name()
+		files := machine.Files{
+			PID:    filepath.Join(outputDir, out.ShellID+".pid"),
+			Code:   filepath.Join(outputDir, out.ShellID+".code"),
+			Part:   filepath.Join(outputDir, out.ShellID+".code.part"),
+			Output: out.FullOutputPath,
+		}
+		opening := "( sh -c 'echo $PPID' > " + quote(files.PID) + "; ( " + in.Command
+		if workdir != "" {
+			opening = "( sh -c 'echo $PPID' > " + quote(files.PID) + "; cd -- " + quote(workdir) + " && ( " + in.Command
+		}
+		closing := "); echo $? > " + quote(files.Part) + " ) < /dev/null 2>&1 | { tee " + quote(out.FullOutputPath) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + "; }"
+		// In the background, as OpenCode's: a job of its own, &, its output
+		// into the .out file alone and not onto the screen, the subshell
+		// moving its own status into place once it is done writing.
+		if in.Background {
+			closing = "); echo $? > " + quote(files.Part) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + " ) < /dev/null > " + quote(out.FullOutputPath) + " 2>&1 &"
+		}
+		// Comments first, so a person reads what runs, for whom and how,
+		// before what is wrapped around it: the client that called, its
+		// shellID and when; the command, each of its lines; and where, its
+		// timeout and whether in the background, when it says. Then the
+		// command, and on a line of its own what closes it, so a comment the
+		// command ends with cannot reach that.
+		client := "an agent"
+		if req.Session != nil {
+			if params := req.Session.InitializeParams(); params != nil && params.ClientInfo != nil && params.ClientInfo.Name != "" {
+				client = params.ClientInfo.Name
+			}
+		}
+		comments := []string{"# ── " + client + " · shell " + out.ShellID + " · " + start.Format("15:04:05") + " ──"}
+		for i, commandLine := range strings.Split(in.Command, "\n") {
+			if i == 0 {
+				comments = append(comments, "# $ "+commandLine)
+			} else {
+				comments = append(comments, "# > "+commandLine)
+			}
+		}
+		var how []string
+		if workdir != "" {
+			how = append(how, "in "+workdir)
+		}
+		if in.Timeout != nil && *in.Timeout > 0 {
+			how = append(how, "timeout "+(time.Duration(timeout)*time.Millisecond).String())
+		}
+		if in.Background {
+			how = append(how, "in the background")
+		}
+		if len(how) > 0 {
+			comments = append(comments, "# "+strings.Join(how, " · "))
+		}
+		var input []attach.Input
+		for _, line := range append(comments, opening, closing) {
+			input = append(input, attach.Input{Text: line}, attach.Input{Key: "Enter"})
+		}
+		_, err = terminal.Send(c.Caller(ctx), input...)
+		if err != nil {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+		}
+
+		// Wait for the command to end, its .code there, or for its subshell
+		// to be gone with no status written, a signal having ended it, or
+		// for the call to be over; in the background, only for its subshell
+		// to have started.
+		ended, signalled := false, false
+		for !ended && !signalled && ctx.Err() == nil {
+			if in.Background && files.Subshell() > 0 {
+				break
+			}
+			ended, signalled = files.Ended()
+			select {
+			case <-ctx.Done():
+			case <-time.After(25 * time.Millisecond):
+			}
+		}
+		running := !ended && !signalled
+		timedOut := running && !in.Background && errors.Is(ctx.Err(), context.DeadlineExceeded)
+		cancelled := running && !in.Background && errors.Is(ctx.Err(), context.Canceled)
+
+		switch {
+		// The timeout passed: the command is moved to the background as a
+		// person would move it, Ctrl-Z to stop it and bg to go on with it, so
+		// the shell is free for the next.
+		//
+		// Ctrl-Z stops only a command already running: until its subshell has
+		// written its pid the shell may still be reading the line, and takes
+		// no Ctrl-Z. So it waits for that, for up to two seconds.
+		case timedOut:
+			for waited := time.Now(); files.Subshell() == 0 && time.Since(waited) < 2*time.Second; {
+				time.Sleep(10 * time.Millisecond)
+			}
+			// Never started: the shell is still reading the line, waiting for
+			// a quote or bracket the command left open. Ctrl-C throws it away,
+			// so the next call is not typed into it.
+			if files.Subshell() == 0 {
+				if _, err := terminal.Send(c.Caller(ctx), attach.Input{Key: "Ctrl-C"}); err != nil {
+					c.Logged(ctx, "shell", "refused", start)
+					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+				}
+				files.RemoveStatus()
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command never started: the shell was still waiting for more of it, a quote or bracket left open. It was discarded."}}}, out, nil
+			}
+			if _, err := terminal.Send(c.Caller(ctx), attach.Input{Key: "Ctrl-Z"}, attach.Input{Text: "bg"}, attach.Input{Key: "Enter"}); err != nil {
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+			}
+		// The call was cancelled: the command is stopped as a person would
+		// stop it, Ctrl-C.
+		case cancelled:
+			if _, err := terminal.Send(c.Caller(ctx), attach.Input{Key: "Ctrl-C"}); err != nil {
+				c.Logged(ctx, "shell", "refused", start)
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+			}
+			out.Killed = "killed"
+		case signalled:
+			out.Killed = "a signal ended it before it could write its exit code"
+		}
+
+		// What the command left in its files: its pid, its status, and what
+		// it printed, a preview of it past OpenCode's 150 lines or 8000
+		// characters. Over, or stopped, nothing more will be written to its
+		// status files; one still running keeps them. One still running in
+		// the background answers a notice in place of its output, which goes
+		// on into fullOutputPath.
+		result, err := files.Read()
+		if !running || cancelled {
+			files.RemoveStatus()
+		}
+		if err != nil {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+		}
+		out.PID, out.ExitCode, out.Signal, out.Output, out.Truncated = result.PID, result.ExitCode, result.Signal, result.Output, result.Truncated
+		if timedOut {
+			out.Output = fmt.Sprintf("The command did not finish within its timeout of %g seconds and was moved to the background. Do not start another copy while it is running.", float64(timeout)/1000)
+		}
+		// In the background, OpenCode's notice.
+		if in.Background && running {
+			out.Output = fmt.Sprintf("Command moved to the background (shell ID: %s).\nPID: %d\nOutput is streaming to: %s", out.ShellID, out.PID, out.FullOutputPath)
+		}
+		// Still running, it is a job its caller can wait on or cancel. Given
+		// a timeout in the background, it is stopped once that passes, unless
+		// it has ended by then.
+		if running && !cancelled {
+			var stopAt time.Time
+			if in.Background && in.Timeout != nil && *in.Timeout > 0 {
+				stopAt = start.Add(time.Duration(timeout) * time.Millisecond)
+			}
+			machine.Start(&machine.Job{ID: out.ShellID, Command: in.Command, Caller: c.Caller(ctx), Started: start, Files: files}, stopAt)
+		}
+		out.WallTimeSeconds = time.Since(start).Seconds()
+
+		// An answer, not a tool error, whatever its exit code, as OpenCode's.
+		switch {
+		case in.Background && running:
+			c.Logged(ctx, "shell", "backgrounded", start)
+		case timedOut:
+			c.Logged(ctx, "shell", "timed out", start)
+		case cancelled:
+			c.Logged(ctx, "shell", "cancelled", start)
+		default:
+			c.Logged(ctx, "shell", "ran", start)
+		}
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: out.Output}}}, out, nil
 	}
-	lines := []string{"Execute a shell command and return its output."}
-	if sh := os.Getenv("SHELL"); sh != "" {
-		lines = append(lines, "Commands run on "+system+" using "+sh+".")
-	}
-	lines = append(lines,
-		"Quote file paths containing spaces or special characters.",
-		"Prefer dedicated tools over shell commands when possible.",
-		"When output is large, the full result is saved to a file and a truncated preview is returned.",
-		"Rely on automatic truncation unless filtering the output is more useful.",
-		"Commands still running after their timeout move to the background.",
-		"Background commands return immediately, and you will be notified when they complete.",
-	)
-	return strings.Join(lines, " ")
 }

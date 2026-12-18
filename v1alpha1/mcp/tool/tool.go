@@ -34,11 +34,11 @@ import (
 type Context struct {
 	Origins  v1.Origins
 	Attached attach.Attached
-	// AgentShell is the run's agent shell, whose terminal no url names; the
-	// zero AgentShell without one.
-	AgentShell attach.AgentShell
-	Cache      cache.Cache
-	Log        v1.Logger
+	// Shell is the run's agent shell, whose terminal no url names, served
+	// the first time it is asked for; nil without one.
+	Shell *attach.AgentShell
+	Cache cache.Cache
+	Log   v1.Logger
 }
 
 // Tool is one MCP tool: how tools/list shows it, and how it is added to a
@@ -127,13 +127,19 @@ func (c Context) Terminal(ctx context.Context, tool, url string, start time.Time
 		c.Logged(ctx, tool, "refused", start)
 		return nil, refusals.NoTerminal()
 	}
-	if url == "" && c.AgentShell.Terminal != nil {
+	if url == "" && c.Shell != nil {
 		scope := auth.Scope(v1.ExecScheme)
 		if access, byToken := auth.AccessOf(ctx); byToken && !access.Has(scope) {
 			c.Logged(ctx, tool, "refused", start)
 			return nil, refusals.NoScope(tool, scope)
 		}
-		return c.AgentShell.Terminal, nil
+		term, err := c.Shell.Terminal()
+		if err != nil {
+			c.Logged(ctx, tool, "refused", start)
+			c.Log.WarnContext(ctx, "the agent shell could not be served", "error", err)
+			return nil, refusals.NoTerminal()
+		}
+		return term, nil
 	}
 	origin, err := c.Origins.From(url)
 	if err != nil {
@@ -246,7 +252,7 @@ func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time
 // agent shell's page, <base>_tunneld, when url is none and the run
 // has one; "" for any other, or while the tunnel is not known.
 func (c Context) WatchURL(url string) string {
-	if url != "" || c.AgentShell.Terminal == nil {
+	if url != "" || c.Shell == nil {
 		return ""
 	}
 	base := c.base()

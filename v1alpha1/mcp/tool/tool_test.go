@@ -253,7 +253,7 @@ func TestAddress(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			c := Context{Cache: cache.New(cache.WithDir(""), cache.WithTracking(tc.tracking))}
-			c.AgentShell.Terminal = struct{ attach.Terminal }{}
+			c.Shell = &attach.AgentShell{}
 			address, watch := "", ""
 			if tc.base != "" {
 				address, watch = tc.base+"?"+zsh.ID(), tc.base+"_tunneld"

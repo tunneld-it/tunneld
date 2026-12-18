@@ -6,10 +6,13 @@ package cancel
 
 import (
 	"context"
+	"slices"
+	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine"
 )
 
 // Tool is cancel.
@@ -41,11 +44,49 @@ type Out struct {
 	} `json:"jobs" jsonschema:"Each id given, in order"`
 }
 
-// run refuses, as OpenCode's ToolFailure does, a tool error saying why: cancel
-// is not implemented yet.
+// run stops each of its caller's background jobs ids names that is still
+// running, letting go of it so no wait reports it; one that has ended is left
+// for wait, and any other id is missing, another caller's included.
 func run() tool.RunFunc[In, Out] {
-	return func(c tool.Context, ctx context.Context, _ *sdk.CallToolRequest, _ In) (*sdk.CallToolResult, Out, error) {
-		c.Logged(ctx, "cancel", "refused", time.Now())
-		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "cancel is not implemented yet"}}}, Out{}, nil
+	return func(c tool.Context, ctx context.Context, _ *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
+		start := time.Now()
+		var out Out
+		if len(in.IDs) == 0 {
+			c.Logged(ctx, "cancel", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "ids must name at least one job"}}}, out, nil
+		}
+		held := machine.Of(c.Caller(ctx))
+		var lines []string
+		for _, id := range in.IDs {
+			out.Jobs = slices.Grow(out.Jobs, 1)[:len(out.Jobs)+1]
+			entry := &out.Jobs[len(out.Jobs)-1]
+			entry.ID, entry.Status = id, "missing"
+			index := slices.IndexFunc(held, func(job *machine.Job) bool { return job.ID == id })
+			if index < 0 {
+				lines = append(lines, "No running background work with id "+id+".")
+				continue
+			}
+			job := held[index]
+			entry.Command = job.Command
+			select {
+			case <-job.Done():
+				entry.Status = "finished"
+				lines = append(lines, id+" had already finished.")
+				continue
+			default:
+			}
+			machine.Take(job)
+			// Without its pid there is nothing to stop: a pid of 0 would be
+			// tunneld's own process group.
+			if subshell := job.Files.Subshell(); subshell > 0 {
+				if err := machine.Terminate(subshell); err != nil {
+					c.Log.WarnContext(ctx, "cancel", "shellID", id, "stopped", false, "error", err)
+				}
+			}
+			entry.Status = "cancelled"
+			lines = append(lines, "Cancelled "+id+".")
+		}
+		c.Logged(ctx, "cancel", "cancelled", start)
+		return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: strings.Join(lines, "\n")}}}, out, nil
 	}
 }
