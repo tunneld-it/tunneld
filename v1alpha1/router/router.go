@@ -14,6 +14,7 @@ package router
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -211,8 +212,8 @@ type routes struct {
 //	GET ControlPath+"files/<folder>/<name>"
 //	                         200 a file a machine tool keeps in its cache
 //	                         folder, or a directory one names, as a tarball
-//	                         (see serveFile), to the secret or a URL signed
-//	                         for it (see signutil)
+//	                         or a zip (see serveFile), to the secret or a URL
+//	                         signed for it (see signutil)
 //
 // and, once WithCache has been applied, whatever the cache's Handlers answer —
 // the default cache's being:
@@ -1398,12 +1399,16 @@ func serveFile(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
-	// A .tar.gz there is none of, but a .dir beside it names a directory,
-	// is that directory as a tarball as it is now.
-	if archived, ok := strings.CutSuffix(name, ".tar.gz"); ok {
+	// A .tar.gz or .zip there is none of, but a .dir beside it names a
+	// directory, is that directory as a tarball or a zip as it is now.
+	for suffix, serve := range map[string]func(http.ResponseWriter, *http.Request, string){".tar.gz": serveTarball, ".zip": serveZip} {
+		archived, ok := strings.CutSuffix(name, suffix)
+		if !ok {
+			continue
+		}
 		if target, err := os.ReadFile(filepath.Join(cacheDir, folder, archived+".dir")); err == nil {
 			if _, err := os.Stat(filepath.Join(cacheDir, folder, name)); os.IsNotExist(err) {
-				serveTarball(w, req, string(target))
+				serve(w, req, string(target))
 				return
 			}
 		}
@@ -1510,6 +1515,67 @@ func serveTarball(w http.ResponseWriter, req *http.Request, dir string) {
 			return err
 		}
 		_, err = io.CopyN(tarball, file, header.Size)
+		return err
+	})
+}
+
+// serveZip answers with the directory at dir zipped, as it is now, streamed
+// as it is read: its folders and regular files, hidden or not, each under
+// dir's own name; a symlink, a socket or a device left out, a zip having no
+// way every system reads to hold one. A download, named after dir.
+func serveZip(w http.ResponseWriter, req *http.Request, dir string) {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		http.NotFound(w, req)
+		return
+	}
+	cacheControl := "private, no-store"
+	if expires, err := strconv.ParseInt(req.URL.Query().Get("expires"), 10, 64); err == nil {
+		cacheControl = "private, max-age=" + strconv.FormatInt(max(0, expires-time.Now().Unix()), 10)
+	}
+	w.Header().Set("Content-Type", "application/zip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(dir) + ".zip"}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Cache-Control", cacheControl)
+	if req.Method == http.MethodHead {
+		return
+	}
+	archive := zip.NewWriter(w)
+	defer func() { _ = archive.Close() }()
+	root := filepath.Base(dir)
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil || !(entry.IsDir() || info.Mode().IsRegular()) {
+			return nil
+		}
+		header, err := zip.FileInfoHeader(info)
+		if err != nil {
+			return nil
+		}
+		header.Name = filepath.ToSlash(filepath.Join(root, rel))
+		if entry.IsDir() {
+			header.Name += "/"
+			_, err = archive.CreateHeader(header)
+			return err
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return nil
+		}
+		defer func() { _ = file.Close() }()
+		header.Method = zip.Deflate
+		written, err := archive.CreateHeader(header)
+		if err != nil {
+			return err
+		}
+		_, err = io.Copy(written, file)
 		return err
 	})
 }

@@ -9,6 +9,7 @@ package router
 
 import (
 	"archive/tar"
+	"archive/zip"
 	"cmp"
 	"compress/gzip"
 	"context"
@@ -2575,5 +2576,53 @@ func TestServeTarball(t *testing.T) {
 	}
 	if resp, _ := ask(t, "GET", signed("read/8.tar.gz"), ""); resp.StatusCode != 404 {
 		t.Errorf("the tarball of a directory gone = %d, want 404", resp.StatusCode)
+	}
+}
+
+// TestServeZip pins a directory's zip, a Windows run's: fetched by a URL
+// signed for the .zip a .dir beside it names, the directory as it is then,
+// under its own name, its hidden files and folders in it; no symlink, which a
+// zip holds no way every system reads; a download named after it.
+func TestServeZip(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	project := filepath.Join(t.TempDir(), "project")
+	for name, content := range map[string]string{"main.go": "package main\n", ".hidden": "h\n", "sub/inner.txt": "inner\n"} {
+		path := filepath.Join(project, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(project, filepath.Join(project, "loop")); err != nil && runtime.GOOS != "windows" {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cacheDir, "read"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(cacheDir, "read", "7.dir"), []byte(project), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	secret := []byte("the tunnel's secret")
+	base := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
+	expires := time.Now().Add(10 * time.Minute)
+	path := ControlPath + "files/read/7.zip"
+	resp, body := ask(t, "GET", base+"files/read/7.zip?expires="+strconv.FormatInt(expires.Unix(), 10)+"&signature="+signutil.Signature(secret, path, expires), "")
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/zip" || resp.Header.Get("Content-Disposition") != "attachment; filename=project.zip" {
+		t.Fatalf("the zip = %d %v, want a download of project.zip", resp.StatusCode, resp.Header)
+	}
+	archive, err := zip.NewReader(strings.NewReader(body), int64(len(body)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, file := range archive.File {
+		names = append(names, file.Name)
+	}
+	slices.Sort(names)
+	if want := []string{"project/", "project/.hidden", "project/main.go", "project/sub/", "project/sub/inner.txt"}; !slices.Equal(names, want) {
+		t.Errorf("the zip holds %v, want %v: under the folder's name, no symlink", names, want)
 	}
 }

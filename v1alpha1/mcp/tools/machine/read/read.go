@@ -14,6 +14,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -206,11 +207,15 @@ func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	switch {
 	case info.IsDir():
 		out, content = directory(in.Path, requested, limit, read)
-		// Its uri is the directory as a gzipped tarball, made when it is
-		// fetched, from a .dir naming it: kept, as media's snapshot is, for
-		// its URL.
+		// Its uri is the directory as a gzipped tarball, a zip on Windows,
+		// made when it is fetched, from a .dir naming it: kept, as media's
+		// snapshot is, for its URL.
+		archive := ".tar.gz"
+		if runtime.GOOS == "windows" {
+			archive = ".zip"
+		}
 		if os.WriteFile(filepath.Join(outputDir, shellID+".dir"), []byte(path), 0o600) == nil {
-			out.URI = c.FileURL(filepath.Join(outputDir, shellID+".tar.gz"))
+			out.URI = c.FileURL(filepath.Join(outputDir, shellID+archive))
 		}
 	case media != "":
 		out = Out{Type: "media", Mime: media, Name: filepath.Base(path), URI: c.FileURL(snapshot)}
