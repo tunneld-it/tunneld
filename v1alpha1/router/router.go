@@ -13,7 +13,9 @@
 package router
 
 import (
+	"archive/tar"
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -28,6 +30,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"io/fs"
 	"log/slog"
 	"maps"
 	"math/big"
@@ -207,8 +210,9 @@ type routes struct {
 //	GET ControlPath+"ping"   200 "pong": this tunnel reaches this tunneld
 //	GET ControlPath+"files/<folder>/<name>"
 //	                         200 a file a machine tool keeps in its cache
-//	                         folder (see serveFile), to the secret or a URL
-//	                         signed for it (see signutil)
+//	                         folder, or a directory one names, as a tarball
+//	                         (see serveFile), to the secret or a URL signed
+//	                         for it (see signutil)
 //
 // and, once WithCache has been applied, whatever the cache's Handlers answer —
 // the default cache's being:
@@ -1394,6 +1398,16 @@ func serveFile(w http.ResponseWriter, req *http.Request) {
 		http.NotFound(w, req)
 		return
 	}
+	// A .tar.gz there is none of, but a .dir beside it names a directory,
+	// is that directory as a tarball as it is now.
+	if archived, ok := strings.CutSuffix(name, ".tar.gz"); ok {
+		if target, err := os.ReadFile(filepath.Join(cacheDir, folder, archived+".dir")); err == nil {
+			if _, err := os.Stat(filepath.Join(cacheDir, folder, name)); os.IsNotExist(err) {
+				serveTarball(w, req, string(target))
+				return
+			}
+		}
+	}
 	file, err := os.Open(filepath.Join(cacheDir, folder, name))
 	if err != nil {
 		http.NotFound(w, req)
@@ -1426,4 +1440,73 @@ func serveFile(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.Header().Set("Cache-Control", cacheControl)
 	http.ServeContent(w, req, name, info.ModTime(), file)
+}
+
+// serveTarball answers with the directory at dir as a gzipped tarball, as
+// it is now, streamed as it is read: everything in it, hidden or not, modes
+// kept, each under dir's own name so it unpacks into a folder of that name;
+// a symlink as the link it is, never followed, and a socket alone left out,
+// tar having no way to hold one. A download, named after dir.
+func serveTarball(w http.ResponseWriter, req *http.Request, dir string) {
+	if info, err := os.Stat(dir); err != nil || !info.IsDir() {
+		http.NotFound(w, req)
+		return
+	}
+	cacheControl := "private, no-store"
+	if expires, err := strconv.ParseInt(req.URL.Query().Get("expires"), 10, 64); err == nil {
+		cacheControl = "private, max-age=" + strconv.FormatInt(max(0, expires-time.Now().Unix()), 10)
+	}
+	w.Header().Set("Content-Type", "application/gzip")
+	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": filepath.Base(dir) + ".tar.gz"}))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "sandbox")
+	w.Header().Set("Cache-Control", cacheControl)
+	if req.Method == http.MethodHead {
+		return
+	}
+	compressed := gzip.NewWriter(w)
+	defer func() { _ = compressed.Close() }()
+	tarball := tar.NewWriter(compressed)
+	defer func() { _ = tarball.Close() }()
+	root := filepath.Base(dir)
+	_ = filepath.WalkDir(dir, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		rel, err := filepath.Rel(dir, path)
+		if err != nil {
+			return nil
+		}
+		info, err := entry.Info()
+		if err != nil {
+			return nil
+		}
+		link := ""
+		if info.Mode()&fs.ModeSymlink != 0 {
+			if link, err = os.Readlink(path); err != nil {
+				return nil
+			}
+		}
+		header, err := tar.FileInfoHeader(info, link)
+		if err != nil {
+			return nil
+		}
+		header.Name = filepath.ToSlash(filepath.Join(root, rel))
+		if entry.IsDir() {
+			header.Name += "/"
+		}
+		if !info.Mode().IsRegular() {
+			return tarball.WriteHeader(header)
+		}
+		file, err := os.Open(path)
+		if err != nil {
+			return nil
+		}
+		defer func() { _ = file.Close() }()
+		if err := tarball.WriteHeader(header); err != nil {
+			return err
+		}
+		_, err = io.CopyN(tarball, file, header.Size)
+		return err
+	})
 }

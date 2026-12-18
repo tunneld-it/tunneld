@@ -90,7 +90,8 @@ node to.
 ### Claude Code
 
 The tunneld plugin runs tunneld as an MCP server for Claude, which then serves
-your origins and drives a tunnel's terminal. Add this repository's marketplace
+your origins, drives a tunnel's terminal, and runs commands and reads and
+writes files on your machine in a shell you can watch. Add this repository's marketplace
 once, then install it:
 
 ```sh
