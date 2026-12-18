@@ -648,7 +648,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// "-" serves no shell as an origin, and the run's agent shell stands in:
 	// this machine's shell, as a run given nothing would expose, for the MCP
 	// terminal tools to type into and a person to watch at GET ControlPath.
-	var agentShell attach.AgentShell
+	var agentShell *attach.AgentShell
 	if slices.ContainsFunc(b.words(), func(w string) bool { return strings.TrimSpace(w) == "-" }) {
 		if shell := b.shell(log); shell != nil && shell.Len() > 0 {
 			if agentShell, err = attached.AgentShell(shell.At(0)); err != nil {

@@ -4,24 +4,359 @@
 package shell
 
 import (
+	"context"
+	"encoding/json"
 	"log/slog"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
+	v1 "github.com/tunneld-it/tunneld/v1"
+	"github.com/tunneld-it/tunneld/v1alpha1/attach"
+	attachshell "github.com/tunneld-it/tunneld/v1alpha1/attach/shell"
+	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool/tooltest"
+	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 )
 
-// TestShellIsNotImplemented pins shell as listed and called while it is a scaffold:
-// listed with its annotations and a description, and refusing every call as
-// a tool error saying it is not implemented yet.
-func TestShellIsNotImplemented(t *testing.T) {
-	listed := tooltest.Listed(t, Tool)
-	if listed.Description == "" || listed.Annotations == nil {
+// TestShellIsListed pins shell's listing: its annotations and a description.
+func TestShellIsListed(t *testing.T) {
+	if listed := tooltest.Listed(t, Tool); listed.Description == "" || listed.Annotations == nil {
 		t.Errorf("listed as %+v, want its annotations and a description", listed)
 	}
-	status, body := tooltest.Call(t, Tool, tool.Context{Log: slog.New(slog.DiscardHandler)}, nil, `{"command":"true"}`)
-	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "shell is not implemented yet") {
-		t.Errorf("shell = %d %s, want a tool error saying it is not implemented yet", status, body)
+}
+
+// TestShell pins a call: on a run without an agent shell, refused saying it
+// has none; on a run with one, the command typed into it, named by a shellID
+// whose files it leaves its pid, status and output in, a workdir that is no
+// directory refused first, and a command past its timeout moved to the
+// background.
+func TestShell(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	log := slog.New(slog.DiscardHandler)
+	status, body := tooltest.Call(t, Tool, tool.Context{Log: log}, nil, `{"command":"true"}`)
+	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "has no agent shell") {
+		t.Errorf("shell on a run without an agent shell = %d %s, want a tool error saying it has none", status, body)
 	}
+
+	if runtime.GOOS == "windows" {
+		t.Skip("no shell to serve")
+	}
+	sh, err := exec.LookPath("sh")
+	if err != nil {
+		t.Skip("no sh on $PATH")
+	}
+	attached, err := attach.New(attach.WithTargets(attachshell.New())).Attach(t.Context(), origins.New(), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = attached.Close() }()
+	agentShell, err := attached.AgentShell(origins.NewOrigin(&url.URL{Scheme: "exec", Path: sh}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := tool.Context{Shell: agentShell, Cache: cache.New(cache.WithDir(""), cache.WithTracking(map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"})), Log: log}
+	status, body = tooltest.Call(t, Tool, c, nil, `{"command":"true"}`)
+	if status != 200 || strings.Contains(body, `"isError":true`) {
+		t.Errorf("shell on a run with an agent shell = %d %s, want an answer", status, body)
+	}
+
+	// It names the command by the random part of its output file's name,
+	// answers the agent shell's watch page, and keeps only the output file
+	// once the command has ended.
+	shellID := regexp.MustCompile(`"shellID":"([0-9]+)"`).FindStringSubmatch(body)
+	var fullOutputPath []byte
+	if shellID != nil {
+		fullOutputPath, _ = json.Marshal(filepath.Join(cacheDir, "shell", shellID[1]+".out"))
+	}
+	if shellID == nil || !strings.Contains(body, `"fullOutputPath":`+string(fullOutputPath)) {
+		t.Fatalf("shell = %s, want a shellID naming its output file under %s", body, filepath.Join(cacheDir, "shell"))
+	}
+	if !strings.Contains(body, `"watch_url":"https://0tabc.tunneld.domain/_tunneld"`) || !strings.Contains(body, `"exitCode":0`) || strings.Contains(body, `"pid":0`) || !strings.Contains(body, `"pid":`) {
+		t.Errorf("shell = %s, want its watch_url, exit code 0 and pid", body)
+	}
+	for _, file := range []string{".pid", ".code", ".code.part"} {
+		if _, err := os.Stat(filepath.Join(cacheDir, "shell", shellID[1]+file)); !os.IsNotExist(err) {
+			t.Errorf("%s%s left behind once the command ended: %v", shellID[1], file, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(cacheDir, "shell", shellID[1]+".out")); err != nil {
+		t.Errorf("%s.out not kept: %v", shellID[1], err)
+	}
+
+	// A workdir that is no directory is refused, saying which, a relative
+	// one by its absolute path.
+	wd, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for workdir, says := range map[string]string{
+		"/no/such/dir": "Working directory does not exist: /no/such/dir",
+		"no/such/dir":  "Working directory does not exist: " + filepath.Join(wd, "no/such/dir"),
+		sh:             "Working directory is not a directory: " + sh,
+	} {
+		status, body = tooltest.Call(t, Tool, c, nil, `{"command":"true","workdir":"`+workdir+`"}`)
+		if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, says) {
+			t.Errorf("shell in %s = %d %s, want a tool error saying %q", workdir, status, body, says)
+		}
+	}
+
+	// Each answer, never a tool error, carries what the command left.
+	call := func(args string) Out {
+		t.Helper()
+		status, body := tooltest.Call(t, Tool, c, nil, args)
+		var reply struct {
+			Result struct {
+				IsError           bool `json:"isError"`
+				StructuredContent Out  `json:"structuredContent"`
+			} `json:"result"`
+		}
+		data := strings.TrimSpace(body[strings.Index(body, "data: ")+len("data: "):])
+		if status != 200 || json.Unmarshal([]byte(data), &reply) != nil || reply.Result.IsError {
+			t.Fatalf("shell %s = %d %s, want an answer", args, status, body)
+		}
+		return reply.Result.StructuredContent
+	}
+	workdir, err := json.Marshal(cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	exitCode := func(out Out) string {
+		if out.ExitCode == nil {
+			return "null"
+		}
+		return strconv.Itoa(*out.ExitCode)
+	}
+	for _, tc := range []struct {
+		args, output, exitCode, signal string
+		truncated, killed              bool
+	}{
+		{args: `{"command":"printf 'a\\nb'"}`, output: "a\nb", exitCode: "0"},
+		{args: `{"command":"echo err >&2; exit 3"}`, output: "err\n", exitCode: "3"},
+		{args: `{"command":"pwd","workdir":` + string(workdir) + `}`, output: cacheDir + "\n", exitCode: "0"},
+		{args: `{"command":"sh -c 'kill -TERM $$'"}`, exitCode: "null", signal: "SIGTERM"},
+		// Past 128 by more than any signal: its own exit code.
+		{args: `{"command":"exit 200"}`, exitCode: "200"},
+		{args: `{"command":"exit 255"}`, exitCode: "255"},
+		{args: `{"command":"seq 1 200"}`, output: "1\n2\n3", exitCode: "0", truncated: true},
+		// A comment it ends with cuts off nothing.
+		{args: `{"command":"echo hi # a note"}`, output: "hi\n", exitCode: "0"},
+		// One of several lines runs them all, after a comment naming it.
+		{args: `{"command":"echo one\necho two"}`, output: "one\ntwo\n", exitCode: "0"},
+		// A question gets no answer, at once, not after its timeout.
+		{args: `{"command":"read line; echo \"got:$line\"","timeout":3000}`, output: "got:\n", exitCode: "0"},
+		// Its own subshell killed: no status is ever written.
+		{args: `{"command":"kill -9 $(cat \"$(ls -t ` + filepath.Join(cacheDir, "shell") + `/*.pid | head -1)\")"}`, exitCode: "null", killed: true},
+	} {
+		out := call(tc.args)
+		if out.WallTimeSeconds > 2 {
+			t.Errorf("shell %s took %.1fs, want it over at once", tc.args, out.WallTimeSeconds)
+		}
+		if !strings.HasPrefix(out.Output, tc.output) || exitCode(out) != tc.exitCode || out.Signal != tc.signal || out.Truncated != tc.truncated || (out.Killed != "") != tc.killed || out.PID == 0 {
+			t.Errorf("shell %s = %+v, want output %q, exit code %s, signal %q, truncated %v, killed %v and a pid", tc.args, out, tc.output, tc.exitCode, tc.signal, tc.truncated, tc.killed)
+		}
+		if tc.truncated && !strings.HasSuffix(out.Output, "[output truncated to preview; full output saved to "+out.FullOutputPath+"]") {
+			t.Errorf("shell %s = %q, want a preview naming %s", tc.args, out.Output, out.FullOutputPath)
+		}
+	}
+
+	// One left open never starts: refused once its timeout passes, the line
+	// thrown away, and the shell takes the next.
+	status, body = tooltest.Call(t, Tool, c, nil, `{"command":"echo \"open","timeout":300}`)
+	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "never started") {
+		t.Errorf("shell with a quote left open = %d %s, want a tool error saying it never started", status, body)
+	}
+	if next := call(`{"command":"echo closed"}`); next.Output != "closed\n" {
+		t.Errorf("shell after one left open = %+v, want it run", next)
+	}
+
+	// Past its timeout, the command goes on in the background, and the shell
+	// takes the next one at once, not once the first has ended.
+	out := call(`{"command":"sleep 2; echo late","timeout":200}`)
+	if !strings.Contains(out.Output, "did not finish within its timeout of 0.2 seconds and was moved to the background") || out.ExitCode != nil {
+		t.Errorf("shell past its timeout = %+v, want it moved to the background", out)
+	}
+	if next := call(`{"command":"echo next"}`); next.Output != "next\n" || exitCode(next) != "0" || next.WallTimeSeconds > 1.5 {
+		t.Errorf("shell after one moved to the background = %+v, want it run", next)
+	}
+	code := filepath.Join(cacheDir, "shell", out.ShellID+".code")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		got, _ := os.ReadFile(code)
+		output, _ := os.ReadFile(out.FullOutputPath)
+		if strings.TrimSpace(string(got)) == "0" && strings.Contains(string(output), "late") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s = %q, %s = %q: want the command moved to the background to have gone on, printed late and exited 0", out.FullOutputPath, output, code, got)
+		}
+	}
+
+	// In the background, it answers once the command has started, the shell
+	// takes the next one at once, and the command goes on to end; given a
+	// timeout, it is stopped when that passes.
+	out = call(`{"command":"sleep 1; echo bg","background":true}`)
+	if !strings.HasPrefix(out.Output, "Command moved to the background (shell ID: "+out.ShellID+").\nPID: "+strconv.Itoa(out.PID)+"\nOutput is streaming to: "+out.FullOutputPath) || out.PID == 0 || out.ExitCode != nil || out.WallTimeSeconds > 0.9 {
+		t.Errorf("shell in the background = %+v, want it answered at once, naming its shell ID, pid and output", out)
+	}
+	if next := call(`{"command":"echo next"}`); next.Output != "next\n" || next.WallTimeSeconds > 0.9 {
+		t.Errorf("shell after one in the background = %+v, want it run at once", next)
+	}
+	code = filepath.Join(cacheDir, "shell", out.ShellID+".code")
+	for deadline := time.Now().Add(10 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		got, _ := os.ReadFile(code)
+		output, _ := os.ReadFile(out.FullOutputPath)
+		if strings.TrimSpace(string(got)) == "0" && string(output) == "bg\n" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s = %q, %s = %q: want the command in the background to have printed bg and exited 0", out.FullOutputPath, output, code, got)
+		}
+	}
+	if screen, err := agentShell.Terminal(); err != nil || slices.Contains(screen.Screen().Rows, "bg") {
+		t.Errorf("the agent shell's screen shows what the command in the background printed: %v", err)
+	}
+	// One that reads its input reads nothing, and is not stopped for reading
+	// the terminal: it ends, before its answer or after.
+	out = call(`{"command":"read line; echo read","background":true}`)
+	code = filepath.Join(cacheDir, "shell", out.ShellID+".code")
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		if got, _ := os.ReadFile(code); exitCode(out) == "0" || strings.TrimSpace(string(got)) == "0" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("shell in the background reading its input = %+v: not ended after 5s", out)
+		}
+	}
+	out = call(`{"command":"sleep 5; echo never","background":true,"timeout":300}`)
+	for deadline := time.Now().Add(3 * time.Second); alive(out.PID); time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("shell in the background with a timeout of 300ms = %+v: still running after 3s", out)
+		}
+	}
+	if output, _ := os.ReadFile(out.FullOutputPath); strings.Contains(string(output), "never") {
+		t.Errorf("%s = %q, want the command stopped before it printed", out.FullOutputPath, output)
+	}
+	for deadline := time.Now().Add(3 * time.Second); ; time.Sleep(20 * time.Millisecond) {
+		_, err := os.Stat(filepath.Join(cacheDir, "shell", out.ShellID+".pid"))
+		if os.IsNotExist(err) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("%s.pid left behind once its command was stopped: %v", out.ShellID, err)
+		}
+	}
+
+	// Two calls at once take turns: each runs its own command and answers
+	// its own output, every time.
+	for range 3 {
+		reads, echoes := make(chan string), make(chan string)
+		go func() {
+			_, body := tooltest.Call(t, Tool, c, nil, `{"command":"read line; echo \"read:$line\""}`)
+			reads <- body
+		}()
+		go func() { _, body := tooltest.Call(t, Tool, c, nil, `{"command":"echo b"}`); echoes <- body }()
+		read, echo := <-reads, <-echoes
+		if !strings.Contains(read, `"output":"read:\n"`) || !strings.Contains(echo, `"output":"b\n"`) {
+			t.Errorf("shell twice at once = %s and %s, want each its own command's output", read, echo)
+		}
+	}
+
+	// A cancelled call stops its command with Ctrl-C, and the shell takes the
+	// next one at once.
+	cancelled, cancel := context.WithCancel(t.Context())
+	time.AfterFunc(300*time.Millisecond, cancel)
+	_, out, err = run()(c, cancelled, &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "shell"}}, In{Command: "sleep 5"})
+	if err != nil || out.Killed != "killed" {
+		t.Errorf("shell cancelled = %+v, %v, want it killed", out, err)
+	}
+	if next := call(`{"command":"echo after"}`); next.Output != "after\n" || next.WallTimeSeconds > 1.5 {
+		t.Errorf("shell after one cancelled = %+v, want it run", next)
+	}
+}
+
+// TestShellBusy pins shell beside a person at the agent shell: a command
+// they started is waited out, in a shell that marks when its commands start,
+// and a full-screen program they have open is refused.
+func TestShellBusy(t *testing.T) {
+	t.Setenv(v1.CacheDirEnv, t.TempDir())
+	if runtime.GOOS == "windows" {
+		t.Skip("no shell to serve")
+	}
+	program, err := exec.LookPath("zsh")
+	if err != nil {
+		if program, err = exec.LookPath("bash"); err != nil {
+			t.Skip("no zsh or bash on $PATH")
+		}
+	}
+	log := slog.New(slog.DiscardHandler)
+	attached, err := attach.New(attach.WithTargets(attachshell.New())).Attach(t.Context(), origins.New(), log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = attached.Close() }()
+	agentShell, err := attached.AgentShell(origins.NewOrigin(&url.URL{Scheme: "exec", Path: program}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(args string) (int, string) {
+		return tooltest.Call(t, Tool, tool.Context{Shell: agentShell, Log: log}, nil, args)
+	}
+	person, err := agentShell.Terminal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor := func(what string, until func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); !until(); time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("the agent shell never showed %s", what)
+			}
+		}
+	}
+	if _, err := person.Send("person", attach.Input{Text: "sleep 1"}, attach.Input{Key: "Enter"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the person's command running", func() bool { _, running := person.Running(); return running })
+	started := time.Now()
+	if status, body := call(`{"command":"echo after"}`); status != 200 || strings.Contains(body, `"isError":true`) || !strings.Contains(body, `"output":"after\n"`) || time.Since(started) < 300*time.Millisecond {
+		t.Errorf("shell while a person's command runs = %d %s after %v, want it run once theirs has ended", status, body, time.Since(started))
+	}
+	// The comment naming it comes first on the screen, and is a comment.
+	rows := strings.Join(person.Screen().Rows, "\n")
+	if !strings.Contains(rows, "· shell ") || !strings.Contains(rows, "# $ echo after") || strings.Contains(rows, "not found") {
+		t.Errorf("the agent shell's screen = %s, want the comments naming the call and the command, and no error for them", rows)
+	}
+	// One that reads its input never gets this call's line: the call is
+	// refused once its timeout passes.
+	if _, err := person.Send("person", attach.Input{Text: "read line"}, attach.Input{Key: "Enter"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the person's read running", func() bool { _, running := person.Running(); return running })
+	if status, body := call(`{"command":"echo typed","timeout":300}`); status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "was running another command") {
+		t.Errorf("shell while a person's command reads its input = %d %s, want a tool error saying the shell was running another command", status, body)
+	}
+	if _, err := person.Send("person", attach.Input{Key: "Enter"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the person's read ended", func() bool { _, running := person.Running(); return !running })
+	if _, err := person.Send("person", attach.Input{Text: `printf '\033[?1049h'; sleep 1; printf '\033[?1049l'`}, attach.Input{Key: "Enter"}); err != nil {
+		t.Fatal(err)
+	}
+	waitFor("the full-screen program", func() bool { return person.Screen().AltScreen })
+	if status, body := call(`{"command":"echo refused"}`); status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "full-screen program") {
+		t.Errorf("shell while a full-screen program is open = %d %s, want a tool error saying so", status, body)
+	}
+	waitFor("the full-screen program gone", func() bool { _, running := person.Running(); return !running && !person.Screen().AltScreen })
+
 }

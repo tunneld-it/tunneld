@@ -728,9 +728,9 @@ func (m mirrorableAttacher) Show(ctx context.Context, _ io.Reader, _ io.Writer) 
 
 func (f *fakeAttacher) Close() error { f.closed = true; return nil }
 
-func (f *fakeAttacher) AgentShell(origin v1.Origin) (attach.AgentShell, error) {
+func (f *fakeAttacher) AgentShell(origin v1.Origin) (*attach.AgentShell, error) {
 	f.agentShell = &origin
-	return attach.AgentShell{At: &url.URL{Scheme: "http", Host: "127.0.0.1:1"}}, nil
+	return nil, nil
 }
 
 // Mirror is where compose output would copy the served origins' lines.
