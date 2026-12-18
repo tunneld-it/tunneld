@@ -2080,8 +2080,8 @@ func TestAgentShell(t *testing.T) {
 	reached("a")
 }
 
-// TestAgentShellPrograms pins which program an agent shell runs: zsh, bash,
-// sh, ksh or dash as named; any other, sh in its place; and with no sh on this
+// TestAgentShellPrograms pins which program an agent shell runs, as Program
+// names it too: zsh, bash, sh, ksh or dash as named; any other, sh in its place; and with no sh on this
 // machine, no agent shell at all.
 func TestAgentShellPrograms(t *testing.T) {
 	sh, err := exec.LookPath("sh")
@@ -2106,12 +2106,17 @@ func TestAgentShellPrograms(t *testing.T) {
 				t.Fatal(err)
 			}
 			defer func() { _ = attached.Close() }()
-			_, err = attached.AgentShell(mustOrigins(t, "exec://"+tc.program)[0])
+			agentShell, err := attached.AgentShell(mustOrigins(t, "exec://"+tc.program)[0])
 			switch {
 			case tc.want == "" && err == nil:
 				t.Errorf("served %q, want no agent shell", programs.asked)
 			case tc.want != "" && (err != nil || len(programs.asked) != 1 || programs.asked[0] != tc.want):
 				t.Errorf("served %q, %v; want %s", programs.asked, err, tc.want)
+			case tc.want != "":
+				// Program names what it runs, sh when sh stands in.
+				if program, err := agentShell.Program(); err != nil || program != tc.want {
+					t.Errorf("Program() = %q, %v; want %s", program, err, tc.want)
+				}
 			}
 		})
 	}

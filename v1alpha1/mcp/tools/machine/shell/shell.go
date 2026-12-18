@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -309,37 +310,40 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 	}
 
-	// The script is sourced, so it runs in the agent shell itself, its
-	// aliases and functions included, Ctrl-Z and bg working on it as on
-	// any line typed there. Run, not Send, so the shell is known to be
-	// back at its prompt.
-	_, typed, err := terminal.Run(c.Caller(ctx), attach.Input{Text: ". " + quote(files.Script)}, attach.Input{Key: "Enter"})
+	// A script the agent shell cannot read is refused before anything is
+	// typed, as its own parser says: read with -n, which runs nothing, by
+	// the program the agent shell runs, outside the terminal.
+	program, err := c.Shell.Program()
 	if err != nil {
 		files.RemoveStatus()
 		c.Logged(ctx, "shell", "refused", start)
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 	}
+	if parsed, err := exec.CommandContext(ctx, program, "-n", files.Script).CombinedOutput(); err != nil {
+		files.RemoveStatus()
+		c.Logged(ctx, "shell", "refused", start)
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command never started: " + filepath.Base(program) + " could not read it:\n" + strings.TrimSpace(string(parsed))}}}, out, nil
+	}
 
-	// Back at its prompt with no subshell ever started, in the foreground,
-	// the shell could not read the script: it never started.
-	ended, signalled, neverStarted := false, false, false
-	for !ended && !signalled && !neverStarted && ctx.Err() == nil {
+	// The script is sourced, so it runs in the agent shell itself, its
+	// aliases and functions included, Ctrl-Z and bg working on it as on
+	// any line typed there.
+	if _, err := terminal.Send(c.Caller(ctx), attach.Input{Text: ". " + quote(files.Script)}, attach.Input{Key: "Enter"}); err != nil {
+		files.RemoveStatus()
+		c.Logged(ctx, "shell", "refused", start)
+		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+	}
+
+	ended, signalled := false, false
+	for !ended && !signalled && ctx.Err() == nil {
 		if in.Background && files.Subshell() > 0 {
 			break
 		}
 		ended, signalled = files.Ended()
-		if line, ok := terminal.Command(typed); !in.Background && !ended && ok && line.Ended() && files.Subshell() == 0 {
-			neverStarted = true
-		}
 		select {
 		case <-ctx.Done():
 		case <-time.After(25 * time.Millisecond):
 		}
-	}
-	if neverStarted {
-		files.RemoveStatus()
-		c.Logged(ctx, "shell", "refused", start)
-		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command never started: the shell could not read it, a quote or bracket left open perhaps. Its error is on the agent shell's screen."}}}, out, nil
 	}
 	running := !ended && !signalled
 	timedOut := running && !in.Background && errors.Is(ctx.Err(), context.DeadlineExceeded)
