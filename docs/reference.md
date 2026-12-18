@@ -179,11 +179,12 @@ Everything else is the origins', passed through exactly as it was sent.
 | `GET /_tunneld/ping` | none | `200 pong`: the edge, the tunnel and tunneld are all up, whatever state the origins are in |
 | `GET /_tunneld/.env` | token | the run's cache file as last saved — `TUNNELD_TOKEN` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
 | `POST /_tunneld/mcp` | token, or a token for it from anyone signed in at the provider on an unprotected tunnel or, on an SSO tunnel, a listed person | an [MCP](https://modelcontextprotocol.io) server for agents: see [Agents](#agents) |
+| `GET /_tunneld/files/<folder>/<name>` | token, or a URL signed for it | a file a [machine tool](#agents) keeps in its cache folder (`read`, `shell`, `write` or `edit` under the cache directory), never one at the cache's root; a `.tar.gz` there is none of, whose `.dir` beside it names a directory, is that directory as a gzipped tarball, streamed as it is walked. A browser shows an image, a PDF or plain text, unless `download=1` asks for a download; any other type, HTML and SVG included, is a download. `nosniff` and `Content-Security-Policy: sandbox` on all |
 | `GET /_tunneld/client.json` | none | the tunnel's own OAuth client, a [Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/): see [Single Sign-On](#single-sign-on) |
 | `GET /_tunneld/callback` | none | where the provider sends a browser back after it signs in |
 
-Everything but `ping`, the login pages and the sign-in's two routes needs
-`Authorization: token <secret>`, the running tunnel's secret base64-encoded:
+Everything but `ping`, the login pages, the sign-in's two routes and a
+file opened by a URL signed for it needs `Authorization: token <secret>`, the running tunnel's secret base64-encoded:
 the `s` of its `TUNNELD_TOKEN`, exactly as the token carries it, so whoever
 holds the token holds the secret. On a tunnel set to [Single Sign-On](#single-sign-on), a listed
 person's access token opens it too, `.env` excepted: `.env` takes the secret
@@ -275,6 +276,12 @@ It offers these tools so far:
 | `origin_remove` | `tunnel:origins`, as for `origin_add` | not implemented yet: a tool error saying so, as `origin_add` does. It is to remove an origin, `origin` its ID or public address, answering `{machine, session}` |
 | `share` | `tunnel:origins`, for a port only; the client that started tunneld, over stdio, and the tunnel's secret need no token, and only they may start a program; a token an unowned public tunnel let in is refused | shares what `tunneld 'npm run dev' :3000` would, answering `{machine, sessions}`, each session's `address` its `?<id>`. `exec` is one program and its arguments as typed in a terminal (`npm run dev --port 3000`); no shell runs it, so a line one would act on (`;`, `|`, `&&`, `2>&1`, `$VAR`, `$(…)`, a glob) is refused, and `bash -c '…'` asks for a shell. `port` is a port on this machine, a number or its text, shared as `http://localhost:<port>`. Give either or both; both share the program, then its port. With `exec` only, `workdir` is the absolute directory the program runs in and `env` names to values added to its environment; neither is in an address, an ID, the run's file or `-l`. A refusal shares nothing |
 | `shared` | as `terminal_sessions` | everything the tunnel shares, `{machine, sessions}`, each session as `terminal_sessions` gives one |
+| `shell` | none beyond opening the server | runs `command` in the agent shell, as a person at it would; see [the machine tools](#the-machine-tools) |
+| `read` | none beyond opening the server | a page of a text file, a directory's entries, or any other file as media, by a URL signed for ten minutes; see [the machine tools](#the-machine-tools) |
+| `write` | none beyond opening the server | writes `content` to `path` through the agent shell, answering the patch; see [the machine tools](#the-machine-tools) |
+| `edit` | none beyond opening the server | replaces `oldString` with `newString` in `path`, OpenCode's way, written through `write`; see [the machine tools](#the-machine-tools) |
+| `wait` | none beyond opening the server | waits for one of the caller's background commands to end, at most about 4.5 minutes |
+| `cancel` | none beyond opening the server | stops the caller's background commands by `ids` |
 | `unshare` | `tunnel:origins`, for a port only, as for `share` | stops sharing what `share` (or `origin_add`) shared, by `id`, or by its address: it leaves the run, a program ends, and every served origin is told its address again; the others keep theirs. Answers `{machine, sessions}`, the session unshared. What tunneld was started with is refused (`not_shared`) |
 
 **The agent shell.** On a run started with `-`, a terminal tool given no
@@ -282,6 +289,97 @@ It offers these tools so far:
 carry `watch_url`, the address of its read-only page for a person to watch;
 a `url` still names an origin, a program it shared included, with no
 `watch_url`.
+
+#### The machine tools
+
+`shell`, `read`, `write`, `edit`, `wait` and `cancel` are OpenCode's file and
+shell tools, under OpenCode's names, with its inputs, its outputs and the
+text its model reads. They act on the machine tunneld runs on, and only on a
+run with an [agent shell](#no-arguments-at-all): each is run there, as a
+person at it would, so a person watching its page sees what an agent does.
+On a run without one, `shell`, `read`, `write` and `edit` are refused.
+
+**How a call runs.** tunneld writes the command into a script,
+`<cache>/<tool>/<id>.sh`, and types one line into the agent shell,
+`. '<id>.sh'`, so it runs there with its aliases and functions. Before that,
+the agent shell's own program reads the script with `-n`, which runs
+nothing, and a script it cannot read (a quote left open) is refused with its
+words, nothing typed. The script draws a box on the terminal, never into the
+output, as wide as the terminal: its top names the client, the tool, the
+call's `shellID` and the time; inside, the command, each line wrapped to
+fit, a control character drawn as `cat -v` draws it (`^[`, `^M`) and never
+acted on; its bottom the `workdir`, the timeout and whether in the
+background, when given. Then the command, in a subshell of its own inside
+one that `cd`s to `workdir`, so the agent shell stays where it is, with
+`/dev/null` as its input: a question gets no answer, at once. Its output and
+errors go through `tee` into `<id>.out`, which is kept; its status into
+`<id>.part`, moved to `<id>.code` once all its output is written. The agent
+shell is zsh, bash, sh, ksh or dash, and `sh` stands in for any other. One
+call types at a time; a full-screen program on the screen is refused, and a
+command still running there is waited out, both for no longer than the
+call's timeout. A NUL byte in a command, a path or `workdir` is refused, and
+so is a cache directory, or a tool's folder in it, that group or others can
+write.
+
+**`shell`.** `timeout` is 120000 ms when left out or 0, at most 600000. Past
+it the command is moved to the background as a person would move it,
+`Ctrl-Z` then `bg`, and the answer says so; a cancelled call presses
+`Ctrl-C`. `background: true` runs the command as a job of its own, its
+output into `<id>.out` alone, not the screen, and answers once it has
+started; with a `timeout` too, it is stopped when that passes (SIGTERM to its
+process group). The answer is OpenCode's `{shellID, exitCode, signal,
+killed, truncated, fullOutputPath, pid, wallTimeSeconds, output}`, and
+`watch_url`: `exitCode` is null and `signal` the `SIG` name for a status of
+129 to 192 (257 to 320 in ksh93); `output` past 150 lines or 8000 characters
+is a preview naming the `.out` file. `shellID` and `fullOutputPath` are in
+every answer, not only a running command's, so any call can be traced to its
+output. A non-zero exit is an answer, never a tool error.
+
+**Background commands.** A command still running when `shell` answers is a
+job of its caller's. The server is stateless and can tell a client nothing
+between calls, so every tool's answer to that caller carries each of its
+jobs that has ended since, once, as OpenCode's `<background-result kind=…
+id=… state=… command=…>`: its output, then its exit code unless 0. `wait`
+answers at once with a job that has ended, or that nothing is running;
+otherwise it waits for one to end, for the call to, or for about 4.5
+minutes, and answers OpenCode's sections, claiming each job it reports.
+`cancel` stops each running job it is given (SIGTERM to its process group),
+so nothing reports it; one that has ended is left to be reported, and an id
+not the caller's is missing.
+
+**`write` and `edit`.** `write` types only the write, `cat > '<path>' <<'EOF'`,
+the content, `EOF`: `EOF_`, `EOF__` and on past any line of the content that
+is `EOF` already; content with no final newline is cut to its length by
+`head -c`, and empty content is `: >`. tunneld makes the file's directory,
+keeps a byte-order mark the file began with, and answers `{type, filePath,
+structuredPatch}`, the patch from the file as it was to as it reads back.
+`edit` finds `oldString` as OpenCode does, exactly, then ignoring
+typographic quote, dash and space variants, then whitespace ending each
+line, in the LF view `read` gives, keeping the file's line endings (an edit
+whose strings differ only in `\r` changes them), and writes the result
+through `write`. More than one match is refused unless `replaceAll`; a miss
+names the closest lines, numbered as `read` numbers them, or says
+`newString` is in the file already.
+
+**`read`.** The agent shell copies a text file's page (`sed -n`), a
+directory's listing (`ls -1Ap`) or any other file (`cp`) into a snapshot in
+`read`'s folder; the screen shows the page's size, the listing, or the file's
+type and size. A page is at most 2000 lines or 50 KB, numbered `<line>:
+<content>`, the byte-order mark and CRs dropped; a line longer than a page is
+its first 2,000 characters; an offset below 1 counts back from the end, and
+one past the end answers the last lines, saying so; a NUL byte in a text
+file is refused. A directory is its entries, folders first and marked `/`.
+A file not there is `File not found`, with up to three names close to it,
+or the nearest folder that is there. A file is typed by its first bytes as a
+browser types them; any not text is media, up to 20 MB: PNG, JPEG, GIF and
+WebP given to the model as an image, audio as audio, a PDF whole, anything
+else by its URL alone. Its `uri` is a URL on the tunnel signed for ten
+minutes, `https://<host>/_tunneld/files/read/<id>.<ext>?expires=…&signature=…`;
+a directory's is `…/<id>.tar.gz`, the directory as a tarball made when it is
+fetched: everything in it, a symlink as the link it is, under the
+directory's own name. The signature is an HMAC-SHA256 keyed by the tunnel's
+secret, over the path and when it expires; the snapshot is kept that long,
+and a page's or listing's removed once answered.
 
 **Commands, and how they exit.** The shell tunneld starts marks its commands
 (OSC 133): a prompt, a command starting, and a command ending with its
