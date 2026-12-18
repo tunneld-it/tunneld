@@ -126,15 +126,23 @@ func TestRead(t *testing.T) {
 	file("tree/A.txt", "")
 	file("tree/z/inner.txt", "")
 	tree := filepath.Join(dir, "tree")
-	if got := read(tree, 0, 0); got.IsError || !slices.Equal(got.StructuredContent.Entries, []string{"z/", "A.txt", "b.txt"}) || got.Content[0].Text != "Read directory "+tree+", entries 1-3\nz/\nA.txt\nb.txt" {
+	got := read(tree, 0, 0)
+	if got.IsError || !slices.Equal(got.StructuredContent.Entries, []string{"z/", "A.txt", "b.txt"}) || got.Content[0].Text != "Read directory "+tree+", entries 1-3\nz/\nA.txt\nb.txt" {
 		t.Errorf("read of a directory = %+v, want its folders first, then its files", got)
+	}
+	// Its uri is the directory as a tarball when fetched, from a .dir naming it.
+	tarball, _ := url.Parse(got.StructuredContent.URI)
+	if tarball == nil || tarball.Host != "0tabc.tunneld.domain" || !strings.HasSuffix(tarball.Path, ".tar.gz") || tarball.Query().Get("signature") == "" {
+		t.Errorf("read of a directory's uri = %q, want a signed URL to its tarball", got.StructuredContent.URI)
+	} else if named, err := os.ReadFile(filepath.Join(cacheDir, strings.TrimSuffix(strings.TrimPrefix(tarball.Path, "/_tunneld/files/"), ".tar.gz")+".dir")); err != nil || string(named) != tree {
+		t.Errorf("the .dir for %s = %q, %v; want it naming %s", tarball.Path, named, err, tree)
 	}
 	if got := read(tree, 2, 1); got.IsError || got.Content[0].Text != "Read directory "+tree+", entries 2-2\nA.txt\n[Output truncated. Continue reading with offset: 3]" {
 		t.Errorf("read of a directory's page = %+v", got)
 	}
 
 	png := file("logo.png", "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR rest of it")
-	got := read(png, 0, 0)
+	got = read(png, 0, 0)
 	uri, _ := url.Parse(got.StructuredContent.URI)
 	if got.IsError || len(got.Content) != 2 || got.Content[0].Text != "Image read successfully" || got.Content[1].Type != "image" || got.Content[1].MIMEType != "image/png" ||
 		got.StructuredContent.Type != "media" || got.StructuredContent.Name != "logo.png" || uri == nil || uri.Host != "0tabc.tunneld.domain" || !strings.HasPrefix(uri.Path, "/_tunneld/files/read/") || uri.Query().Get("signature") == "" {

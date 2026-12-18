@@ -8,7 +8,9 @@ package router
 // plain HTTP to its listener — no tunnel, no edge.
 
 import (
+	"archive/tar"
 	"cmp"
+	"compress/gzip"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -17,6 +19,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -2494,5 +2497,82 @@ func TestServeFile(t *testing.T) {
 		if tc.status == 200 && (resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox") {
 			t.Errorf("%s answered without nosniff and a sandbox: %v", name, resp.Header)
 		}
+	}
+}
+
+// TestServeTarball pins a directory's tarball: fetched by a URL signed for
+// the .tar.gz a .dir beside it names, the directory as it is then, under its
+// own name, everything in it, hidden files too, its modes kept, a symlink as
+// the link it is, never followed; a download named after it; none for a
+// directory no longer there.
+func TestServeTarball(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	project := filepath.Join(t.TempDir(), "project")
+	for name, content := range map[string]string{"main.go": "package main\n", ".hidden": "h\n", "sub/inner.txt": "inner\n", "run.sh": "#!/bin/sh\n"} {
+		path := filepath.Join(project, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chmod(filepath.Join(project, "run.sh"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("/etc", filepath.Join(project, "outside")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(cacheDir, "read"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for name, target := range map[string]string{"7.dir": project, "8.dir": filepath.Join(project, "gone")} {
+		if err := os.WriteFile(filepath.Join(cacheDir, "read", name), []byte(target), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := []byte("the tunnel's secret")
+	base := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
+	signed := func(name string) string {
+		expires := time.Now().Add(10 * time.Minute)
+		path := ControlPath + "files/" + name
+		return base + "files/" + name + "?expires=" + strconv.FormatInt(expires.Unix(), 10) + "&signature=" + signutil.Signature(secret, path, expires)
+	}
+	resp, body := ask(t, "GET", signed("read/7.tar.gz"), "")
+	if resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "application/gzip" || resp.Header.Get("Content-Disposition") != "attachment; filename=project.tar.gz" {
+		t.Fatalf("the tarball = %d %v, want a download of project.tar.gz", resp.StatusCode, resp.Header)
+	}
+	decompressed, err := gzip.NewReader(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	tarball := tar.NewReader(decompressed)
+	modes, links := map[string]os.FileMode{}, map[string]string{}
+	for {
+		header, err := tarball.Next()
+		if err == io.EOF {
+			break
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		modes[header.Name] = header.FileInfo().Mode().Perm()
+		if header.Typeflag == tar.TypeSymlink {
+			links[header.Name] = header.Linkname
+		}
+	}
+	names := slices.Sorted(maps.Keys(modes))
+	if want := []string{"project/", "project/.hidden", "project/main.go", "project/outside", "project/run.sh", "project/sub/", "project/sub/inner.txt"}; !slices.Equal(names, want) {
+		t.Errorf("the tarball holds %v, want %v: under the folder's name, the symlink as a link alone", names, want)
+	}
+	if links["project/outside"] != "/etc" {
+		t.Errorf("the tarball's symlinks = %v, want project/outside a link to /etc", links)
+	}
+	if modes["project/run.sh"] != 0o755 {
+		t.Errorf("run.sh's mode in the tarball = %v, want 0755", modes["project/run.sh"])
+	}
+	if resp, _ := ask(t, "GET", signed("read/8.tar.gz"), ""); resp.StatusCode != 404 {
+		t.Errorf("the tarball of a directory gone = %d, want 404", resp.StatusCode)
 	}
 }
