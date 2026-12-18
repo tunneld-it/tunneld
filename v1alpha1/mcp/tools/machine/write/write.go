@@ -6,14 +6,15 @@ package write
 
 import (
 	"context"
+	"maps"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
 
+	udiff "github.com/aymanbagabas/go-udiff"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine/shell"
@@ -57,17 +58,10 @@ type Out struct {
 // bom is UTF-8's byte-order mark: a file that starts with it keeps it.
 const bom = "\ufeff"
 
-// hunk is a unified diff's hunk header: @@ -oldStart,oldLines +newStart,newLines @@,
-// a count of 1 left out.
-var hunk = regexp.MustCompile(`^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@`)
-
 // run writes in.Content to in.Path as a person at the agent shell would,
-// through shell, with nothing hidden: it makes the file's directory, keeps the
-// file as it was, writes the content from a here-document, verbatim, and
-// shows what changed, diff -u for a file that was there and wc -l for a new
-// one, its patch then built from the content, the diff shown with each
-// control character a ? so nothing in the content is acted on by the
-// terminal. A content with a NUL byte is
+// through shell: the content from a here-document, verbatim, the command
+// nothing more. tunneld makes the file's directory, keeps the file as it
+// was, and works out what changed, which the patch answers. A content or path with a NUL byte is
 // refused, a shell having no way to carry one; a file that began with a
 // byte-order mark keeps it, as OpenCode's does.
 func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
@@ -99,60 +93,62 @@ func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		}
 	}
 
-	cacheDir := cacheutil.Dir()
-	if cacheDir == "" {
-		return refuse("write: this machine has no cache directory to keep the file as it was in")
-	}
-	keptDir := filepath.Join(cacheDir, req.Params.Name)
-	if err := os.MkdirAll(keptDir, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o777); err != nil {
 		return refuse(err.Error())
 	}
-	kept, err := os.CreateTemp(keptDir, "*.orig")
+
+	cacheDir := cacheutil.Dir()
+	if cacheDir == "" {
+		return refuse("write: this machine has no cache directory to keep its output in")
+	}
+	outputDir := filepath.Join(cacheDir, req.Params.Name)
+	if err := os.MkdirAll(outputDir, 0o700); err != nil {
+		return refuse(err.Error())
+	}
+	// The id shell runs under, its .out made here so the box and the files
+	// are named by one.
+	outputFile, err := os.CreateTemp(outputDir, "*.out")
 	if err != nil {
 		return refuse(err.Error())
 	}
-	_ = kept.Close()
-	diffed := strings.TrimSuffix(kept.Name(), ".orig") + ".diff"
-	defer func() { _ = os.Remove(kept.Name()); _ = os.Remove(diffed) }()
+	_ = outputFile.Close()
+	shellID := strings.TrimSuffix(filepath.Base(outputFile.Name()), ".out")
 
-	// The here-document ends at a line no line of the content is.
+	// The here-document ends at EOF, or EOF_, EOF__ and on, whichever no line
+	// of the content is: every shell ends one only at a line that is exactly
+	// its word. It ends with a newline: content that ends with one gives it;
+	// content that does not is cut to its length in bytes by head -c, never
+	// read back through $(...), whose here-document bash can misread as
+	// code; empty content is : >, head -c 0 being refused by BSD's head.
 	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 	contentLines := strings.Split(content, "\n")
-	end := "TUNNELD_" + strings.TrimSuffix(filepath.Base(kept.Name()), ".orig")
+	end := "EOF"
 	for slices.Contains(contentLines, end) {
 		end += "_"
 	}
-	command := []string{"mkdir -p -- " + quote(filepath.Dir(path)) + " &&"}
-	if existed {
-		command = append(command, "cp -- "+quote(path)+" "+quote(kept.Name())+" &&")
-	}
-	// A here-document ends with a newline: content that ends with one gives
-	// it; content that does not is cut to its length in bytes by head -c,
-	// never read back through $(...), whose here-document bash can misread
-	// as code; empty content is : >, head -c 0 being refused by BSD's head.
+	var command []string
 	switch {
 	case content == "":
-		command = append(command, ": > "+quote(path)+" &&")
+		command = []string{": > " + quote(path)}
 	case strings.HasSuffix(content, "\n"):
-		command = append(command, "cat > "+quote(path)+" <<'"+end+"' &&")
-		command = append(command, contentLines[:len(contentLines)-1]...)
+		command = append([]string{"cat > " + quote(path) + " <<'" + end + "'"}, contentLines[:len(contentLines)-1]...)
 		command = append(command, end)
 	default:
-		command = append(command, "cat <<'"+end+"' | head -c "+strconv.Itoa(len(content))+" > "+quote(path)+" &&")
-		command = append(command, contentLines...)
+		command = append([]string{"cat <<'" + end + "' | head -c " + strconv.Itoa(len(content)) + " > " + quote(path)}, contentLines...)
 		command = append(command, end)
 	}
-	// The diff is kept as it is, for its patch, and shown with each control
-	// character a ?, so none the content holds is acted on by the terminal;
-	// byte by byte, a UTF-8 character's bytes, none a control, pass as they
-	// are.
-	if existed {
-		command = append(command, "{ diff -u "+quote(kept.Name())+" "+quote(path)+" > "+quote(diffed)+"; [ $? -le 1 ]; } && LC_ALL=C tr '\\001-\\010\\013-\\037\\177' '?' < "+quote(diffed))
-	} else {
-		command = append(command, "wc -l "+quote(path))
-	}
 
-	result, ran, err := shell.Run(c, ctx, req, shell.In{Command: strings.Join(command, "\n")})
+	// The id goes to shell in the request's _meta, on a copy, the request
+	// given left as it was.
+	params := *req.Params
+	params.Meta = maps.Clone(params.Meta)
+	if params.Meta == nil {
+		params.Meta = sdk.Meta{}
+	}
+	params.Meta[shell.ShellIDMetaKey] = shellID
+	shellRequest := *req
+	shellRequest.Params = &params
+	result, ran, err := shell.Run(c, ctx, &shellRequest, shell.In{Command: strings.Join(command, "\n")})
 	if err != nil || result.IsError {
 		c.Logged(ctx, "write", "refused", start)
 		return result, out, err
@@ -161,45 +157,45 @@ func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		return refuse(ran.Output)
 	}
 
-	// The patch: diff -u's hunks for a file that was there; for a new one,
-	// one hunk of every line of the content.
-	out.StructuredPatch = slices.Grow(out.StructuredPatch, 1)[:0]
-	if existed {
-		diff, err := os.ReadFile(diffed)
-		if err != nil {
-			return refuse(err.Error())
-		}
-		for _, line := range strings.Split(strings.TrimSuffix(string(diff), "\n"), "\n") {
-			if match := hunk.FindStringSubmatch(line); match != nil {
-				count := func(s string) int {
-					if s == "" {
-						return 1
-					}
-					n, _ := strconv.Atoi(s)
-					return n
-				}
-				out.StructuredPatch = slices.Grow(out.StructuredPatch, 1)[:len(out.StructuredPatch)+1]
-				patch := &out.StructuredPatch[len(out.StructuredPatch)-1]
-				patch.OldStart, _ = strconv.Atoi(match[1])
-				patch.NewStart, _ = strconv.Atoi(match[3])
-				patch.OldLines, patch.NewLines, patch.Lines = count(match[2]), count(match[4]), nil
-				continue
+	// The patch, from the file as it was to the file as it now reads: a
+	// hunk's start is 0 where it has no lines, as diff -u's is, and a last
+	// line with no newline is followed by diff's word for that.
+	written, err := os.ReadFile(path)
+	if err != nil {
+		return refuse(err.Error())
+	}
+	diff, err := udiff.ToUnifiedDiff(path, path, string(was), udiff.Lines(string(was), string(written)), 3)
+	if err != nil {
+		return refuse(err.Error())
+	}
+	out.StructuredPatch = slices.Grow(out.StructuredPatch, len(diff.Hunks)+1)[:0]
+	for _, hunk := range diff.Hunks {
+		out.StructuredPatch = out.StructuredPatch[:len(out.StructuredPatch)+1]
+		patch := &out.StructuredPatch[len(out.StructuredPatch)-1]
+		patch.OldStart, patch.NewStart, patch.OldLines, patch.NewLines, patch.Lines = hunk.FromLine, hunk.ToLine, 0, 0, nil
+		for _, line := range hunk.Lines {
+			prefix := " "
+			switch line.Kind {
+			case udiff.Delete:
+				prefix = "-"
+				patch.OldLines++
+			case udiff.Insert:
+				prefix = "+"
+				patch.NewLines++
+			default:
+				patch.OldLines++
+				patch.NewLines++
 			}
-			if len(out.StructuredPatch) > 0 && line != "" && strings.ContainsRune(" -+\\", rune(line[0])) {
-				patch := &out.StructuredPatch[len(out.StructuredPatch)-1]
-				patch.Lines = append(patch.Lines, line)
+			patch.Lines = append(patch.Lines, prefix+strings.TrimSuffix(line.Content, "\n"))
+			if !strings.HasSuffix(line.Content, "\n") {
+				patch.Lines = append(patch.Lines, "\\ No newline at end of file")
 			}
 		}
-	} else if content != "" {
-		added := contentLines
-		if strings.HasSuffix(content, "\n") {
-			added = added[:len(added)-1]
+		if patch.OldLines == 0 {
+			patch.OldStart = 0
 		}
-		out.StructuredPatch = out.StructuredPatch[:1]
-		patch := &out.StructuredPatch[0]
-		patch.NewStart, patch.NewLines = 1, len(added)
-		for _, line := range added {
-			patch.Lines = append(patch.Lines, "+"+line)
+		if patch.NewLines == 0 {
+			patch.NewStart = 0
 		}
 	}
 

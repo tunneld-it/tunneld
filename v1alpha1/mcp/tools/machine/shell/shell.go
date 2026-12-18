@@ -66,6 +66,12 @@ const (
 	maxTimeout     = 600000
 )
 
+// ShellIDMetaKey is what a tool running its command through Run, write,
+// passes in its request's _meta: the shellID whose .out file it has made
+// already, every file named by it. One not as Run would make it, digits
+// naming an .out file there, is not taken.
+const ShellIDMetaKey = "mcp.tunneld.it/ShellID"
+
 // turn is the agent shell's: whichever call holds it is the one typing into
 // it. A run has one agent shell.
 var turn = make(chan struct{}, 1)
@@ -200,20 +206,25 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 			}
 		}
 	}
-	outputFile, err := os.CreateTemp(outputDir, "*.out")
-	if err != nil {
-		c.Logged(ctx, "shell", "refused", start)
-		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+	shellID, _ := req.Params.Meta[ShellIDMetaKey].(string)
+	outputPath := filepath.Join(outputDir, shellID+".out")
+	if _, err := os.Stat(outputPath); shellID == "" || strings.Trim(shellID, "0123456789") != "" || err != nil {
+		outputFile, err := os.CreateTemp(outputDir, "*.out")
+		if err != nil {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+		}
+		_ = outputFile.Close()
+		outputPath = outputFile.Name()
 	}
-	_ = outputFile.Close()
 	// The random part of the .out file's name is the command's shellID,
 	// and names its other files: .pid, the pid of the subshell it runs in,
 	// as sh reports its parent's; .part, its status, written as the
 	// subshell ends; and .code, that status moved into place once tee has
 	// written the last of its output, so a .code there means the command
 	// is over and all it printed is in the .out file.
-	out.ShellID = strings.TrimSuffix(filepath.Base(outputFile.Name()), ".out")
-	out.FullOutputPath = outputFile.Name()
+	out.ShellID = strings.TrimSuffix(filepath.Base(outputPath), ".out")
+	out.FullOutputPath = outputPath
 	files := machine.Files{
 		Script: filepath.Join(outputDir, out.ShellID+".sh"),
 		PID:    filepath.Join(outputDir, out.ShellID+".pid"),
@@ -228,11 +239,14 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	// wrapped to fit; its bottom where, its timeout and whether in the
 	// background, when it says. Then what opens the command's subshells,
 	// the command on lines of its own, and what closes them.
+	// The client by the name it gives: in each request's _meta, or its
+	// initialize, which a stateless server is sent by none but a client of
+	// the newest protocol; else by its User-Agent.
 	client := "an agent"
-	if req.Session != nil {
-		if params := req.Session.InitializeParams(); params != nil && params.ClientInfo != nil && params.ClientInfo.Name != "" {
-			client = params.ClientInfo.Name
-		}
+	if info := req.ClientInfo(); info != nil && info.Name != "" {
+		client = info.Name
+	} else if req.Extra != nil && req.Extra.Header.Get("User-Agent") != "" {
+		client = req.Extra.Header.Get("User-Agent")
 	}
 	var how []string
 	if workdir != "" {

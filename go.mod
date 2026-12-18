@@ -9,6 +9,7 @@ go 1.27.3
 require (
 	charm.land/bubbletea/v2 v2.0.9
 	connectrpc.com/connect v1.21.1
+	github.com/aymanbagabas/go-udiff v0.4.2
 	github.com/breml/rootcerts v0.3.7
 	github.com/charmbracelet/colorprofile v0.4.3
 	github.com/charmbracelet/ultraviolet v0.0.0-20260703014108-f5a850f9c2b7

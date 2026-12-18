@@ -97,6 +97,7 @@ func TestWrite(t *testing.T) {
 		"empty":     "",
 		"blank":     "\n\n",
 		"verbatim":  "echo $HOME `date` 'single' \"double\" \\ EOF\nEOF\n",
+		"its own":   "cat > config <<EOF\nkey=value\nEOF\nEOF_\n",
 		"crlf":      "one\r\ntwo\r\n",
 		"no ending": "trailing\n\nlines",
 	} {
@@ -109,7 +110,7 @@ func TestWrite(t *testing.T) {
 			t.Errorf("new file %s holds %q, want %q", name, written, content)
 		}
 		patch := got.StructuredContent.StructuredPatch
-		if content == "" && len(patch) != 0 || content != "" && (len(patch) != 1 || patch[0].OldStart != 0 || patch[0].NewStart != 1 || patch[0].NewLines != len(patch[0].Lines) || patch[0].Lines[0] != "+"+strings.SplitN(content, "\n", 2)[0]) {
+		if content == "" && len(patch) != 0 || content != "" && (len(patch) != 1 || patch[0].OldStart != 0 || patch[0].NewStart != 1 || patch[0].NewLines != len(slices.DeleteFunc(slices.Clone(patch[0].Lines), func(line string) bool { return !strings.HasPrefix(line, "+") })) || patch[0].Lines[0] != "+"+strings.SplitN(content, "\n", 2)[0]) {
 			t.Errorf("new file %s patched %+v, want one hunk of every line added", name, patch)
 		}
 	}
@@ -137,7 +138,7 @@ func TestWrite(t *testing.T) {
 	}
 
 	// An escape in the content is written as it is, and its patch carries
-	// it, but the diff on the screen shows it as ?, and UTF-8 as it is.
+	// it, but the box on the screen draws it as ^[, UTF-8 as it is.
 	if got := write(path, "\x1b[2Jcleared\n日本語\n"); got.IsError || !slices.Contains(got.StructuredContent.StructuredPatch[0].Lines, "+\ufeff\x1b[2Jcleared") || read(path) != "\ufeff\x1b[2Jcleared\n日本語\n" {
 		t.Errorf("write of content holding an escape = %+v, want it written and patched as it is", got)
 	}
@@ -145,8 +146,31 @@ func TestWrite(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rows := strings.Join(terminal.Screen().Rows, "\n"); !strings.Contains(rows, "?[2Jcleared") || !strings.Contains(rows, "+日本語") {
-		t.Errorf("the agent shell's screen = %s, want the diff showing the escape as ? and UTF-8 as it is", rows)
+	rows := strings.Join(terminal.Screen().Rows, "\n")
+	if !strings.Contains(rows, "│ ^[[2Jcleared") || !strings.Contains(rows, "│ 日本語") {
+		t.Errorf("the agent shell's screen = %s, want the escape drawn as ^[ and UTF-8 as it is", rows)
+	}
+	// What the screen shows is the whole command, read whole from the
+	// terminal's output: the here-document ended at EOF, or past each line
+	// of the content that is EOF already.
+	logged, err := terminal.Read("ids", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Read with box edges, spaces and line breaks squeezed out: the box wraps
+	// a long line anywhere.
+	squeezed := func(text string) string {
+		return strings.NewReplacer("│", "", " ", "", "\n", "", "\r", "").Replace(text)
+	}
+	for _, want := range []string{"<<'EOF'", "<<'EOF_'", "<<'EOF__'"} {
+		if !strings.Contains(squeezed(logged.Text), squeezed(want)) {
+			t.Errorf("the agent shell's output has no %q", want)
+		}
+	}
+	for _, unwanted := range []string{"mkdir", ".orig", "diff -u"} {
+		if strings.Contains(logged.Text, unwanted) {
+			t.Errorf("the agent shell's output has %q, which tunneld does itself", unwanted)
+		}
 	}
 
 	t.Chdir(dir)

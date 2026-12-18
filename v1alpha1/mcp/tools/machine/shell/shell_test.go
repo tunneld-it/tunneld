@@ -300,6 +300,17 @@ func TestShell(t *testing.T) {
 		}
 	}
 
+	// A shellID in _meta that Run would not make, or with no .out file made
+	// for it, is not taken: the files stay in shell's directory, named by
+	// one of its own.
+	for _, given := range []string{"../../escape", "123"} {
+		meta := sdk.Meta{ShellIDMetaKey: given}
+		_, got, err := Run(c, t.Context(), &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "shell", Meta: meta}}, In{Command: "true"})
+		if err != nil || got.ShellID == given || strings.Trim(got.ShellID, "0123456789") != "" || filepath.Dir(got.FullOutputPath) != filepath.Join(cacheDir, "shell") {
+			t.Errorf("Run given shellID %q = %+v, %v; want one of its own, in %s", given, got, err, filepath.Join(cacheDir, "shell"))
+		}
+	}
+
 	// A cancelled call stops its command with Ctrl-C, and the shell takes the
 	// next one at once.
 	cancelled, cancel := context.WithCancel(t.Context())
@@ -365,7 +376,9 @@ func TestShellBusy(t *testing.T) {
 	// hostname in it, wraps a line anywhere.
 	rows := strings.Join(person.Screen().Rows, "\n")
 	screen := strings.Join(strings.Fields(strings.Join(person.Screen().Rows, "")), "")
-	for _, want := range []string{"╭──", "·shell", "│echoafter"} {
+	// The client is named by its User-Agent, a stateless request of an
+	// older protocol carrying no name of its own.
+	for _, want := range []string{"╭──Go-http-client/1.1·shell", "│echoafter"} {
 		if !strings.Contains(screen, want) || strings.Contains(screen, "notfound") {
 			t.Errorf("the agent shell's screen = %s, want %q in it, the comments naming the call and the command, and no error for them", rows, want)
 		}

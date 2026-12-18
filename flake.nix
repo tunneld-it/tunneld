@@ -21,7 +21,7 @@
           # nix-<the commit it's built from>, as `tunneld version` reports it.
           version = "nix-${self.shortRev or self.dirtyShortRev or "unknown"}";
           src = self;
-          vendorHash = "sha256-Psq2eO3oLqfMkdlAeDk5P2KETJxMm3SAZkYfUqsDphU=";
+          vendorHash = "sha256-vEH0pdHDXS4qZg2vV87RfUW5odoFehS3+Yi2kfEMp/U=";
           subPackages = [ "." ];
           env.CGO_ENABLED = 0;
           ldflags = [

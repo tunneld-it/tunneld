@@ -343,6 +343,7 @@ And the rest of what tunneld requires directly:
 | [`github.com/shirou/gopsutil/v4`](https://github.com/shirou/gopsutil) | How much memory is free, which sizes the terminal's history. |
 | [`github.com/go-jose/go-jose/v4`](https://github.com/go-jose/go-jose) | Checking the tokens the provider signs, for Single Sign-On. |
 | [`github.com/pkg/browser`](https://github.com/pkg/browser) | Opening the tab. |
+| [`github.com/aymanbagabas/go-udiff`](https://github.com/aymanbagabas/go-udiff) | The patch the `write` tool answers, worked out between a file as it was and as it is written. |
 | [`github.com/go-logr/logr`](https://github.com/go-logr/logr), [`k8s.io/klog/v2`](https://github.com/kubernetes/klog) | cri-streaming's logs, routed into tunneld's own. |
 | [`golang.org/x/sys`](https://pkg.go.dev/golang.org/x/sys), [`golang.org/x/term`](https://pkg.go.dev/golang.org/x/term) | The system calls under a program's terminal, and raw mode on your console. |
 | [`github.com/google/uuid`](https://github.com/google/uuid) | A tunnel's id, as cloudflared's types carry it. |
