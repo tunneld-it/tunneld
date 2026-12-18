@@ -164,16 +164,15 @@ func run() tool.RunFunc[In, Out] {
 			}
 		}
 
-		// What a person at the shell would type: the command in a subshell of
-		// its own, inside one that cds to its workdir, so the cd moves this one
-		// command and not the shell every later one runs in, and an exit in
-		// the command still lets its status be written. Its status goes to a
-		// .code file beside its output, as tee's would stand for it in the
-		// pipeline's; its output and errors together through tee into the
-		// .out file; then Enter. It reads nothing: no one is there to answer a
-		// question it asks, and one moved to the background would be stopped
-		// for reading the terminal. Single-quoted, a ' written '\'', so
-		// nothing in a path is expanded.
+		// What runs: the command in a subshell of its own, inside one that cds
+		// to its workdir, so the cd moves this one command and not the shell
+		// every later one runs in, and an exit in the command still lets its
+		// status be written. Its status goes to a .code file beside its
+		// output, as tee's would stand for it in the pipeline's; its output
+		// and errors together through tee into the .out file. It reads
+		// nothing: no one is there to answer a question it asks, and one moved
+		// to the background would be stopped for reading the terminal.
+		// Single-quoted, a ' written '\'', so nothing in a path is expanded.
 		quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
 		cacheDir := cacheutil.Dir()
 		if cacheDir == "" {
@@ -200,40 +199,23 @@ func run() tool.RunFunc[In, Out] {
 		out.ShellID = strings.TrimSuffix(filepath.Base(outputFile.Name()), ".out")
 		out.FullOutputPath = outputFile.Name()
 		files := machine.Files{
+			Script: filepath.Join(outputDir, out.ShellID+".sh"),
 			PID:    filepath.Join(outputDir, out.ShellID+".pid"),
 			Code:   filepath.Join(outputDir, out.ShellID+".code"),
 			Part:   filepath.Join(outputDir, out.ShellID+".code.part"),
 			Output: out.FullOutputPath,
 		}
-		opening := "( sh -c 'echo $PPID' > " + quote(files.PID) + "; ( " + in.Command
-		if workdir != "" {
-			opening = "( sh -c 'echo $PPID' > " + quote(files.PID) + "; cd -- " + quote(workdir) + " && ( " + in.Command
-		}
-		closing := "); echo $? > " + quote(files.Part) + " ) < /dev/null 2>&1 | { tee " + quote(out.FullOutputPath) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + "; }"
-		// In the background, as OpenCode's: a job of its own, &, its output
-		// into the .out file alone and not onto the screen, the subshell
-		// moving its own status into place once it is done writing.
-		if in.Background {
-			closing = "); echo $? > " + quote(files.Part) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + " ) < /dev/null > " + quote(out.FullOutputPath) + " 2>&1 &"
-		}
-		// Comments first, so a person reads what runs, for whom and how,
-		// before what is wrapped around it: the client that called, its
-		// shellID and when; the command, each of its lines; and where, its
-		// timeout and whether in the background, when it says. Then the
-		// command, and on a line of its own what closes it, so a comment the
-		// command ends with cannot reach that.
+
+		// The script: first, printed on the terminal and not into the output,
+		// a box as wide as the terminal: its top naming the client that
+		// called, its shellID and when; each line of the command inside,
+		// wrapped to fit; its bottom where, its timeout and whether in the
+		// background, when it says. Then what opens the command's subshells,
+		// the command on lines of its own, and what closes them.
 		client := "an agent"
 		if req.Session != nil {
 			if params := req.Session.InitializeParams(); params != nil && params.ClientInfo != nil && params.ClientInfo.Name != "" {
 				client = params.ClientInfo.Name
-			}
-		}
-		comments := []string{"# ── " + client + " · shell " + out.ShellID + " · " + start.Format("15:04:05") + " ──"}
-		for i, commandLine := range strings.Split(in.Command, "\n") {
-			if i == 0 {
-				comments = append(comments, "# $ "+commandLine)
-			} else {
-				comments = append(comments, "# > "+commandLine)
 			}
 		}
 		var how []string
@@ -246,33 +228,84 @@ func run() tool.RunFunc[In, Out] {
 		if in.Background {
 			how = append(how, "in the background")
 		}
-		if len(how) > 0 {
-			comments = append(comments, "# "+strings.Join(how, " · "))
+		width := terminal.Screen().Width
+		if width < 20 {
+			width = 80
 		}
-		var input []attach.Input
-		for _, line := range append(comments, opening, closing) {
-			input = append(input, attach.Input{Text: line}, attach.Input{Key: "Enter"})
+		// edge is a border: its corners, a label after two dashes when
+		// there is one, cut to fit, and dashes to the width.
+		edge := func(left, label, right string) string {
+			line := []rune(left + "──")
+			if label != "" {
+				line = append(line, []rune(" "+label+" ")...)
+			}
+			line = line[:min(len(line), width-1)]
+			for len(line) < width-1 {
+				line = append(line, '─')
+			}
+			return string(line) + right
 		}
-		_, err = terminal.Send(c.Caller(ctx), input...)
-		if err != nil {
+		box := []string{edge("╭", client+" · shell "+out.ShellID+" · "+start.Format("15:04:05"), "╮")}
+		inside := width - 4
+		for _, commandLine := range strings.Split(in.Command, "\n") {
+			text := []rune(commandLine)
+			for first := true; first || len(text) > 0; first = false {
+				chunk := text[:min(len(text), inside)]
+				text = text[len(chunk):]
+				box = append(box, "│ "+string(chunk)+strings.Repeat(" ", inside-len(chunk))+" │")
+			}
+		}
+		box = append(box, edge("╰", strings.Join(how, " · "), "╯"))
+		printBox := "printf '%s\\n'"
+		for _, line := range box {
+			printBox += " " + quote(line)
+		}
+		printBox += " > /dev/tty 2> /dev/null"
+		opening := "( sh -c 'echo $PPID' > " + quote(files.PID) + "; ("
+		if workdir != "" {
+			opening = "( sh -c 'echo $PPID' > " + quote(files.PID) + "; cd -- " + quote(workdir) + " && ("
+		}
+		closing := "); echo $? > " + quote(files.Part) + " ) < /dev/null 2>&1 | { tee " + quote(out.FullOutputPath) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + "; }"
+		if in.Background {
+			closing = "); echo $? > " + quote(files.Part) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + " ) < /dev/null > " + quote(out.FullOutputPath) + " 2>&1 &"
+		}
+		script := strings.Join([]string{printBox, opening, in.Command, closing}, "\n") + "\n"
+		if err := os.WriteFile(files.Script, []byte(script), 0o600); err != nil {
 			c.Logged(ctx, "shell", "refused", start)
 			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 		}
 
-		// Wait for the command to end, its .code there, or for its subshell
-		// to be gone with no status written, a signal having ended it, or
-		// for the call to be over; in the background, only for its subshell
-		// to have started.
-		ended, signalled := false, false
-		for !ended && !signalled && ctx.Err() == nil {
+		// The script is sourced, so it runs in the agent shell itself, its
+		// aliases and functions included, Ctrl-Z and bg working on it as on
+		// any line typed there. Run, not Send, so the shell is known to be
+		// back at its prompt.
+		_, typed, err := terminal.Run(c.Caller(ctx), attach.Input{Text: ". " + quote(files.Script)}, attach.Input{Key: "Enter"})
+		if err != nil {
+			files.RemoveStatus()
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+		}
+
+		// Back at its prompt with no subshell ever started, in the foreground,
+		// the shell could not read the script: it never started.
+		ended, signalled, neverStarted := false, false, false
+		for !ended && !signalled && !neverStarted && ctx.Err() == nil {
 			if in.Background && files.Subshell() > 0 {
 				break
 			}
 			ended, signalled = files.Ended()
+			if line, ok := terminal.Command(typed); !in.Background && !ended && ok && line.Ended() && files.Subshell() == 0 {
+				neverStarted = true
+			}
 			select {
 			case <-ctx.Done():
 			case <-time.After(25 * time.Millisecond):
 			}
+		}
+		if neverStarted {
+			files.RemoveStatus()
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command never started: the shell could not read it, a quote or bracket left open perhaps. Its error is on the agent shell's screen."}}}, out, nil
 		}
 		running := !ended && !signalled
 		timedOut := running && !in.Background && errors.Is(ctx.Err(), context.DeadlineExceeded)
@@ -300,7 +333,7 @@ func run() tool.RunFunc[In, Out] {
 				}
 				files.RemoveStatus()
 				c.Logged(ctx, "shell", "refused", start)
-				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command never started: the shell was still waiting for more of it, a quote or bracket left open. It was discarded."}}}, out, nil
+				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command never started: the shell was still waiting for more of it, a quote or bracket left open perhaps. It was discarded."}}}, out, nil
 			}
 			if _, err := terminal.Send(c.Caller(ctx), attach.Input{Key: "Ctrl-Z"}, attach.Input{Text: "bg"}, attach.Input{Key: "Enter"}); err != nil {
 				c.Logged(ctx, "shell", "refused", start)

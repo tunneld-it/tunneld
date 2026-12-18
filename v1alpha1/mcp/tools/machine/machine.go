@@ -29,12 +29,12 @@ const (
 	previewChars = 8000
 )
 
-// Files are where a command shell typed leaves what it did, named by its
-// shellID: PID, the pid of the subshell it runs in, written as it starts;
-// Part, its status, written as it ends; Code, that status moved into place
-// once all it printed is in Output.
+// Files are a command's, named by its shellID: Script, what shell has the
+// agent shell source to run it; PID, the pid of the subshell it runs in,
+// written as it starts; Part, its status, written as it ends; Code, that
+// status moved into place once all it printed is in Output.
 type Files struct {
-	PID, Part, Code, Output string
+	Script, PID, Part, Code, Output string
 }
 
 // Result is what a command left in its Files.
@@ -119,7 +119,7 @@ func (f Files) Read() (Result, error) {
 
 // RemoveStatus removes all but Output, once nothing is left to read in them.
 func (f Files) RemoveStatus() {
-	for _, name := range []string{f.PID, f.Part, f.Code} {
+	for _, name := range []string{f.Script, f.PID, f.Part, f.Code} {
 		_ = os.Remove(name)
 	}
 }

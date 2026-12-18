@@ -18,6 +18,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	v1 "github.com/tunneld-it/tunneld/v1"
@@ -88,7 +89,7 @@ func TestShell(t *testing.T) {
 	if !strings.Contains(body, `"watch_url":"https://0tabc.tunneld.domain/_tunneld"`) || !strings.Contains(body, `"exitCode":0`) || strings.Contains(body, `"pid":0`) || !strings.Contains(body, `"pid":`) {
 		t.Errorf("shell = %s, want its watch_url, exit code 0 and pid", body)
 	}
-	for _, file := range []string{".pid", ".code", ".code.part"} {
+	for _, file := range []string{".sh", ".pid", ".code", ".code.part"} {
 		if _, err := os.Stat(filepath.Join(cacheDir, "shell", shellID[1]+file)); !os.IsNotExist(err) {
 			t.Errorf("%s%s left behind once the command ended: %v", shellID[1], file, err)
 		}
@@ -173,11 +174,13 @@ func TestShell(t *testing.T) {
 		}
 	}
 
-	// One left open never starts: refused once its timeout passes, the line
-	// thrown away, and the shell takes the next.
-	status, body = tooltest.Call(t, Tool, c, nil, `{"command":"echo \"open","timeout":300}`)
-	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "never started") {
-		t.Errorf("shell with a quote left open = %d %s, want a tool error saying it never started", status, body)
+	// One left open never starts: the shell cannot read it, and it is
+	// refused as soon as the shell is back at its prompt, not once its
+	// timeout passes; the shell takes the next.
+	opened := time.Now()
+	status, body = tooltest.Call(t, Tool, c, nil, `{"command":"echo \"open"}`)
+	if status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "never started") || time.Since(opened) > 5*time.Second {
+		t.Errorf("shell with a quote left open = %d %s after %v, want a tool error saying it never started, at once", status, body, time.Since(opened))
 	}
 	if next := call(`{"command":"echo closed"}`); next.Output != "closed\n" {
 		t.Errorf("shell after one left open = %+v, want it run", next)
@@ -332,10 +335,34 @@ func TestShellBusy(t *testing.T) {
 	if status, body := call(`{"command":"echo after"}`); status != 200 || strings.Contains(body, `"isError":true`) || !strings.Contains(body, `"output":"after\n"`) || time.Since(started) < 300*time.Millisecond {
 		t.Errorf("shell while a person's command runs = %d %s after %v, want it run once theirs has ended", status, body, time.Since(started))
 	}
-	// The comment naming it comes first on the screen, and is a comment.
+	// The box naming it is printed on the screen.
+	// Read as one run of text without spaces: a long prompt, a runner's
+	// hostname in it, wraps a line anywhere.
 	rows := strings.Join(person.Screen().Rows, "\n")
-	if !strings.Contains(rows, "· shell ") || !strings.Contains(rows, "# $ echo after") || strings.Contains(rows, "not found") {
-		t.Errorf("the agent shell's screen = %s, want the comments naming the call and the command, and no error for them", rows)
+	screen := strings.Join(strings.Fields(strings.Join(person.Screen().Rows, "")), "")
+	for _, want := range []string{"╭──", "·shell", "│echoafter"} {
+		if !strings.Contains(screen, want) || strings.Contains(screen, "notfound") {
+			t.Errorf("the agent shell's screen = %s, want %q in it, the comments naming the call and the command, and no error for them", rows, want)
+		}
+	}
+	// A command longer than the terminal is wide wraps inside the box, each
+	// of whose rows is as wide as the terminal.
+	long := strings.Repeat("x", 150)
+	if status, body := call(`{"command":"echo ` + long + `"}`); status != 200 || !strings.Contains(body, `"output":"`+long+`\n"`) {
+		t.Errorf("shell of a long command = %d %s, want it run", status, body)
+	}
+	shown := person.Screen()
+	var boxed int
+	for _, row := range shown.Rows {
+		if strings.HasPrefix(row, "╭") || strings.HasPrefix(row, "│ x") || strings.HasPrefix(row, "│ echo x") || strings.HasPrefix(row, "╰") {
+			boxed++
+			if width := utf8.RuneCountInString(row); width != shown.Width {
+				t.Errorf("box row %q is %d wide, want the terminal's %d", row, width, shown.Width)
+			}
+		}
+	}
+	if boxed < 4 {
+		t.Errorf("the agent shell's screen = %s, want the long command wrapped in a box of at least 4 rows", strings.Join(shown.Rows, "\n"))
 	}
 	// One that reads its input never gets this call's line: the call is
 	// refused once its timeout passes.
