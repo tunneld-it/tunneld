@@ -179,7 +179,7 @@ Everything else is the origins', passed through exactly as it was sent.
 | `GET /_tunneld/ping` | none | `200 pong`: the edge, the tunnel and tunneld are all up, whatever state the origins are in |
 | `GET /_tunneld/.env` | token | the run's cache file as last saved — `TUNNELD_TOKEN` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
 | `POST /_tunneld/mcp` | token, or a token for it from anyone signed in at the provider on an unprotected tunnel or, on an SSO tunnel, a listed person | an [MCP](https://modelcontextprotocol.io) server for agents: see [Agents](#agents) |
-| `GET /_tunneld/files/<folder>/<name>` | token, or a URL signed for it | a file a [machine tool](#agents) keeps in its cache folder (`read`, `shell`, `write` or `edit` under the cache directory), never one at the cache's root; a `.tar.gz` there is none of, whose `.dir` beside it names a directory, is that directory as a gzipped tarball, streamed as it is walked. A browser shows an image, a PDF or plain text, unless `download=1` asks for a download; any other type, HTML and SVG included, is a download. `nosniff` and `Content-Security-Policy: sandbox` on all |
+| `GET /_tunneld/files/<folder>/<name>` | token, or a URL signed for it | a file a [machine tool](#agents) keeps in its cache folder (`read`, `shell`, `write` or `edit` under the cache directory), never one at the cache's root; a `.tar.gz` or `.zip` there is none of, whose `.dir` beside it names a directory, is that directory as a gzipped tarball or a zip, streamed as it is walked. A browser shows an image, a PDF or plain text, unless `download=1` asks for a download; any other type, HTML and SVG included, is a download. `nosniff` and `Content-Security-Policy: sandbox` on all |
 | `GET /_tunneld/client.json` | none | the tunnel's own OAuth client, a [Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/): see [Single Sign-On](#single-sign-on) |
 | `GET /_tunneld/callback` | none | where the provider sends a browser back after it signs in |
 
@@ -377,7 +377,8 @@ else by its URL alone. Its `uri` is a URL on the tunnel signed for ten
 minutes, `https://<host>/_tunneld/files/read/<id>.<ext>?expires=…&signature=…`;
 a directory's is `…/<id>.tar.gz`, the directory as a tarball made when it is
 fetched: everything in it, a symlink as the link it is, under the
-directory's own name. The signature is an HMAC-SHA256 keyed by the tunnel's
+directory's own name. On Windows it is `…/<id>.zip`, its folders and
+regular files; either name is served for either system. The signature is an HMAC-SHA256 keyed by the tunnel's
 secret, over the path and when it expires; the snapshot is kept that long,
 and a page's or listing's removed once answered.
 
