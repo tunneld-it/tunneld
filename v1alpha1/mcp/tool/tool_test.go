@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -21,6 +22,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/auth"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/signutil"
 )
 
 // logged is a Context logging into a buffer, and what it has logged so far.
@@ -271,5 +273,37 @@ func TestAddress(t *testing.T) {
 	}
 	if got := (Context{}).Address(zsh); got != "" {
 		t.Errorf("Address(zsh) without a cache = %q, want nothing", got)
+	}
+}
+
+// TestFileURL pins FileURL: a file in a machine tool's cache folder, as a URL
+// on the tunnel that the router opens for its signature; none while the
+// tunnel or its secret is unknown, or for a file outside such a folder.
+func TestFileURL(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	secret := []byte("the tunnel's secret")
+	tracking := map[string]string{"TUNNELD_HOSTNAME": "0tabc.tunneld.domain"}
+	c := Context{Cache: cache.New(cache.WithDir(""), cache.WithTracking(tracking), cache.WithSecret(secret))}
+	got := c.FileURL(filepath.Join(cacheDir, "read", "1.png"))
+	u, err := url.Parse(got)
+	if err != nil || u.Scheme != "https" || u.Host != "0tabc.tunneld.domain" || u.Path != "/_tunneld/files/read/1.png" ||
+		!signutil.Valid(secret, u.Path, u.Query().Get("expires"), u.Query().Get("signature"), time.Now()) ||
+		signutil.Valid(secret, u.Path, u.Query().Get("expires"), u.Query().Get("signature"), time.Now().Add(11*time.Minute)) {
+		t.Errorf("FileURL = %q, want a URL on the tunnel signed for ten minutes", got)
+	}
+	for name, tc := range map[string]struct {
+		c    Context
+		path string
+	}{
+		"no tunnel yet":      {Context{Cache: cache.New(cache.WithDir(""), cache.WithSecret(secret))}, filepath.Join(cacheDir, "read", "1.png")},
+		"no secret":          {Context{Cache: cache.New(cache.WithDir(""), cache.WithTracking(tracking))}, filepath.Join(cacheDir, "read", "1.png")},
+		"the cache's root":   {c, filepath.Join(cacheDir, "token.env")},
+		"outside the cache":  {c, "/etc/passwd"},
+		"a folder in folder": {c, filepath.Join(cacheDir, "read", "deeper", "1.png")},
+	} {
+		if got := tc.c.FileURL(tc.path); got != "" {
+			t.Errorf("FileURL for %s = %q, want none", name, got)
+		}
 	}
 }

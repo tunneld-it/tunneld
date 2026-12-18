@@ -48,6 +48,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp"
 	"github.com/tunneld-it/tunneld/v1alpha1/origins"
 	"github.com/tunneld-it/tunneld/v1alpha1/tunnel"
+	"github.com/tunneld-it/tunneld/v1alpha1/util/signutil"
 	"golang.org/x/net/http2"
 	"golang.org/x/net/websocket"
 	"k8s.io/cri-streaming/pkg/streaming/remotecommand"
@@ -2436,6 +2437,62 @@ func TestProxyHoldsTheScope(t *testing.T) {
 		}
 		if tc.want == 403 && !strings.Contains(rec.Header().Get("WWW-Authenticate"), `error="insufficient_scope", scope="`+tc.body+`"`) {
 			t.Errorf("%s holding %q: WWW-Authenticate %q, want insufficient_scope for %s", tc.target, tc.scopes, rec.Header().Get("WWW-Authenticate"), tc.body)
+		}
+	}
+}
+
+// TestServeFile pins the machine tools' files: one opens to the secret or a
+// URL signed for it, until that expires, never with the signature changed;
+// only from their folders, never the cache's root; a browser is let show an
+// image, a PDF or plain text, unless download is asked for, and downloads
+// any other, HTML included.
+func TestServeFile(t *testing.T) {
+	cacheDir := t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	for name, content := range map[string]string{
+		"read/1.png":  "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR",
+		"read/2.html": "<html><script>alert(1)</script></html>",
+		"read/3.txt":  "plain text\n",
+		"token.env":   "TUNNELD_TOKEN='secret'\n",
+	} {
+		path := filepath.Join(cacheDir, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := []byte("the tunnel's secret")
+	base := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
+	signed := func(name string, expires time.Time) string {
+		path := ControlPath + "files/" + name
+		return base + "files/" + name + "?expires=" + strconv.FormatInt(expires.Unix(), 10) + "&signature=" + signutil.Signature(secret, path, expires)
+	}
+	soon := time.Now().Add(10 * time.Minute)
+	for name, tc := range map[string]struct {
+		url, auth   string
+		status      int
+		disposition string
+	}{
+		"signed image":         {signed("read/1.png", soon), "", 200, "inline; filename=1.png"},
+		"signed text":          {signed("read/3.txt", soon), "", 200, "inline; filename=3.txt"},
+		"HTML, a download":     {signed("read/2.html", soon), "", 200, "attachment; filename=2.html"},
+		"a download asked for": {signed("read/1.png", soon) + "&download=1", "", 200, "attachment; filename=1.png"},
+		"the secret":           {base + "files/read/1.png", tokenOf(secret), 200, "inline; filename=1.png"},
+		"expired":              {signed("read/1.png", time.Now().Add(-time.Second)), "", 401, ""},
+		"another file's":       {strings.Replace(signed("read/3.txt", soon), "3.txt", "1.png", 1), "", 401, ""},
+		"no signature":         {base + "files/read/1.png", "", 401, ""},
+		"not a tool's folder":  {base + "files/x/token.env", tokenOf(secret), 404, ""},
+		"the root, by dot dot": {base + "files/read/..%2Ftoken.env", tokenOf(secret), 404, ""},
+		"a hidden name":        {base + "files/read/.env", tokenOf(secret), 404, ""},
+	} {
+		resp, _ := ask(t, "GET", tc.url, tc.auth)
+		if resp.StatusCode != tc.status || resp.Header.Get("Content-Disposition") != tc.disposition {
+			t.Errorf("%s = %d %q, want %d %q", name, resp.StatusCode, resp.Header.Get("Content-Disposition"), tc.status, tc.disposition)
+		}
+		if tc.status == 200 && (resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox") {
+			t.Errorf("%s answered without nosniff and a sandbox: %v", name, resp.Header)
 		}
 	}
 }
