@@ -21,6 +21,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/cache"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine"
 )
 
 // Mcp serves one run's origins to agents over streamable HTTP, and over stdio
@@ -71,6 +72,20 @@ func New(opts ...Option) *McpImpl {
 	for _, t := range tools {
 		t.Add(m.server, c)
 	}
+	// Every tool's answer carries the background jobs its caller started that
+	// have ended since, OpenCode's <background-result>s: stateless, the
+	// server has no other way to tell them.
+	m.server.AddReceivingMiddleware(func(next sdk.MethodHandler) sdk.MethodHandler {
+		return func(ctx context.Context, method string, req sdk.Request) (sdk.Result, error) {
+			res, err := next(ctx, method, req)
+			if called, ok := res.(*sdk.CallToolResult); ok && err == nil && method == "tools/call" {
+				for _, notification := range machine.Notifications(c.Caller(ctx)) {
+					called.Content = append(called.Content, &sdk.TextContent{Text: notification})
+				}
+			}
+			return res, err
+		}
+	})
 	m.handler = sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return m.server }, &sdk.StreamableHTTPOptions{
 		Stateless:                    true,
 		DisableLocalhostProtection:   true,

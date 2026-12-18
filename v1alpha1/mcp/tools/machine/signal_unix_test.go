@@ -3,7 +3,7 @@
 
 //go:build !windows
 
-package shell
+package machine
 
 import (
 	"bufio"
@@ -17,7 +17,7 @@ import (
 	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 )
 
-// TestTerminate pins terminate: the group the subshell leads ends, what it
+// TestTerminate pins Terminate: the group the subshell leads ends, what it
 // started included.
 func TestTerminate(t *testing.T) {
 	subshell := exec.Command("sh", "-c", "sleep 30 & echo $!; wait")
@@ -37,14 +37,14 @@ func TestTerminate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := terminate(subshell.Process.Pid); err != nil {
+	if err := Terminate(subshell.Process.Pid); err != nil {
 		t.Fatal(err)
 	}
 	_ = subshell.Wait()
 	for deadline := time.Now().Add(10 * time.Second); !procutil.Exited(started); time.Sleep(20 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			_ = syscall.Kill(started, syscall.SIGKILL)
-			t.Fatalf("what the subshell started, %d, outlived terminate", started)
+			t.Fatalf("what the subshell started, %d, outlived Terminate", started)
 		}
 	}
 }

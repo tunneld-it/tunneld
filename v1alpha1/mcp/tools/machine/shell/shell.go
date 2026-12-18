@@ -11,15 +11,14 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strconv"
 	"strings"
 	"time"
 
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
+	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine"
 	"github.com/tunneld-it/tunneld/v1alpha1/util/cacheutil"
-	"github.com/tunneld-it/tunneld/v1alpha1/util/procutil"
 )
 
 // Tool is shell.
@@ -69,17 +68,6 @@ const (
 // turn is the agent shell's: whichever call holds it is the one typing into
 // it. A run has one agent shell.
 var turn = make(chan struct{}, 1)
-
-// maxSignal is the highest signal number: a status past 128 (256 in ksh93) by
-// more than it is the command's own exit code, not a signal.
-const maxSignal = 64
-
-// previewLines and previewChars are the most of a command's output an answer
-// carries, OpenCode's: past either, the rest is left to fullOutputPath.
-const (
-	previewLines = 150
-	previewChars = 8000
-)
 
 // Out is what shell answers, OpenCode's StructuredOutput field for field but
 // for shellID and fullOutputPath, in every answer so a command can be traced
@@ -211,26 +199,22 @@ func run() tool.RunFunc[In, Out] {
 		// is over and all it printed is in the .out file.
 		out.ShellID = strings.TrimSuffix(filepath.Base(outputFile.Name()), ".out")
 		out.FullOutputPath = outputFile.Name()
-		pidFile := filepath.Join(outputDir, out.ShellID+".pid")
-		codeFile := filepath.Join(outputDir, out.ShellID+".code")
-		partFile := codeFile + ".part"
-		// removeStatusFiles removes all but the .out file, once nothing is
-		// left to read in them.
-		removeStatusFiles := func() {
-			for _, name := range []string{pidFile, partFile, codeFile} {
-				_ = os.Remove(name)
-			}
+		files := machine.Files{
+			PID:    filepath.Join(outputDir, out.ShellID+".pid"),
+			Code:   filepath.Join(outputDir, out.ShellID+".code"),
+			Part:   filepath.Join(outputDir, out.ShellID+".code.part"),
+			Output: out.FullOutputPath,
 		}
-		opening := "( sh -c 'echo $PPID' > " + quote(pidFile) + "; ( " + in.Command
+		opening := "( sh -c 'echo $PPID' > " + quote(files.PID) + "; ( " + in.Command
 		if workdir != "" {
-			opening = "( sh -c 'echo $PPID' > " + quote(pidFile) + "; cd -- " + quote(workdir) + " && ( " + in.Command
+			opening = "( sh -c 'echo $PPID' > " + quote(files.PID) + "; cd -- " + quote(workdir) + " && ( " + in.Command
 		}
-		closing := "); echo $? > " + quote(partFile) + " ) < /dev/null 2>&1 | { tee " + quote(out.FullOutputPath) + "; mv -f " + quote(partFile) + " " + quote(codeFile) + "; }"
+		closing := "); echo $? > " + quote(files.Part) + " ) < /dev/null 2>&1 | { tee " + quote(out.FullOutputPath) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + "; }"
 		// In the background, as OpenCode's: a job of its own, &, its output
 		// into the .out file alone and not onto the screen, the subshell
 		// moving its own status into place once it is done writing.
 		if in.Background {
-			closing = "); echo $? > " + quote(partFile) + "; mv -f " + quote(partFile) + " " + quote(codeFile) + " ) < /dev/null > " + quote(out.FullOutputPath) + " 2>&1 &"
+			closing = "); echo $? > " + quote(files.Part) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + " ) < /dev/null > " + quote(out.FullOutputPath) + " 2>&1 &"
 		}
 		// Comments first, so a person reads what runs, for whom and how,
 		// before what is wrapped around it: the client that called, its
@@ -279,23 +263,12 @@ func run() tool.RunFunc[In, Out] {
 		// to be gone with no status written, a signal having ended it, or
 		// for the call to be over; in the background, only for its subshell
 		// to have started.
-		exists := func(name string) bool { _, err := os.Stat(name); return err == nil }
 		ended, signalled := false, false
 		for !ended && !signalled && ctx.Err() == nil {
-			ended = exists(codeFile)
-			if !ended {
-				pid, _ := os.ReadFile(pidFile)
-				subshell, err := strconv.Atoi(strings.TrimSpace(string(pid)))
-				if err == nil && in.Background {
-					break
-				}
-				if err == nil && procutil.Exited(subshell) {
-					// Its status is written before it ends and moved to .code
-					// after: neither there is a subshell that never wrote it.
-					signalled = !exists(partFile) && !exists(codeFile)
-					ended = exists(codeFile)
-				}
+			if in.Background && files.Subshell() > 0 {
+				break
 			}
+			ended, signalled = files.Ended()
 			select {
 			case <-ctx.Done():
 			case <-time.After(25 * time.Millisecond):
@@ -314,18 +287,18 @@ func run() tool.RunFunc[In, Out] {
 		// written its pid the shell may still be reading the line, and takes
 		// no Ctrl-Z. So it waits for that, for up to two seconds.
 		case timedOut:
-			for waited := time.Now(); !exists(pidFile) && time.Since(waited) < 2*time.Second; {
+			for waited := time.Now(); files.Subshell() == 0 && time.Since(waited) < 2*time.Second; {
 				time.Sleep(10 * time.Millisecond)
 			}
 			// Never started: the shell is still reading the line, waiting for
 			// a quote or bracket the command left open. Ctrl-C throws it away,
 			// so the next call is not typed into it.
-			if !exists(pidFile) {
+			if files.Subshell() == 0 {
 				if _, err := terminal.Send(c.Caller(ctx), attach.Input{Key: "Ctrl-C"}); err != nil {
 					c.Logged(ctx, "shell", "refused", start)
 					return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 				}
-				removeStatusFiles()
+				files.RemoveStatus()
 				c.Logged(ctx, "shell", "refused", start)
 				return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command never started: the shell was still waiting for more of it, a quote or bracket left open. It was discarded."}}}, out, nil
 			}
@@ -345,66 +318,37 @@ func run() tool.RunFunc[In, Out] {
 			out.Killed = "a signal ended it before it could write its exit code"
 		}
 
-		// What the command left in its files: its pid, its status, read as
-		// the signal that ended it when it is 128 past one (256 in ksh93),
-		// signals going no higher than 64, and
-		// what it printed, a preview of it past previewLines or previewChars.
-		// One still running in the background answers a notice in place of
-		// its output, which goes on into fullOutputPath.
-		if pid, err := os.ReadFile(pidFile); err == nil {
-			out.PID, _ = strconv.Atoi(strings.TrimSpace(string(pid)))
-		}
-		if code, err := os.ReadFile(codeFile); err == nil {
-			if exitCode, err := strconv.Atoi(strings.TrimSpace(string(code))); err == nil {
-				switch {
-				case exitCode > 256 && exitCode <= 256+maxSignal:
-					out.Signal = signalName(exitCode - 256)
-				case exitCode > 128 && exitCode <= 128+maxSignal:
-					out.Signal = signalName(exitCode - 128)
-				default:
-					out.ExitCode = &exitCode
-				}
-			}
-		}
-		// Over, or stopped: nothing more will be written to them. One still
-		// running keeps them.
+		// What the command left in its files: its pid, its status, and what
+		// it printed, a preview of it past OpenCode's 150 lines or 8000
+		// characters. Over, or stopped, nothing more will be written to its
+		// status files; one still running keeps them. One still running in
+		// the background answers a notice in place of its output, which goes
+		// on into fullOutputPath.
+		result, err := files.Read()
 		if !running || cancelled {
-			removeStatusFiles()
+			files.RemoveStatus()
 		}
-		output, err := os.ReadFile(out.FullOutputPath)
 		if err != nil {
 			c.Logged(ctx, "shell", "refused", start)
 			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 		}
-		out.Output = string(output)
-		if lines := strings.Split(out.Output, "\n"); len(lines) > previewLines || len(out.Output) > previewChars {
-			preview := strings.Join(lines[:min(len(lines), previewLines)], "\n")
-			preview = preview[:min(len(preview), previewChars)]
-			out.Output = preview + "\n\n[output truncated to preview; full output saved to " + out.FullOutputPath + "]"
-			out.Truncated = true
-		}
+		out.PID, out.ExitCode, out.Signal, out.Output, out.Truncated = result.PID, result.ExitCode, result.Signal, result.Output, result.Truncated
 		if timedOut {
 			out.Output = fmt.Sprintf("The command did not finish within its timeout of %g seconds and was moved to the background. Do not start another copy while it is running.", float64(timeout)/1000)
 		}
-		// In the background, OpenCode's notice; given a timeout, the command
-		// is stopped once it passes, unless it has ended by then.
+		// In the background, OpenCode's notice.
 		if in.Background && running {
 			out.Output = fmt.Sprintf("Command moved to the background (shell ID: %s).\nPID: %d\nOutput is streaming to: %s", out.ShellID, out.PID, out.FullOutputPath)
-			// Without its pid there is nothing to stop: a pid of 0 would be
-			// tunneld's own process group.
-			if in.Timeout != nil && *in.Timeout > 0 && out.PID > 0 {
-				subshell, shellID := out.PID, out.ShellID
-				time.AfterFunc(time.Until(start.Add(time.Duration(timeout)*time.Millisecond)), func() {
-					if exists(codeFile) {
-						return
-					}
-					if err := terminate(subshell); err != nil {
-						c.Log.Warn("shell", "shellID", shellID, "stopped", false, "error", err)
-						return
-					}
-					removeStatusFiles()
-				})
+		}
+		// Still running, it is a job its caller can wait on or cancel. Given
+		// a timeout in the background, it is stopped once that passes, unless
+		// it has ended by then.
+		if running && !cancelled {
+			var stopAt time.Time
+			if in.Background && in.Timeout != nil && *in.Timeout > 0 {
+				stopAt = start.Add(time.Duration(timeout) * time.Millisecond)
 			}
+			machine.Start(&machine.Job{ID: out.ShellID, Command: in.Command, Caller: c.Caller(ctx), Started: start, Files: files}, stopAt)
 		}
 		out.WallTimeSeconds = time.Since(start).Seconds()
 
