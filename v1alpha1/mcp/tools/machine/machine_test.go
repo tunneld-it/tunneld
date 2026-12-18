@@ -21,7 +21,7 @@ import (
 func filesIn(t *testing.T) Files {
 	t.Helper()
 	dir := t.TempDir()
-	files := Files{PID: filepath.Join(dir, "1.pid"), Part: filepath.Join(dir, "1.code.part"), Code: filepath.Join(dir, "1.code"), Output: filepath.Join(dir, "1.out")}
+	files := Files{PID: filepath.Join(dir, "1.pid"), Part: filepath.Join(dir, "1.part"), Code: filepath.Join(dir, "1.code"), Output: filepath.Join(dir, "1.out")}
 	if err := os.WriteFile(files.Output, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +120,8 @@ func TestJobs(t *testing.T) {
 		t.Errorf("Notifications while it runs = %v, want none", notifications)
 	}
 	_ = os.WriteFile(files.Output, []byte("FAIL\n"), 0o600)
-	_ = os.WriteFile(files.Code, []byte("3\n"), 0o600)
+	_ = os.WriteFile(files.Part, []byte("3\n"), 0o600)
+	_ = os.Rename(files.Part, files.Code)
 	select {
 	case <-changed:
 	case <-time.After(5 * time.Second):

@@ -18,8 +18,8 @@ import (
 	"strings"
 	"testing"
 	"time"
-	"unicode/utf8"
 
+	"github.com/charmbracelet/x/ansi"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	v1 "github.com/tunneld-it/tunneld/v1"
 	"github.com/tunneld-it/tunneld/v1alpha1/attach"
@@ -89,7 +89,7 @@ func TestShell(t *testing.T) {
 	if !strings.Contains(body, `"watch_url":"https://0tabc.tunneld.domain/_tunneld"`) || !strings.Contains(body, `"exitCode":0`) || strings.Contains(body, `"pid":0`) || !strings.Contains(body, `"pid":`) {
 		t.Errorf("shell = %s, want its watch_url, exit code 0 and pid", body)
 	}
-	for _, file := range []string{".sh", ".pid", ".code", ".code.part"} {
+	for _, file := range []string{".sh", ".pid", ".code", ".part"} {
 		if _, err := os.Stat(filepath.Join(cacheDir, "shell", shellID[1]+file)); !os.IsNotExist(err) {
 			t.Errorf("%s%s left behind once the command ended: %v", shellID[1], file, err)
 		}
@@ -97,6 +97,31 @@ func TestShell(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(cacheDir, "shell", shellID[1]+".out")); err != nil {
 		t.Errorf("%s.out not kept: %v", shellID[1], err)
 	}
+
+	// A NUL byte, which a shell cannot carry, is refused, in the command or
+	// its workdir.
+	for _, args := range []string{`{"command":"echo a\u0000b"}`, `{"command":"true","workdir":"/tmp\u0000"}`} {
+		if status, body := tooltest.Call(t, Tool, c, nil, args); status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "NUL byte") {
+			t.Errorf("shell %s = %d %s, want a tool error saying it has a NUL byte", args, status, body)
+		}
+	}
+
+	// A cache directory others can write, or a shell directory in it, is
+	// refused: a script written there could be swapped before it runs.
+	for _, open := range []string{"", "shell"} {
+		shared := t.TempDir()
+		if err := os.MkdirAll(filepath.Join(shared, "shell"), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(filepath.Join(shared, open), 0o777); err != nil {
+			t.Fatal(err)
+		}
+		t.Setenv(v1.CacheDirEnv, shared)
+		if status, body := tooltest.Call(t, Tool, c, nil, `{"command":"true"}`); status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "writable by others") {
+			t.Errorf("shell with %s writable by others = %d %s, want a tool error saying so", filepath.Join(shared, open), status, body)
+		}
+	}
+	t.Setenv(v1.CacheDirEnv, cacheDir)
 
 	// A workdir that is no directory is refused, saying which, a relative
 	// one by its absolute path.
@@ -275,11 +300,22 @@ func TestShell(t *testing.T) {
 		}
 	}
 
+	// A shellID in _meta that Run would not make, or with no .out file made
+	// for it, is not taken: the files stay in shell's directory, named by
+	// one of its own.
+	for _, given := range []string{"../../escape", "123"} {
+		meta := sdk.Meta{ShellIDMetaKey: given}
+		_, got, err := Run(c, t.Context(), &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "shell", Meta: meta}}, In{Command: "true"})
+		if err != nil || got.ShellID == given || strings.Trim(got.ShellID, "0123456789") != "" || filepath.Dir(got.FullOutputPath) != filepath.Join(cacheDir, "shell") {
+			t.Errorf("Run given shellID %q = %+v, %v; want one of its own, in %s", given, got, err, filepath.Join(cacheDir, "shell"))
+		}
+	}
+
 	// A cancelled call stops its command with Ctrl-C, and the shell takes the
 	// next one at once.
 	cancelled, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(300*time.Millisecond, cancel)
-	_, out, err = run()(c, cancelled, &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "shell"}}, In{Command: "sleep 5"})
+	_, out, err = Run(c, cancelled, &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "shell"}}, In{Command: "sleep 5"})
 	if err != nil || out.Killed != "killed" {
 		t.Errorf("shell cancelled = %+v, %v, want it killed", out, err)
 	}
@@ -340,29 +376,45 @@ func TestShellBusy(t *testing.T) {
 	// hostname in it, wraps a line anywhere.
 	rows := strings.Join(person.Screen().Rows, "\n")
 	screen := strings.Join(strings.Fields(strings.Join(person.Screen().Rows, "")), "")
-	for _, want := range []string{"╭──", "·shell", "│echoafter"} {
+	// The client is named by its User-Agent, a stateless request of an
+	// older protocol carrying no name of its own.
+	for _, want := range []string{"╭──Go-http-client/1.1·shell", "│echoafter"} {
 		if !strings.Contains(screen, want) || strings.Contains(screen, "notfound") {
 			t.Errorf("the agent shell's screen = %s, want %q in it, the comments naming the call and the command, and no error for them", rows, want)
 		}
 	}
 	// A command longer than the terminal is wide wraps inside the box, each
-	// of whose rows is as wide as the terminal.
+	// of whose rows is as wide as the terminal, a tab it starts with
+	// included.
 	long := strings.Repeat("x", 150)
-	if status, body := call(`{"command":"echo ` + long + `"}`); status != 200 || !strings.Contains(body, `"output":"`+long+`\n"`) {
+	if status, body := call(`{"command":"\techo ` + long + `"}`); status != 200 || !strings.Contains(body, `"output":"`+long+`\n"`) {
 		t.Errorf("shell of a long command = %d %s, want it run", status, body)
+	}
+	wide := strings.Repeat("日本語", 20)
+	if status, body := call(`{"command":"echo ` + wide + `"}`); status != 200 || !strings.Contains(body, `"output":"`+wide+`\n"`) {
+		t.Errorf("shell of a command of wide characters = %d %s, want it run", status, body)
 	}
 	shown := person.Screen()
 	var boxed int
 	for _, row := range shown.Rows {
-		if strings.HasPrefix(row, "╭") || strings.HasPrefix(row, "│ x") || strings.HasPrefix(row, "│ echo x") || strings.HasPrefix(row, "╰") {
+		if strings.HasPrefix(row, "╭") || strings.HasPrefix(row, "│ x") || strings.HasPrefix(row, "│         echo x") || strings.HasPrefix(row, "│ echo 日") || strings.HasPrefix(row, "│ 日") || strings.HasPrefix(row, "╰") {
 			boxed++
-			if width := utf8.RuneCountInString(row); width != shown.Width {
+			if width := ansi.StringWidth(row); width != shown.Width {
 				t.Errorf("box row %q is %d wide, want the terminal's %d", row, width, shown.Width)
 			}
 		}
 	}
 	if boxed < 4 {
 		t.Errorf("the agent shell's screen = %s, want the long command wrapped in a box of at least 4 rows", strings.Join(shown.Rows, "\n"))
+	}
+	// A control character in a command is shown in the box, never acted on:
+	// a clear-screen sequence leaves the screen as it was.
+	if status, body := call(`{"command":": '\u001b[2J\u001b[H'"}`); status != 200 || strings.Contains(body, `"isError":true`) {
+		t.Errorf("shell of a command holding escapes = %d %s, want it run", status, body)
+	}
+	rows = strings.Join(person.Screen().Rows, "\n")
+	if !strings.Contains(rows, "│ : '^[[2J^[[H'") || !strings.Contains(rows, wide[:9]) {
+		t.Errorf("the agent shell's screen = %s, want the escapes shown as ^[ and what was there before still there", rows)
 	}
 	// One that reads its input never gets this call's line: the call is
 	// refused once its timeout passes.
@@ -386,4 +438,22 @@ func TestShellBusy(t *testing.T) {
 	}
 	waitFor("the full-screen program gone", func() bool { _, running := person.Running(); return !running && !person.Screen().AltScreen })
 
+}
+
+// TestCells pins cells: a character each as it is safe to draw, a tab to
+// the next stop of eight and a control character in cat -v's notation.
+func TestCells(t *testing.T) {
+	for line, want := range map[string]string{
+		"plain":       "plain",
+		"a\tb":        "a       b",
+		"\x1b[2J":     "^[[2J",
+		"over\rwrite": "over^Mwrite",
+		"del\x7f":     "del^?",
+		"c1\u009b":    "c1M-^[",
+		"日本":          "日本",
+	} {
+		if got := strings.Join(cells(line), ""); got != want {
+			t.Errorf("cells(%q) = %q, want %q", line, got, want)
+		}
+	}
 }
