@@ -442,6 +442,15 @@ func TestBashOverPipes(t *testing.T) {
 		done <- target.AttachContainer(t.Context(), "", "", "", in, out, out, false, resize)
 	}()
 
+	// bash prints its startup warnings when it pleases, on the page the
+	// typed line is echoed to, so the lines under test wait for a line bash
+	// has run.
+	_, _ = io.WriteString(typed, "echo $((40+2))-started\r")
+	for deadline := time.Now().Add(5 * time.Second); !strings.Contains(out.String(), "42-started\r\n"); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatalf("bash never ran a line; the page shows %q", out.String())
+		}
+	}
 	_, _ = io.WriteString(typed, "echo once-$((1+1))\r")
 	_, _ = io.WriteString(typed, "echo tab\tafter\r")
 	_, _ = io.WriteString(typed, "exit\r")

@@ -34,7 +34,12 @@ import (
 
 // TestShellIsListed pins shell's listing: its annotations and a description.
 func TestShellIsListed(t *testing.T) {
-	if listed := tooltest.Listed(t, Tool); listed.Description == "" || listed.Annotations == nil {
+	listed := tooltest.Listed(t, Tool)
+	schema, _ := json.Marshal(listed.InputSchema)
+	if milliseconds := strconv.FormatInt(machine.MAX_WAIT_DURATION.Milliseconds(), 10); !strings.Contains(string(schema), "defaults to and is capped at "+milliseconds) {
+		t.Errorf("shell's timeout is listed as %s, want it to default to and be capped at %s, machine.MAX_WAIT_DURATION", schema, milliseconds)
+	}
+	if listed.Description == "" || listed.Annotations == nil {
 		t.Errorf("listed as %+v, want its annotations and a description", listed)
 	}
 }

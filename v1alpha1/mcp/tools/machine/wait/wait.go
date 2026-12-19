@@ -6,8 +6,10 @@ package wait
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,7 +22,7 @@ import (
 var Tool = tool.New(sdk.Tool{
 	Name:        "wait",
 	Title:       "Wait for background commands",
-	Description: "Pause until a background job you started finishes. Call it only when you have no other work. It returns as soon as a job finishes, with that job's result, or right away if nothing is running. After about 4.5 minutes it returns with the jobs still running and how long each has run; call it again to keep waiting.",
+	Description: "Pause until a background job you started finishes. Call it only when you have no other work. It returns as soon as a job finishes, with that job's result, or right away if nothing is running. After " + strconv.Itoa(int(machine.MAX_WAIT_DURATION.Seconds())) + " seconds it returns with the jobs still running and how long each has run; call it again to keep waiting.",
 	// Waits, and changes nothing.
 	Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
 }, run(), tool.Attributes[In, Out]{})
@@ -39,7 +41,7 @@ type In struct{}
 //	Still running:
 //	- <id> (shell: <command, 60 characters>, running for 1m 5s)
 //
-// "Wait timed out after 4m 30s with no jobs finished." first when it waited
+// "Wait timed out after 1m 30s with no jobs finished." first when it waited
 // out its window with nothing finished, and "No background jobs are currently
 // running." when there is nothing to say.
 type Out struct {
@@ -57,23 +59,19 @@ type Out struct {
 		Command        string  `json:"command" jsonschema:"The command it runs"`
 		RunningSeconds float64 `json:"runningSeconds" jsonschema:"How long it has run"`
 	} `json:"running" jsonschema:"Each background job still running"`
-	TimedOut bool `json:"timedOut" jsonschema:"Whether the wait ran out its window, about 4.5 minutes, with no job finished"`
+	TimedOut bool `json:"timedOut" jsonschema:"Whether the wait ran out its window, 90 seconds, with no job finished"`
 }
 
-// maxWait is the longest a wait waits, OpenCode's: about 4.5 minutes, under a
-// prompt cache's five.
-var maxWait = 270 * time.Second
-
-// run waits for one of its caller's background jobs to end, the call to end,
-// or maxWait, whichever is first, and answers each job that has ended, which
-// it lets go of, and each still running. One that had already ended answers
-// at once; with none running, so does it.
+// run waits for one of its caller's background jobs to end, or the call to,
+// for at most machine.MAX_WAIT_DURATION, and answers each job that has ended,
+// which it lets go of, and each still running. One that had already ended
+// answers at once; with none running, so does it.
 func run() tool.RunFunc[In, Out] {
 	return func(c tool.Context, ctx context.Context, _ *sdk.CallToolRequest, _ In) (*sdk.CallToolResult, Out, error) {
 		start := time.Now()
 		caller := c.Caller(ctx)
-		window := time.NewTimer(maxWait)
-		defer window.Stop()
+		ctx, cancel := context.WithTimeout(ctx, machine.MAX_WAIT_DURATION)
+		defer cancel()
 		var out Out
 		var finished, running []*machine.Job
 		for {
@@ -92,15 +90,14 @@ func run() tool.RunFunc[In, Out] {
 			}
 			select {
 			case <-changed:
-			case <-window.C:
-				out.TimedOut = true
 			case <-ctx.Done():
+				out.TimedOut = errors.Is(ctx.Err(), context.DeadlineExceeded)
 			}
 		}
 
 		var sections []string
 		if out.TimedOut && len(finished) == 0 {
-			sections = append(sections, "Wait timed out after "+elapsed(maxWait)+" with no jobs finished.")
+			sections = append(sections, "Wait timed out after "+elapsed(time.Since(start))+" with no jobs finished.")
 		}
 		for _, job := range finished {
 			machine.Take(job)
