@@ -93,7 +93,7 @@ func TestWait(t *testing.T) {
 	}
 
 	maxWait = 300 * time.Millisecond
-	t.Cleanup(func() { maxWait = 270 * time.Second })
+	t.Cleanup(func() { maxWait = 90 * time.Second })
 	_, _ = started(t, "secret", "3", "npm   run\n dev")
 	body, took = wait()
 	if !strings.Contains(body, "Wait timed out after 0s with no jobs finished.") || !strings.Contains(body, `Still running:\n- 3 (shell: npm run dev, running for 0s)`) || !strings.Contains(body, `"timedOut":true`) || took < 300*time.Millisecond {

@@ -20,7 +20,7 @@ import (
 var Tool = tool.New(sdk.Tool{
 	Name:        "wait",
 	Title:       "Wait for background commands",
-	Description: "Pause until a background job you started finishes. Call it only when you have no other work. It returns as soon as a job finishes, with that job's result, or right away if nothing is running. After about 4.5 minutes it returns with the jobs still running and how long each has run; call it again to keep waiting.",
+	Description: "Pause until a background job you started finishes. Call it only when you have no other work. It returns as soon as a job finishes, with that job's result, or right away if nothing is running. After 90 seconds it returns with the jobs still running and how long each has run; call it again to keep waiting.",
 	// Waits, and changes nothing.
 	Annotations: &sdk.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: new(false)},
 }, run(), tool.Attributes[In, Out]{})
@@ -57,12 +57,12 @@ type Out struct {
 		Command        string  `json:"command" jsonschema:"The command it runs"`
 		RunningSeconds float64 `json:"runningSeconds" jsonschema:"How long it has run"`
 	} `json:"running" jsonschema:"Each background job still running"`
-	TimedOut bool `json:"timedOut" jsonschema:"Whether the wait ran out its window, about 4.5 minutes, with no job finished"`
+	TimedOut bool `json:"timedOut" jsonschema:"Whether the wait ran out its window, 90 seconds, with no job finished"`
 }
 
-// maxWait is the longest a wait waits, OpenCode's: about 4.5 minutes, under a
-// prompt cache's five.
-var maxWait = 270 * time.Second
+// maxWait is the longest a wait waits: under an agent's limit on a tool call
+// in the foreground (Claude Code's 120 seconds).
+var maxWait = 90 * time.Second
 
 // run waits for one of its caller's background jobs to end, the call to end,
 // or maxWait, whichever is first, and answers each job that has ended, which

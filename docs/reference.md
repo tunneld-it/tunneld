@@ -280,7 +280,7 @@ It offers these tools so far:
 | `read` | none beyond opening the server | a page of a text file, a directory's entries, or any other file as media, by a URL signed for ten minutes; see [the machine tools](#the-machine-tools) |
 | `write` | none beyond opening the server | writes `content` to `path` through the agent shell, answering the patch; see [the machine tools](#the-machine-tools) |
 | `edit` | none beyond opening the server | replaces `oldString` with `newString` in `path`, OpenCode's way, written through `write`; see [the machine tools](#the-machine-tools) |
-| `wait` | none beyond opening the server | waits for one of the caller's background commands to end, at most about 4.5 minutes |
+| `wait` | none beyond opening the server | waits for one of the caller's background commands to end, at most 90 seconds |
 | `cancel` | none beyond opening the server | stops the caller's background commands by `ids` |
 | `unshare` | `tunnel:origins`, for a port only, as for `share` | stops sharing what `share` (or `origin_add`) shared, by `id`, or by its address: it leaves the run, a program ends, and every served origin is told its address again; the others keep theirs. Answers `{machine, sessions}`, the session unshared. What tunneld was started with is refused (`not_shared`) |
 
@@ -341,8 +341,8 @@ between calls, so every tool's answer to that caller carries each of its
 jobs that has ended since, once, as OpenCode's `<background-result kind=…
 id=… state=… command=…>`: its output, then its exit code unless 0. `wait`
 answers at once with a job that has ended, or that nothing is running;
-otherwise it waits for one to end, for the call to, or for about 4.5
-minutes, and answers OpenCode's sections, claiming each job it reports.
+otherwise it waits for one to end, for the call to, or for 90
+seconds, and answers OpenCode's sections, claiming each job it reports.
 `cancel` stops each running job it is given (SIGTERM to its process group),
 so nothing reports it; one that has ended is left to be reported, and an id
 not the caller's is missing.
