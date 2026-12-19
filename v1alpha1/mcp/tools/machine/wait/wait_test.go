@@ -4,6 +4,8 @@
 package wait
 
 import (
+	"context"
+	"encoding/json"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -14,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tool/tooltest"
 	"github.com/tunneld-it/tunneld/v1alpha1/mcp/tools/machine"
@@ -92,18 +95,31 @@ func TestWait(t *testing.T) {
 		t.Errorf("wait for a job that ends = %s after %v, want it woken by that job", body, took)
 	}
 
-	maxWait = 300 * time.Millisecond
-	t.Cleanup(func() { maxWait = 90 * time.Second })
+	// A call whose deadline comes before machine.MAX_WAIT_DURATION stands
+	// for one that waits that out.
 	_, _ = started(t, "secret", "3", "npm   run\n dev")
-	body, took = wait()
-	if !strings.Contains(body, "Wait timed out after 0s with no jobs finished.") || !strings.Contains(body, `Still running:\n- 3 (shell: npm run dev, running for 0s)`) || !strings.Contains(body, `"timedOut":true`) || took < 300*time.Millisecond {
-		t.Errorf("wait past its window = %s after %v, want it timed out, naming what still runs", body, took)
+	deadline, cancel := context.WithTimeout(t.Context(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	result, out, err := run()(c, deadline, nil, In{})
+	took = time.Since(start)
+	if err != nil || len(result.Content) != 1 {
+		t.Fatalf("wait past its window = %v %v, want an answer", result, err)
+	}
+	if body := result.Content[0].(*sdk.TextContent).Text; !strings.Contains(body, "Wait timed out after 0s with no jobs finished.") || !strings.Contains(body, "Still running:\n- 3 (shell: npm run dev, running for 0s)") || !out.TimedOut || took < 300*time.Millisecond {
+		t.Errorf("wait past its window = %s %+v after %v, want it timed out, naming what still runs", body, out, took)
+	}
+
+	// Its listing names the window machine.MAX_WAIT_DURATION is.
+	schema, _ := json.Marshal(listed.OutputSchema)
+	if seconds := strconv.Itoa(int(machine.MAX_WAIT_DURATION.Seconds())) + " seconds"; !strings.Contains(listed.Description, seconds) || !strings.Contains(string(schema), seconds) {
+		t.Errorf("wait's listing = %q %s, want each to name %s", listed.Description, schema, seconds)
 	}
 }
 
 // TestElapsed pins elapsed: OpenCode's way of writing a duration.
 func TestElapsed(t *testing.T) {
-	for d, want := range map[time.Duration]string{0: "0s", 12 * time.Second: "12s", 4 * time.Minute: "4m", 270 * time.Second: "4m 30s"} {
+	for d, want := range map[time.Duration]string{0: "0s", 12 * time.Second: "12s", 4 * time.Minute: "4m", 90 * time.Second: "1m 30s"} {
 		if got := elapsed(d); got != want {
 			t.Errorf("elapsed(%v) = %q, want %q", d, got, want)
 		}

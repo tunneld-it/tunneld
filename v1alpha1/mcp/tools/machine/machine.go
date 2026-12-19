@@ -124,6 +124,11 @@ func (f Files) RemoveStatus() {
 	}
 }
 
+// MAX_WAIT_DURATION is the longest a machine tool's call waits before it
+// answers, and what each advertises: under an agent's limit on a tool call
+// in the foreground (Claude Code's 120 seconds).
+const MAX_WAIT_DURATION = 90 * time.Second
+
 // watchEvery is how often a job's files are looked at for its end.
 const watchEvery = 100 * time.Millisecond
 

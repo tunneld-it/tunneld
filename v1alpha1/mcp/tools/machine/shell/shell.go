@@ -56,16 +56,9 @@ var Tool = tool.New(sdk.Tool{
 type In struct {
 	Command    string `json:"command" jsonschema:"Shell command string to execute"`
 	Workdir    string `json:"workdir,omitempty" jsonschema:"Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead."`
-	Timeout    *int   `json:"timeout,omitempty" jsonschema:"Optional timeout in milliseconds. The foreground wait defaults to 120000 and is capped at 600000 (10 minutes). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command."`
+	Timeout    *int   `json:"timeout,omitempty" jsonschema:"Optional timeout in milliseconds. The foreground wait defaults to and is capped at 90000 (90 seconds). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command."`
 	Background bool   "json:\"background,omitempty\" jsonschema:\"Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call `wait` if you need the result before continuing. Don't poll for completion.\""
 }
-
-// defaultTimeout and maxTimeout are In.Timeout's, in milliseconds: what it is
-// when left out, and the most it can be.
-const (
-	defaultTimeout = 120000
-	maxTimeout     = 600000
-)
 
 // ShellIDMetaKey is what a tool running its command through Run, write,
 // passes in its request's _meta: the shellID whose .out file it has made
@@ -100,18 +93,20 @@ type Out struct {
 func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (*sdk.CallToolResult, Out, error) {
 	start := time.Now()
 	var out Out
-	timeout := defaultTimeout
+	// In the foreground the call waits for the command for its timeout, at
+	// most machine.MAX_WAIT_DURATION. In the background it waits only for
+	// the command to start, and the timeout is the command's, which stops
+	// it.
+	timeout := machine.MAX_WAIT_DURATION
 	if in.Timeout != nil && *in.Timeout > 0 {
-		timeout = min(*in.Timeout, maxTimeout)
+		timeout = time.Duration(*in.Timeout) * time.Millisecond
 	}
-	// In the background the call waits only for the command to start, as
-	// long as one in the foreground would by default; its timeout is the
-	// command's, which stops it.
-	callTimeout := timeout
-	if in.Background {
-		callTimeout = defaultTimeout
+	callTimeout := machine.MAX_WAIT_DURATION
+	if !in.Background {
+		timeout = min(timeout, machine.MAX_WAIT_DURATION)
+		callTimeout = timeout
 	}
-	ctx, cancel := context.WithTimeout(ctx, time.Duration(callTimeout)*time.Millisecond)
+	ctx, cancel := context.WithTimeout(ctx, callTimeout)
 	defer cancel()
 
 	// A shell cannot carry a NUL byte: each reads one its own way.
@@ -254,7 +249,7 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		how = append(how, "in "+workdir)
 	}
 	if in.Timeout != nil && *in.Timeout > 0 {
-		how = append(how, "timeout "+(time.Duration(timeout)*time.Millisecond).String())
+		how = append(how, "timeout "+timeout.String())
 	}
 	if in.Background {
 		how = append(how, "in the background")
@@ -405,7 +400,7 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	}
 	out.PID, out.ExitCode, out.Signal, out.Output, out.Truncated = result.PID, result.ExitCode, result.Signal, result.Output, result.Truncated
 	if timedOut {
-		out.Output = fmt.Sprintf("The command did not finish within its timeout of %g seconds and was moved to the background. Do not start another copy while it is running.", float64(timeout)/1000)
+		out.Output = fmt.Sprintf("The command did not finish within its timeout of %g seconds and was moved to the background. Do not start another copy while it is running.", timeout.Seconds())
 	}
 	// In the background, OpenCode's notice.
 	if in.Background && running {
@@ -417,7 +412,7 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	if running && !cancelled {
 		var stopAt time.Time
 		if in.Background && in.Timeout != nil && *in.Timeout > 0 {
-			stopAt = start.Add(time.Duration(timeout) * time.Millisecond)
+			stopAt = start.Add(timeout)
 		}
 		machine.Start(&machine.Job{ID: out.ShellID, Command: in.Command, Caller: c.Caller(ctx), Started: start, Files: files}, stopAt)
 	}

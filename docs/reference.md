@@ -321,7 +321,9 @@ call's timeout. A NUL byte in a command, a path or `workdir` is refused, and
 so is a cache directory, or a tool's folder in it, that group or others can
 write.
 
-**`shell`.** `timeout` is 120000 ms when left out or 0, at most 600000. Past
+**`shell`.** `timeout` is 90000 ms when left out or 0, and at most that in the
+foreground: no machine tool's call waits longer than 90 seconds before it
+answers, under an agent's own limit on a call (Claude Code's 120). Past
 it the command is moved to the background as a person would move it,
 `Ctrl-Z` then `bg`, and the answer says so; a cancelled call presses
 `Ctrl-C`. `background: true` runs the command as a job of its own, its
