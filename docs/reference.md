@@ -115,7 +115,9 @@ its own `Cache-Control` keeps exactly what it set.
 Pass one argument per local service. They share one public hostname: the first
 is the default, and each one answers on a **bare `?<id>`** parameter, its ID:
 eight hex characters, the CRC-32 of its place among the run's origins, its
-scheme, its provider, its reference and its arguments.
+scheme, its provider, its reference and its arguments. Nothing of the run is in
+it, by design: the same origins on the same hostname, in a later run or on
+another machine, are the same links.
 
 ```sh
 tunneld http://localhost:3000 http://localhost:4000
