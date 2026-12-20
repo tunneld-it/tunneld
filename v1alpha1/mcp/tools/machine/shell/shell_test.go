@@ -326,7 +326,7 @@ func TestShell(t *testing.T) {
 	cancelled, cancel := context.WithCancel(t.Context())
 	time.AfterFunc(300*time.Millisecond, cancel)
 	_, out, err = Run(c, cancelled, &sdk.CallToolRequest{Params: &sdk.CallToolParamsRaw{Name: "shell"}}, In{Command: "sleep 5"})
-	if err != nil || out.Killed != "killed" {
+	if err != nil || out.Killed != "the call was cancelled, so it was stopped with Ctrl-C" {
 		t.Errorf("shell cancelled = %+v, %v, want it killed", out, err)
 	}
 	if next := call(`{"command":"echo after"}`); next.Output != "after\n" || next.WallTimeSeconds > 1.5 {

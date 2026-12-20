@@ -78,7 +78,7 @@ type Out struct {
 	ShellID         string  `json:"shellID,omitempty" jsonschema:"Names the command in every result; its output is kept at fullOutputPath under the same name. A result with an exitCode, signal or killed is final; one without is still running in the background, and you will be notified when it exits."`
 	ExitCode        *int    `json:"exitCode" jsonschema:"The exit code once the command has exited: 0 means success. null while it is still running, or when a signal ended it."`
 	Signal          string  `json:"signal,omitempty" jsonschema:"The signal that ended the command, if any"`
-	Killed          string  `json:"killed,omitempty" jsonschema:"Why the command ended without an exit code, when the reason is known"`
+	Killed          string  `json:"killed,omitempty" jsonschema:"A sentence saying why the command ended without an exit code, when tunneld knows it: a cancelled call, a timeout or a signal. Absent otherwise; check signal too."`
 	Truncated       bool    `json:"truncated"`
 	FullOutputPath  string  `json:"fullOutputPath,omitempty" jsonschema:"File with the full output, in every result, kept after the command has ended"`
 	PID             int     `json:"pid,omitempty" jsonschema:"Process ID while the command is running in the background"`
@@ -379,7 +379,7 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 			c.Logged(ctx, "shell", "refused", start)
 			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 		}
-		out.Killed = "killed"
+		out.Killed = "the call was cancelled, so it was stopped with Ctrl-C"
 	case signalled:
 		out.Killed = "a signal ended it before it could write its exit code"
 	}

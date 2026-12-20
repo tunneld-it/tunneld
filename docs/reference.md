@@ -332,7 +332,9 @@ started; with a `timeout` too, it is stopped when that passes (SIGTERM to its
 process group). The answer is OpenCode's `{shellID, exitCode, signal,
 killed, truncated, fullOutputPath, pid, wallTimeSeconds, output}`, and
 `watch_url`: `exitCode` is null and `signal` the `SIG` name for a status of
-129 to 192 (257 to 320 in ksh93); `output` past 150 lines or 8000 characters
+129 to 192 (257 to 320 in ksh93); `killed` is a sentence saying why a
+command ended without an exit code, when tunneld knows it (a cancelled call,
+a timeout, a signal); `output` past 150 lines or 8000 characters
 is a preview naming the `.out` file. `shellID` and `fullOutputPath` are in
 every answer, not only a running command's, so any call can be traced to its
 output. A non-zero exit is an answer, never a tool error.
