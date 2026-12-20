@@ -54,6 +54,10 @@
             # The npm launcher's tests and npm run dev.
             nodejs
             jq
+            # The agent shell's tests run an interactive bash, which reads the
+            # machine's ~/.bashrc: the default bash has no complete builtin,
+            # and a runner's bashrc calls it.
+            bashInteractive
           ];
         };
       });
