@@ -61,9 +61,9 @@ func TestLabelBareName(t *testing.T) {
 	}
 }
 
-// TestID pins ID: eight hex characters, the same for the same origin, and
-// different when its index, ref or arguments are, so two origins of one run
-// never share one.
+// TestID pins ID: eight hex characters, the same for the same origin in every
+// run, and different when its index, ref or arguments are, so two origins of
+// one run never share one.
 func TestID(t *testing.T) {
 	claude := Origin{Scheme: ExecScheme, Ref: "/usr/bin/claude"}
 	resumed := claude
@@ -83,5 +83,10 @@ func TestID(t *testing.T) {
 		if o.ID() == id {
 			t.Errorf("ID() with another %s = %q, the same as without", name, id)
 		}
+	}
+	// The same in every run, on every machine: one conversation shares the
+	// same origin at the same link in each sandbox it makes.
+	if id != "b6c52646" {
+		t.Errorf("ID() = %q, want %q: an origin's link changed for everyone", id, "b6c52646")
 	}
 }
