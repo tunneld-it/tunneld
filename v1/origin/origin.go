@@ -133,7 +133,8 @@ type Origin struct {
 
 // ID names the origin in an address, as a bare query parameter
 // (https://<host>/?3f9a01c2): the CRC-32 of its index, scheme, provider, ref
-// and args, in hex.
+// and args, in hex. Nothing of the run is in it, by design: the same origin
+// is the same link in every run on the same hostname.
 func (o Origin) ID() string {
 	b, _ := json.Marshal(struct {
 		Index    int      `json:"index"`
