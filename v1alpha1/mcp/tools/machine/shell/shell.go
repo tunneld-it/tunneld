@@ -250,9 +250,6 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		client = req.Extra.Header.Get("User-Agent")
 	}
 	var how []string
-	if session, _ := req.Params.Meta[sessionIDMetaKey].(string); session != "" {
-		how = append(how, "session "+session)
-	}
 	if workdir != "" {
 		how = append(how, "in "+workdir)
 	}
@@ -261,6 +258,11 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	}
 	if in.Background {
 		how = append(how, "in the background")
+	}
+	// Last, as the caller gives it: the border cuts it to fit, never what's
+	// before it.
+	if session, _ := req.Params.Meta[sessionIDMetaKey].(string); session != "" {
+		how = append(how, "session "+session)
 	}
 	width := terminal.Screen().Width
 	if width < 20 {

@@ -401,12 +401,12 @@ func TestShellBusy(t *testing.T) {
 		}
 	}
 	// The session the call's _meta names is in the box's bottom border, as
-	// it is.
-	session := `{"mcp.tunneld.it/SessionID":"v1.spec"}`
-	if status, body := tooltest.CallWithMeta(t, Tool, tool.Context{Shell: agentShell, Log: log}, nil, `{"command":"echo session"}`, session); status != 200 || !strings.Contains(body, `"output":"session\n"`) {
+	// it is, after its timeout: one too long for the border is what's cut.
+	session := `{"mcp.tunneld.it/SessionID":"v1.spec` + strings.Repeat("x", 200) + `"}`
+	if status, body := tooltest.CallWithMeta(t, Tool, tool.Context{Shell: agentShell, Log: log}, nil, `{"command":"echo session","timeout":5000}`, session); status != 200 || !strings.Contains(body, `"output":"session\n"`) {
 		t.Errorf("shell with a session = %d %s, want it run", status, body)
 	}
-	if screen := strings.Join(strings.Fields(strings.Join(person.Screen().Rows, "")), ""); !strings.Contains(screen, "╰──sessionv1.spec") {
+	if screen := strings.Join(strings.Fields(strings.Join(person.Screen().Rows, "")), ""); !strings.Contains(screen, "╰──timeout5s·sessionv1.specxxx") {
 		t.Errorf("the agent shell's screen = %s, want the session in the box's bottom border", strings.Join(person.Screen().Rows, "\n"))
 	}
 	// A command longer than the terminal is wide wraps inside the box, each
