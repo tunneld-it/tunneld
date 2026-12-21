@@ -75,9 +75,9 @@ var turn = make(chan struct{}, 1)
 // to its output, which is kept, and watch_url, added: a command that ended,
 // or one still running in the background.
 type Out struct {
-	ShellID         string  `json:"shellID,omitempty" jsonschema:"Names the command in every result; its output is kept at fullOutputPath under the same name. A result with an exitCode, signal or killed is final; one without is still running in the background, and you will be notified when it exits."`
+	ShellID         string  `json:"shellID,omitempty" jsonschema:"Names the command in every result; its output is kept at fullOutputPath under the same name. A result whose exitCode or signal isn't null, or with killed, is final; one without is still running in the background, and you will be notified when it exits."`
 	ExitCode        *int    `json:"exitCode" jsonschema:"The exit code once the command has exited: 0 means success. null while it is still running, or when a signal ended it."`
-	Signal          string  `json:"signal,omitempty" jsonschema:"The signal that ended the command, if any"`
+	Signal          *string `json:"signal" jsonschema:"The signal that ended the command. null when it exited, or while it is still running."`
 	Killed          string  `json:"killed,omitempty" jsonschema:"A sentence saying why the command ended without an exit code, when tunneld knows it: a cancelled call, a timeout or a signal. Absent otherwise; check signal too."`
 	Truncated       bool    `json:"truncated"`
 	FullOutputPath  string  `json:"fullOutputPath,omitempty" jsonschema:"File with the full output, in every result, kept after the command has ended"`
@@ -398,7 +398,10 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		c.Logged(ctx, "shell", "refused", start)
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 	}
-	out.PID, out.ExitCode, out.Signal, out.Output, out.Truncated = result.PID, result.ExitCode, result.Signal, result.Output, result.Truncated
+	out.PID, out.ExitCode, out.Output, out.Truncated = result.PID, result.ExitCode, result.Output, result.Truncated
+	if result.Signal != "" {
+		out.Signal = &result.Signal
+	}
 	if timedOut {
 		out.Output = fmt.Sprintf("The command did not finish within its timeout of %g seconds and was moved to the background. Do not start another copy while it is running.", timeout.Seconds())
 	}

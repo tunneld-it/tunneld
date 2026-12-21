@@ -65,13 +65,16 @@ func setup(t *testing.T) (tool.Context, *origins.OriginsImpl, *removing, *cache.
 // TestUnshare pins an unshare: by id or by address, the origin leaves the
 // run and its server is asked to end; the rest keep their ids; every served
 // origin is told its address again; the run's file no longer lists it; and
-// the answer is what was unshared.
+// the answer is what was unshared, at the address it had.
 func TestUnshare(t *testing.T) {
 	c, list, servers, tracked, port, program := setup(t)
 
 	r, out, err := run()(c, t.Context(), &sdk.CallToolRequest{}, In{ID: port.ID()})
 	if err != nil || r != nil || len(out.Sessions) != 1 || out.Sessions[0].ID != port.ID() || out.Sessions[0].Ref != "localhost:4000" {
 		t.Fatalf("unshare(port) = %+v, %+v, %v; want the port", r, out, err)
+	}
+	if want := "https://0tabc.tunneld.domain/?" + port.ID(); out.Sessions[0].Address != want {
+		t.Errorf("unshare(port) answered address %q, want %q", out.Sessions[0].Address, want)
 	}
 	if list.Len() != 2 || list.At(1).ID() != program.ID() {
 		t.Errorf("after unshare: %+v, want :3000 and the program, its id unchanged", list.All())
