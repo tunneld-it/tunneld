@@ -310,8 +310,9 @@ words, nothing typed. The script draws a box on the terminal, never into the
 output, as wide as the terminal: its top names the client, the tool, the
 call's `shellID` and the time; inside, the command, each line wrapped to
 fit, a control character drawn as `cat -v` draws it (`^[`, `^M`) and never
-acted on; its bottom the `workdir`, the timeout and whether in the
-background, when given. Then the command, in a subshell of its own inside
+acted on; its bottom the `workdir`, the timeout, whether in the background,
+and the session the call's `_meta` names (`mcp.tunneld.it/SessionID`), as it
+is, when given, each border cut to the terminal's width. Then the command, in a subshell of its own inside
 one that `cd`s to `workdir`, so the agent shell stays where it is, with
 `/dev/null` as its input: a question gets no answer, at once. Its output and
 errors go through `tee` into `<id>.out`, which is kept; its status into
