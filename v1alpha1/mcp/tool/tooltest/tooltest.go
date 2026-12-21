@@ -32,6 +32,13 @@ import (
 // with no Log logs nowhere.
 func Call(t *testing.T, tl tool.Tool, c tool.Context, access *auth.Access, args string) (int, string) {
 	t.Helper()
+	return CallWithMeta(t, tl, c, access, args, "")
+}
+
+// CallWithMeta is Call with meta, a JSON object, as the call's _meta, or
+// none when it's "".
+func CallWithMeta(t *testing.T, tl tool.Tool, c tool.Context, access *auth.Access, args, meta string) (int, string) {
+	t.Helper()
 	if c.Log == nil {
 		c.Log = slog.New(slog.DiscardHandler)
 	}
@@ -48,7 +55,11 @@ func Call(t *testing.T, tl tool.Tool, c tool.Context, access *auth.Access, args 
 		h.ServeHTTP(w, r)
 	}))
 	t.Cleanup(srv.Close)
-	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"` + tl.Name + `","arguments":` + args + `}}`
+	params := `"name":"` + tl.Name + `","arguments":` + args
+	if meta != "" {
+		params += `,"_meta":` + meta
+	}
+	body := `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{` + params + `}}`
 	req, _ := http.NewRequest("POST", srv.URL, strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
