@@ -70,9 +70,10 @@ const ShellIDMetaKey = "mcp.tunneld.it/ShellID"
 // it. A run has one agent shell.
 var turn = make(chan struct{}, 1)
 
-// sessionMetaKey is where Claude names its session in a call's _meta, which
-// the box around each command shows: one agent's commands, by its session.
-const sessionMetaKey = "com.anthropic/session"
+// sessionIDMetaKey is the session a call's _meta names, as its caller gives
+// it, which the box around each command shows as it is: one agent's commands,
+// by its session.
+const sessionIDMetaKey = "mcp.tunneld.it/SessionID"
 
 // Out is what shell answers, OpenCode's StructuredOutput field for field but
 // for shellID and fullOutputPath, in every answer so a command can be traced
@@ -249,7 +250,7 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		client = req.Extra.Header.Get("User-Agent")
 	}
 	var how []string
-	if session, _ := req.Params.Meta[sessionMetaKey].(string); session != "" {
+	if session, _ := req.Params.Meta[sessionIDMetaKey].(string); session != "" {
 		how = append(how, "session "+session)
 	}
 	if workdir != "" {

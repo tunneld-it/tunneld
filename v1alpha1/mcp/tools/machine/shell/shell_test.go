@@ -400,9 +400,9 @@ func TestShellBusy(t *testing.T) {
 			t.Errorf("the agent shell's screen = %s, want %q in it, the comments naming the call and the command, and no error for them", rows, want)
 		}
 	}
-	// The session its client names in the call's _meta, as Claude does, is in
-	// the box's bottom border.
-	session := `{"com.anthropic/session":"v1.spec"}`
+	// The session the call's _meta names is in the box's bottom border, as
+	// it is.
+	session := `{"mcp.tunneld.it/SessionID":"v1.spec"}`
 	if status, body := tooltest.CallWithMeta(t, Tool, tool.Context{Shell: agentShell, Log: log}, nil, `{"command":"echo session"}`, session); status != 200 || !strings.Contains(body, `"output":"session\n"`) {
 		t.Errorf("shell with a session = %d %s, want it run", status, body)
 	}
