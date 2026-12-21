@@ -4,6 +4,7 @@
 package shell
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"log/slog"
@@ -176,6 +177,12 @@ func TestShell(t *testing.T) {
 		}
 		return strconv.Itoa(*out.ExitCode)
 	}
+	signal := func(out Out) string {
+		if out.Signal == nil {
+			return "null"
+		}
+		return *out.Signal
+	}
 	for _, tc := range []struct {
 		args, output, exitCode, signal string
 		truncated, killed              bool
@@ -201,7 +208,7 @@ func TestShell(t *testing.T) {
 		if out.WallTimeSeconds > 2 {
 			t.Errorf("shell %s took %.1fs, want it over at once", tc.args, out.WallTimeSeconds)
 		}
-		if !strings.HasPrefix(out.Output, tc.output) || exitCode(out) != tc.exitCode || out.Signal != tc.signal || out.Truncated != tc.truncated || (out.Killed != "") != tc.killed || out.PID == 0 {
+		if !strings.HasPrefix(out.Output, tc.output) || exitCode(out) != tc.exitCode || signal(out) != cmp.Or(tc.signal, "null") || out.Truncated != tc.truncated || (out.Killed != "") != tc.killed || out.PID == 0 {
 			t.Errorf("shell %s = %+v, want output %q, exit code %s, signal %q, truncated %v, killed %v and a pid", tc.args, out, tc.output, tc.exitCode, tc.signal, tc.truncated, tc.killed)
 		}
 		if tc.truncated && !strings.HasSuffix(out.Output, "[output truncated to preview; full output saved to "+out.FullOutputPath+"]") {
@@ -464,6 +471,19 @@ func TestCells(t *testing.T) {
 	} {
 		if got := strings.Join(cells(line), ""); got != want {
 			t.Errorf("cells(%q) = %q, want %q", line, got, want)
+		}
+	}
+}
+
+// TestOutSignal pins signal in every answer, null unless a signal ended the
+// command, as exitCode is: a client tells a final answer from a running one by
+// both, and an absent key reads as neither.
+func TestOutSignal(t *testing.T) {
+	exited := 0
+	for _, out := range []Out{{ExitCode: &exited}, {}} {
+		data, err := json.Marshal(out)
+		if err != nil || !strings.Contains(string(data), `"signal":null`) {
+			t.Errorf("Out %+v marshals to %s, %v; want \"signal\":null", out, data, err)
 		}
 	}
 }

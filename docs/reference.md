@@ -284,7 +284,7 @@ It offers these tools so far:
 | `edit` | none beyond opening the server | replaces `oldString` with `newString` in `path`, OpenCode's way, written through `write`; see [the machine tools](#the-machine-tools) |
 | `wait` | none beyond opening the server | waits for one of the caller's background commands to end, at most 90 seconds |
 | `cancel` | none beyond opening the server | stops the caller's background commands by `ids` |
-| `unshare` | `tunnel:origins`, for a port only, as for `share` | stops sharing what `share` (or `origin_add`) shared, by `id`, or by its address: it leaves the run, a program ends, and every served origin is told its address again; the others keep theirs. Answers `{machine, sessions}`, the session unshared. What tunneld was started with is refused (`not_shared`) |
+| `unshare` | `tunnel:origins`, for a port only, as for `share` | stops sharing what `share` (or `origin_add`) shared, by `id`, or by its address: it leaves the run, a program ends, and every served origin is told its address again; the others keep theirs. Answers `{machine, sessions}`, the session unshared, with the address it had. What tunneld was started with is refused (`not_shared`) |
 
 **The agent shell.** On a run started with `-`, a terminal tool given no
 `url` acts on the [agent shell](#no-arguments-at-all), and answers about it
@@ -334,7 +334,8 @@ started; with a `timeout` too, it is stopped when that passes (SIGTERM to its
 process group). The answer is OpenCode's `{shellID, exitCode, signal,
 killed, truncated, fullOutputPath, pid, wallTimeSeconds, output}`, and
 `watch_url`: `exitCode` is null and `signal` the `SIG` name for a status of
-129 to 192 (257 to 320 in ksh93); `killed` is a sentence saying why a
+129 to 192 (257 to 320 in ksh93), and `signal` is null otherwise, in every
+answer, as `exitCode` is while a command runs; `killed` is a sentence saying why a
 command ended without an exit code, when tunneld knows it (a cancelled call,
 a timeout, a signal); `output` past 150 lines or 8000 characters
 is a preview naming the `.out` file. `shellID` and `fullOutputPath` are in
