@@ -64,6 +64,8 @@ func run() tool.RunFunc[In, types.Shared] {
 				return refuse(refusals.PortsOnly("unshare", origin))
 			}
 		}
+		// Its address before it leaves the run, which names it by its ?<id>.
+		address := c.Address(origin)
 		removed, err := c.Origins.Remove(origin.ID())
 		if err != nil {
 			return refuse(refusals.Unlisted(in.ID, err))
@@ -74,7 +76,7 @@ func run() tool.RunFunc[In, types.Shared] {
 				c.Log.Warn("unshare: closing what served it", "origin", removed.ID(), "err", err)
 			}
 		}
-		out := types.Shared{Machine: c.Changed(), Sessions: []v1types.Session{{Origin: removed, ID: removed.ID()}}}
+		out := types.Shared{Machine: c.Changed(), Sessions: []v1types.Session{{Origin: removed, ID: removed.ID(), Address: address}}}
 		c.Logged(ctx, "unshare", "ok", start)
 		return nil, out, nil
 	}
