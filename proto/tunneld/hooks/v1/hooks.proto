@@ -9,8 +9,8 @@ option go_package = "github.com/tunneld-it/tunneld/gen/tunneld/hooks/v1;hooksv1"
 
 // What a microVM's caller asks of tunneld: running a command, reading what
 // it printed, and reading and writing files, served at
-// /_tunneld/tunneld.hooks.v1.HooksService/<Method> on the hooks listener, and
-// on the tunnel behind its secret.
+// /_tunneld/tunneld.hooks.v1.HooksService/<Method>
+// on the tunnel, behind its secret.
 service HooksService {
   // The spec first, then, if the caller has any, stdin and
   // terminal resizes; closing its side closes the command's stdin, on a

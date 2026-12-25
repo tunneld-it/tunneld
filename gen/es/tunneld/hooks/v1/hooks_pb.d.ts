@@ -528,8 +528,8 @@ export declare const StreamSchema: GenEnum<Stream>;
 /**
  * What a microVM's caller asks of tunneld: running a command, reading what
  * it printed, and reading and writing files, served at
- * /_tunneld/tunneld.hooks.v1.HooksService/<Method> on the hooks listener, and
- * on the tunnel behind its secret.
+ * /_tunneld/tunneld.hooks.v1.HooksService/<Method>
+ * on the tunnel, behind its secret.
  *
  * @generated from service tunneld.hooks.v1.HooksService
  */
