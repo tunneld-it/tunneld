@@ -3,32 +3,24 @@
 
 // Package lifecycle is a run's stage: the points a run passes from its log
 // file opening to its end, and who holds the process at each. The run and the
-// builder say where it is; the lifecycle serves a microVM's hooks and holds
-// the first create request until a provider's run hook starts it, because a microVM image
-// is built from a snapshot of the process, and hands the process's streams
-// over: a handed-off run's terminal, a -d run's launcher.
+// builder say where it is; the lifecycle hands the process's streams over:
+// a handed-off run's terminal, a -d run's launcher.
 package lifecycle
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"log/slog"
-	"maps"
 	"os"
-	"slices"
-	"strings"
 	"sync"
 
 	"github.com/spf13/cobra"
 	v1 "github.com/tunneld-it/tunneld/v1"
-	"github.com/tunneld-it/tunneld/v1alpha1/hooks"
 	"github.com/tunneld-it/tunneld/v1alpha1/kubernetes"
 	"github.com/tunneld-it/tunneld/v1alpha1/logs"
 	"github.com/tunneld-it/tunneld/v1alpha1/pid"
-	"github.com/tunneld-it/tunneld/v1alpha1/util/envutil"
 	"github.com/tunneld-it/tunneld/v1alpha1/util/stdioutil"
 )
 
@@ -46,7 +38,7 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 // Lifecycle is a run's stage. New begins it, before anything writes to
 // stdout: the run's log file, named for its origins, is opened; a handed-off
 // run lets go of the command's terminal, its streams its log's and its log
-// lines held on the terminal until Serving; and an MCP run's stdout is its
+// lines held on the terminal until TunnelUp; and an MCP run's stdout is its
 // client's alone until Ended, what else writes there landing on stderr.
 //
 // Context is ctx for the rest of the run, ended once the command a hand-off
@@ -56,27 +48,8 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 // Piped is whether the run is piped, kubectl debug -i's.
 //
 // The run and the builder say the rest, in order:
-//   - Serve: once the router and MCP are up, a microVM's hooks served at
-//     their address, none without one, and Run handed to them; a run hook
-//     answered once the tunnel is up, so its scripts see HTTP_ORIGIN. A run
-//     with no hooks is started at once.
-//   - Run: the run's tunnel may be created. It is the hooks.Start Serve hands
-//     the hooks, so a provider's run hook calls it, beside the scripts in
-//     hooks.d, and answers once it has returned; hooks never served call it
-//     at once. env is what the provider handed this microVM for tunneld (its
-//     run payload's env), set in this process's environment before Run
-//     returns: the first create request is made with it rather than made and thrown
-//     away, and the run hook's scripts see it. Names starting LIBTUNNEL_ or
-//     TUNNELD_ are kept from the programs it starts (envutil.Hide); a name
-//     the environment won't take is skipped, and said. nil for none.
-//   - Serving: everything before the create request is up and the run waits on
-//     Started, or, started already, its tunnel is up. A handed-off run's log
-//     lines leave the command's terminal for its log.
-//   - Started: closed once Run has returned.
-//   - Origin: the run payload's HTTP_ORIGIN, "" for none; the run keeps it
-//     over the tunnel's own once the tunnel is up.
-//   - TunnelUp: its address answers, before anything is shown. Serving, if
-//     not said yet.
+//   - TunnelUp: its address answers, before anything is shown. A handed-off
+//     run's log lines leave the command's terminal for its log.
 //   - Shown: its addresses are out, its token saved, its programs started. A
 //     -d run is handed back to its launcher, its streams to its log; true
 //     when it was.
@@ -88,11 +61,6 @@ const DetachHint = "Ctrl+C detaches and leaves the tunnel running.\nPress Enter 
 type Lifecycle interface {
 	Context() context.Context
 	Stdio() (stdin io.Reader, stdout io.Writer)
-	Serve(ctx context.Context) error
-	Run(ctx context.Context, env map[string]string) error
-	Serving()
-	Started() <-chan struct{}
-	Origin() string
 	TunnelUp()
 	Shown(log v1.Logger) bool
 	Hint() string
@@ -106,10 +74,6 @@ type Option = v1.Option[*LifecycleImpl]
 // WithContext is the run's context, which Context watches. Unset, it is
 // context.Background().
 func WithContext(ctx context.Context) Option { return func(i *LifecycleImpl) { i.ctx = ctx } }
-
-// WithHooks are a microVM's hooks, which Serve serves and hands Run. Nil
-// starts the run at Serve.
-func WithHooks(h hooks.Hooks) Option { return func(i *LifecycleImpl) { i.hooks = h } }
 
 // WithLogs is the run's logging, whose lines the lifecycle moves between the
 // streams it holds and its log. Nil keeps none.
@@ -139,24 +103,14 @@ func WithKubernetes(k kubernetes.Kubernetes) Option {
 
 // LifecycleImpl is the default.
 type LifecycleImpl struct {
-	started, up                    chan struct{}
-	startOnce, upOnce, servingOnce sync.Once
-	// ended is closed by Ended, endedErr why the run ended: a run hook still
-	// waiting on the tunnel answers with it.
-	ended     chan struct{}
-	endedOnce sync.Once
-	endedErr  error
+	upOnce sync.Once
 
-	hooks      hooks.Hooks
 	logs       logs.Log
 	pid        pid.Pid
 	cmd        *cobra.Command
 	mcp        bool
 	kubernetes kubernetes.Kubernetes
 	origins    v1.Origins
-
-	// origin is the run payload's HTTP_ORIGIN, "" for none.
-	origin string
 
 	// ctx is the run's, watched once New has begun. piped is the stdin of a
 	// piped run, a line on which stops it; nil for any other. stdin and
@@ -179,9 +133,9 @@ type LifecycleImpl struct {
 var _ Lifecycle = (*LifecycleImpl)(nil)
 
 // New returns a LifecycleImpl configured by opts, begun (see Lifecycle):
-// nothing served, started or up.
+// its tunnel not up.
 func New(opts ...Option) *LifecycleImpl {
-	l := v1.Apply(&LifecycleImpl{ctx: context.Background(), started: make(chan struct{}), up: make(chan struct{}), ended: make(chan struct{})}, opts...)
+	l := v1.Apply(&LifecycleImpl{ctx: context.Background()}, opts...)
 	if l.cmd != nil && !l.mcp && l.kubernetes != nil && l.kubernetes.Piped(l.cmd.InOrStdin()) {
 		l.piped = l.cmd.InOrStdin()
 	}
@@ -257,91 +211,16 @@ func (l *LifecycleImpl) begin() {
 	l.terminal = terminal
 	if l.logs != nil {
 		l.logs.Hold(terminal)
-		if l.hooks != nil {
-			l.hooks.Hold(l.logs.Also(terminal), terminal)
-		}
 	}
 }
 
-// Serve implements Lifecycle.
-func (l *LifecycleImpl) Serve(ctx context.Context) error {
-	if l.hooks == nil {
-		return l.Run(ctx, nil)
-	}
-	addr, err := l.hooks.Serve(ctx)
-	if err != nil {
-		return err
-	}
-	if addr == nil {
-		l.hooks.Handle(ctx, l.Run)
-		return nil
-	}
-	l.hooks.Handle(ctx, l.runHook)
-	return nil
-}
-
-// runHook is Run for a provider's run hook, which returns once the tunnel is
-// up, so the hook's scripts are started with its origin: within ctx, the
-// hook's limit, or an error.
-func (l *LifecycleImpl) runHook(ctx context.Context, env map[string]string) error {
-	if err := l.Run(ctx, env); err != nil {
-		return err
-	}
-	select {
-	case <-l.up:
-		return nil
-	case <-l.ended:
-		return fmt.Errorf("the run ended before the tunnel came up: %w", cmp.Or(l.endedErr, errors.New("no error")))
-	case <-ctx.Done():
-		return fmt.Errorf("the tunnel did not come up within the run hook's limit: %w", ctx.Err())
-	}
-}
-
-// Run implements Lifecycle: env set and the first create request let go ahead, once
-// however often it is called. It returns once it may, not once the tunnel is
-// up.
-func (l *LifecycleImpl) Run(_ context.Context, env map[string]string) error {
-	l.startOnce.Do(func() {
-		var log v1.Logger = discard
-		if l.logs != nil {
-			log = l.logs.Logger()
-		}
-		for _, name := range slices.Sorted(maps.Keys(env)) {
-			if err := os.Setenv(name, env[name]); err != nil {
-				log.Warn("a run payload's variable was not set", "name", name, "error", err)
-				continue
-			}
-			if strings.HasPrefix(name, "LIBTUNNEL_") || strings.HasPrefix(name, "TUNNELD_") {
-				envutil.Hide(name)
-			}
-			if name == v1.HTTPOriginEnv {
-				l.origin = env[name]
-			}
-		}
-		close(l.started)
-	})
-	return nil
-}
-
-// Serving implements Lifecycle; the first time counts.
-func (l *LifecycleImpl) Serving() {
-	l.servingOnce.Do(func() {
+// TunnelUp implements Lifecycle; the first time counts.
+func (l *LifecycleImpl) TunnelUp() {
+	l.upOnce.Do(func() {
 		if l.handedOff() && l.logs != nil {
 			l.logs.Detach()
 		}
 	})
-}
-
-// Origin implements Lifecycle.
-func (l *LifecycleImpl) Origin() string { return l.origin }
-
-// Started implements Lifecycle.
-func (l *LifecycleImpl) Started() <-chan struct{} { return l.started }
-
-// TunnelUp implements Lifecycle; the first time counts.
-func (l *LifecycleImpl) TunnelUp() {
-	l.upOnce.Do(func() { close(l.up) })
-	l.Serving()
 }
 
 // Shown implements Lifecycle.
@@ -377,16 +256,6 @@ func (l *LifecycleImpl) Hint() string {
 
 // Ended implements Lifecycle.
 func (l *LifecycleImpl) Ended(err error) {
-	// A run hook still waiting on the tunnel answers with why the run ended,
-	// and the hooks' server is shut down once it has: the answer gets out
-	// before the process does.
-	l.endedOnce.Do(func() {
-		l.endedErr = err
-		close(l.ended)
-	})
-	if l.hooks != nil {
-		_ = l.hooks.Close()
-	}
 	if l.terminal != nil {
 		if l.logs != nil {
 			l.logs.Detach()

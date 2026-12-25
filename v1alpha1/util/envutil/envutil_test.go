@@ -15,15 +15,13 @@ import (
 )
 
 // TestEnviron pins the environment a program starts from: tunneld's own,
-// without the tunnel's password, the create request token, the tunnel's token or the
-// hooks' address, which a tunneld it starts would bind again, under
+// without the tunnel's password, the create request token, or the tunnel's token, under
 // any spelling a case-blind environment would read as it. The hostname,
 // which is no secret, stays.
 func TestEnviron(t *testing.T) {
 	t.Setenv(v1.WWWAuthenticateEnv, "Basic pw=x")
 	t.Setenv(tunnel.TokenEnv, `{"backend":"cloudflare"}`)
 	t.Setenv(tunnel.HostnameEnv, "0t8qsb6pq3.tunneld.domain")
-	t.Setenv(v1.HooksAddrEnv, ":32768")
 	t.Setenv("TUNNELD_ENV_FIXTURE", "kept")
 	got := Environ()
 	for _, want := range []string{"TUNNELD_ENV_FIXTURE=kept", tunnel.HostnameEnv + "=0t8qsb6pq3.tunneld.domain"} {
@@ -32,8 +30,7 @@ func TestEnviron(t *testing.T) {
 		}
 	}
 	for _, kv := range got {
-		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) ||
-			name == v1.HooksAddrEnv {
+		if name, _, _ := strings.Cut(kv, "="); strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) {
 			t.Errorf("Environ() kept %q", kv)
 		}
 	}

@@ -1508,8 +1508,7 @@ func TestRun(t *testing.T) {
 		} {
 			t.Run(name, func(t *testing.T) {
 				h := newRunHarness(t, live(public))
-				hooks := &fakeHooks{}
-				v1.Apply(h.b, WithPid(&fakePid{order: &h.order}), WithHooks(hooks))
+				v1.Apply(h.b, WithPid(&fakePid{order: &h.order}))
 				was, args := handoff, os.Args
 				var ran, command []string
 				handoff = func(_ string, r, _, c []string) error { ran, command = r, c; return nil }
@@ -1520,9 +1519,6 @@ func TestRun(t *testing.T) {
 				}
 				if !slices.Equal(ran, tc.run) || !slices.Equal(command, tc.command) || len(h.tokens) != 0 || len(h.order) != 0 {
 					t.Errorf("handed %q off, the run started with %q, created %q, effects %v; want %q, %q, nothing here", command, ran, h.tokens, h.order, tc.command, tc.run)
-				}
-				if !slices.Equal(hooks.calls, []string{"close"}) {
-					t.Errorf("hooks asked %q, want closed before the hand-off", hooks.calls)
 				}
 			})
 		}
@@ -2659,44 +2655,12 @@ func TestRunComesUpWithNoOrigins(t *testing.T) {
 	}
 }
 
-// fakeHooks stands in for the hooks package: it records the address it was
-// asked to serve on, answering err, and starts the run it is handed at once,
-// or, holding, hands its Lifecycle to the case to start.
-type fakeHooks struct {
-	err    error
-	handed chan hooks.Start
-	// calls is Serve and Close in the order asked.
-	calls []string
-}
+// fakeHooks stands in for HooksService: it answers 418, so a request the
+// router hands it is told apart.
+type fakeHooks struct{}
 
-// Serve answers an address, served, only for hooks that keep the run's start
-// (handed); any other starts it at once, as hooks never served do.
-func (f *fakeHooks) Serve(context.Context) (net.Addr, error) {
-	f.calls = append(f.calls, "serve")
-	if f.handed == nil {
-		return nil, f.err
-	}
-	return &net.TCPAddr{}, f.err
-}
-
-func (f *fakeHooks) Close() error {
-	f.calls = append(f.calls, "close")
-	return nil
-}
-
-func (f *fakeHooks) Hold(v1.Logger, io.Writer) { f.calls = append(f.calls, "hold") }
-
-// Handler answers 418, so a request the router hands it is told apart.
-func (f *fakeHooks) Handler() http.Handler {
+func (*fakeHooks) Handler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })
-}
-
-func (f *fakeHooks) Handle(ctx context.Context, start hooks.Start) {
-	if f.handed != nil {
-		f.handed <- start
-		return
-	}
-	_ = start(ctx, nil)
 }
 
 // TestRunSaysItsCommandLine pins the command line said at debug, exactly as
@@ -2779,148 +2743,6 @@ func TestAHandedOffRunLetsGoOfTheTerminal(t *testing.T) {
 	}
 }
 
-// TestRunWaitsForItsHooks pins a run whose hooks drive it: the router and
-// everything before the create request stand up, then nothing is created until the hooks
-// call Run, whose env the create request then sees; and a run stopped before that ends
-// quietly, having created nothing.
-func TestRunWaitsForItsHooks(t *testing.T) {
-	t.Run("started", func(t *testing.T) {
-		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-		fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
-		created, routed := make(chan struct{}, 1), make(chan struct{})
-		var atCreate string
-		h.router.onRoute = func() { close(routed) }
-		v1.Apply(h.b, WithHooks(fake),
-			WithTunnelFactory(func(ctx context.Context, token string, _ ...tunnel.Option) Tunnel {
-				atCreate = os.Getenv("LIBTUNNEL__TEST_PAYLOAD")
-				created <- struct{}{}
-				return h.tunnels[0].start(ctx, token)
-			}))
-		ctx, cancel := context.WithCancel(t.Context())
-		h.cache.onSave = cancel
-		done := make(chan error, 1)
-		go func() { done <- h.run(t, ctx) }()
-
-		var start hooks.Start
-		select {
-		case start = <-fake.handed:
-		case err := <-done:
-			t.Fatalf("run() = %v before handing its lifecycle over", err)
-		case <-time.After(5 * time.Second):
-			t.Fatal("the run never handed its lifecycle over")
-		}
-		select {
-		case <-routed:
-		case <-created:
-			t.Fatal("created before the router was up and Run")
-		case <-time.After(5 * time.Second):
-			t.Fatal("the router never came up while the run waited")
-		}
-		select {
-		case <-created:
-			t.Error("created before Run")
-		case <-time.After(200 * time.Millisecond):
-		}
-		t.Setenv("LIBTUNNEL__TEST_PAYLOAD", "")
-		if err := start(t.Context(), map[string]string{"LIBTUNNEL__TEST_PAYLOAD": "abc"}); err != nil {
-			t.Fatalf("Run = %v", err)
-		}
-		if err := <-done; err != nil {
-			t.Fatalf("run() = %v", err)
-		}
-		if atCreate != "abc" {
-			t.Errorf("the create request saw LIBTUNNEL__TEST_PAYLOAD = %q, want the env Run was handed", atCreate)
-		}
-		if len(created) != 1 {
-			t.Errorf("after Run: created %d, want one create request", len(created))
-		}
-	})
-	t.Run("its run hook waits for the tunnel", func(t *testing.T) {
-		{
-			h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-			fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
-			v1.Apply(h.b, WithHooks(fake))
-			ctx, cancel := context.WithCancel(t.Context())
-			h.cache.onSave = cancel
-			done := make(chan error, 1)
-			go func() { done <- h.run(t, ctx) }()
-			var start hooks.Start
-			select {
-			case start = <-fake.handed:
-			case <-time.After(5 * time.Second):
-				t.Fatal("the run never handed its start over")
-			}
-			expired, stop := context.WithTimeout(t.Context(), 0)
-			err := start(expired, nil)
-			stop()
-			if err == nil {
-				t.Error("run hook = nil before the tunnel was up, want it to wait for the tunnel")
-			}
-			cancel()
-			<-done
-		}
-	})
-	t.Run("handed over before the origins", func(t *testing.T) {
-		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-		fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
-		v1.Apply(h.b, WithHooks(fake), WithRun(sendingOrigins{run.New(), make(chan v1.Origins)}))
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { done <- h.run(t, ctx) }()
-		select {
-		case <-fake.handed:
-		case <-time.After(5 * time.Second):
-			t.Error("the run waited on its origins before handing its lifecycle over")
-		}
-		cancel()
-		<-done
-	})
-	t.Run("stopped first", func(t *testing.T) {
-		h := newRunHarness(t, live("https://foo.tunneld.domain/"), ":3000")
-		fake := &fakeHooks{handed: make(chan hooks.Start, 1)}
-		v1.Apply(h.b, WithHooks(fake))
-		ctx, cancel := context.WithCancel(t.Context())
-		done := make(chan error, 1)
-		go func() { done <- h.run(t, ctx) }()
-		select {
-		case <-fake.handed:
-		case <-time.After(5 * time.Second):
-			t.Fatal("the run never handed its lifecycle over")
-		}
-		cancel()
-		if err := <-done; err != nil || len(h.tokens) != 0 {
-			t.Errorf("a run stopped before Run = %v, created %d; want nil and nothing", err, len(h.tokens))
-		}
-	})
-}
-
-// TestRunServesTheHooks pins the hooks served once, beside the router, and
-// closed once the run ends; and a run whose hooks cannot be served ending
-// saying why.
-func TestRunServesTheHooks(t *testing.T) {
-	for name, tc := range map[string]struct {
-		err error
-	}{
-		"served":       {nil},
-		"cannot serve": {errors.New("address already in use")},
-	} {
-		t.Run(name, func(t *testing.T) {
-			h := newRunHarness(t, live("https://foo.tunneld.domain/"))
-			hooks := &fakeHooks{err: tc.err}
-			v1.Apply(h.b, WithHooks(hooks))
-			ctx, cancel := context.WithCancel(t.Context())
-			h.cache.onSave = cancel
-			err := h.run(t, ctx)
-			if !slices.Equal(hooks.calls, []string{"serve", "close"}) {
-				t.Errorf("asked %q, want served once, then closed", hooks.calls)
-			}
-			if (tc.err == nil) != (err == nil) || tc.err != nil && !strings.Contains(err.Error(), tc.err.Error()) {
-				t.Errorf("run() = %v, want %v", err, tc.err)
-			}
-		})
-	}
-}
-
 // TestCacheDirHoldsTheHooksRecords pins WithCacheDir reaching the hooks: a
 // command's records land in exec/ under the directory it names.
 func TestCacheDirHoldsTheHooksRecords(t *testing.T) {
@@ -2928,14 +2750,14 @@ func TestCacheDirHoldsTheHooksRecords(t *testing.T) {
 		t.Skip("no exec on Windows")
 	}
 	dir := t.TempDir()
-	t.Setenv(v1.HooksAddrEnv, "127.0.0.1:0")
-	addr, err := New(WithCacheDir(dir)).hooks.Serve(t.Context())
-	if err != nil {
-		t.Fatal(err)
-	}
+	srv := httptest.NewUnstartedServer(New(WithCacheDir(dir)).hooks.Handler())
+	srv.Config.Protocols = new(http.Protocols)
+	srv.Config.Protocols.SetUnencryptedHTTP2(true)
+	srv.Start()
+	t.Cleanup(srv.Close)
 	h2 := new(http.Protocols)
 	h2.SetUnencryptedHTTP2(true)
-	client := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: &http.Transport{Protocols: h2}}, "http://"+addr.String()+"/_tunneld")
+	client := hooksv1connect.NewHooksServiceClient(&http.Client{Transport: &http.Transport{Protocols: h2}}, srv.URL+"/_tunneld")
 	stream := client.Exec(t.Context())
 	_ = stream.Send(&hooksv1.ExecRequest{Event: &hooksv1.ExecRequest_Spec{Spec: &hooksv1.ExecSpec{Cmd: "true"}}})
 	_ = stream.CloseRequest()
@@ -4466,16 +4288,15 @@ func urlsOf(origins v1.Origins) []*url.URL {
 	return out
 }
 
-// TestATokenHandedInWins pins TUNNELD_TOKEN handed to a run: in a run
-// payload's env, or the environment it started in, it is the tunnel the first
-// create takes up, over the one cached; with none, the cached one is.
+// TestATokenHandedInWins pins TUNNELD_TOKEN in the environment a run started
+// in: it is the tunnel the first create takes up, over the one cached; with
+// none, the cached one is.
 func TestATokenHandedInWins(t *testing.T) {
 	for name, tc := range map[string]struct {
-		payload, env, want string
+		env, want string
 	}{
-		"in a run payload":   {"payload-token", "", "payload-token"},
-		"in the environment": {"", "env-token", "env-token"},
-		"none":               {"", "", "cached-token"},
+		"in the environment": {"env-token", "env-token"},
+		"none":               {"", "cached-token"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			fake := &fakeTunnel{url: &url.URL{Scheme: "https", Host: "name.localhost", Path: "/"}, done: make(chan struct{})}
@@ -4484,8 +4305,7 @@ func TestATokenHandedInWins(t *testing.T) {
 			t.Setenv(v1.HTTPOriginEnv, "")
 			h.cache.cached = "cached-token"
 			var created string
-			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
-			v1.Apply(h.b, WithHooks(hk), WithTunnelFactory(func(ctx context.Context, token string, _ ...tunnel.Option) Tunnel {
+			v1.Apply(h.b, WithTunnelFactory(func(ctx context.Context, token string, _ ...tunnel.Option) Tunnel {
 				fake.start(ctx, token)
 				created = fake.hint
 				return fake
@@ -4493,15 +4313,7 @@ func TestATokenHandedInWins(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			h.cache.onSave = cancel
-			done := make(chan error, 1)
-			go func() { done <- h.run(t, ctx) }()
-			start := <-hk.handed
-			env := map[string]string{}
-			if tc.payload != "" {
-				env[tunnel.TokenEnv] = tc.payload
-			}
-			go func() { _ = start(t.Context(), env) }()
-			if err := <-done; err != nil {
+			if err := h.run(t, ctx); err != nil {
 				t.Fatalf("run() = %v", err)
 			}
 			if created != tc.want {
@@ -4511,17 +4323,17 @@ func TestATokenHandedInWins(t *testing.T) {
 	}
 }
 
-// TestPayloadOriginWins pins a run payload's HTTP_ORIGIN kept once the tunnel
-// is up, over the tunnel's own, which is set when the payload has none; and
-// the tunnel's public URL saved whole beside the bare hostname, payload or not.
-func TestPayloadOriginWins(t *testing.T) {
+// TestTunnelOrigin pins HTTP_ORIGIN once the tunnel is up, the tunnel's own
+// over one inherited; and its public URL saved whole beside the bare
+// hostname.
+func TestTunnelOrigin(t *testing.T) {
 	for name, tc := range map[string]struct {
-		public, payload, want, saved string
+		public, inherited, want, saved string
 	}{
-		"payload":    {"https://name.localhost/", "http://name.localhost:8787", "http://name.localhost:8787", "https://name.localhost/"},
-		"no payload": {"https://name.localhost/", "", "https://name.localhost", "https://name.localhost/"},
-		"a port":     {"http://name.localhost:8787/", "", "http://name.localhost:8787", "http://name.localhost:8787/"},
-		"a path":     {"https://name.localhost/a/", "", "https://name.localhost", "https://name.localhost/a/"},
+		"inherited": {"https://name.localhost/", "https://other.example", "https://name.localhost", "https://name.localhost/"},
+		"none":      {"https://name.localhost/", "", "https://name.localhost", "https://name.localhost/"},
+		"a port":    {"http://name.localhost:8787/", "", "http://name.localhost:8787", "http://name.localhost:8787/"},
+		"a path":    {"https://name.localhost/a/", "", "https://name.localhost", "https://name.localhost/a/"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			public, err := url.Parse(tc.public)
@@ -4530,22 +4342,12 @@ func TestPayloadOriginWins(t *testing.T) {
 			}
 			fake := &fakeTunnel{url: public, done: make(chan struct{})}
 			h := newRunHarness(t, fake, "http://localhost:3000")
-			t.Setenv(v1.HTTPOriginEnv, "")
-			hk := &fakeHooks{handed: make(chan hooks.Start, 1)}
-			v1.Apply(h.b, WithHooks(hk))
+			t.Setenv(v1.HTTPOriginEnv, tc.inherited)
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
 			origin := ""
 			h.cache.onSave = func() { origin = os.Getenv(v1.HTTPOriginEnv); cancel() }
-			done := make(chan error, 1)
-			go func() { done <- h.run(t, ctx) }()
-			start := <-hk.handed
-			env := map[string]string{}
-			if tc.payload != "" {
-				env[v1.HTTPOriginEnv] = tc.payload
-			}
-			go func() { _ = start(t.Context(), env) }()
-			if err := <-done; err != nil {
+			if err := h.run(t, ctx); err != nil {
 				t.Fatalf("run() = %v", err)
 			}
 			if origin != tc.want {

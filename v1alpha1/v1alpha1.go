@@ -178,8 +178,8 @@ func WithKubernetes(k Kubernetes) Option {
 	return func(b *BuilderImpl) { b.kubernetes = k }
 }
 
-// WithHooks replaces what serves a microVM's hooks when v1.HooksAddrEnv
-// names an address. The default is hooks.New().
+// WithHooks replaces HooksService, which the router serves behind the
+// tunnel's secret. The default is hooks.New().
 func WithHooks(h Hooks) Option {
 	return func(b *BuilderImpl) { b.hooks = h }
 }
@@ -346,7 +346,7 @@ type BuilderImpl struct {
 	list   bool
 	kill   bool
 
-	// hooks serves a microVM's hooks when v1.HooksAddrEnv names an address.
+	// hooks is HooksService, which the router serves.
 	hooks Hooks
 
 	// kubernetes is the pod the run is in, if any.

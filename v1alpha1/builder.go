@@ -519,10 +519,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		if err != nil {
 			return fmt.Errorf("--: %w", err)
 		}
-		// The run started below binds the hooks' address itself.
-		if b.hooks != nil {
-			_ = b.hooks.Close()
-		}
 		return handoff(exe, os.Args[1:at], os.Environ(), command)
 	}
 
@@ -530,10 +526,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 	// once it is up. That run is one a launcher waits on, so it never
 	// detaches again.
 	if b.detach && (b.pid == nil || !b.pid.Launched()) {
-		// The run started below binds the hooks' address itself.
-		if b.hooks != nil {
-			_ = b.hooks.Close()
-		}
 		return b.background(cmd, stderr)
 	}
 
@@ -560,7 +552,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 
 	// The run's stage, from here to its end: who holds the process and its
 	// streams (an MCP client, a hand-off's command, a launcher, kubectl debug
-	// -i), and the hooks it waits on. Begin opens the run's log file, as soon
+	// -i). Begin opens the run's log file, as soon
 	// as the run has a key to name it by: what was logged settling the
 	// origins is written in first, and everything after lands in it as it
 	// happens, so a run that fails from here on leaves a record of why; it
@@ -572,7 +564,6 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		lifecycle.WithCommand(cmd),
 		lifecycle.WithMcp(b.mcp),
 		lifecycle.WithKubernetes(b.kubernetes),
-		lifecycle.WithHooks(b.hooks),
 		lifecycle.WithLogs(b.log),
 		lifecycle.WithPid(b.pid),
 		lifecycle.WithOrigins(origins),
@@ -754,7 +745,7 @@ func (b *BuilderImpl) Run(ctx context.Context) (err error) {
 		// DELETE of the control path ends the run as stdin closing does.
 		router.WithEnd(end),
 		// HooksService over the tunnel, behind its secret, for the provider
-		// holding the token; the lifecycle hooks stay on their own listener.
+		// holding the token.
 		router.WithHooks(b.hooks),
 		router.WithMcp(mcp.New(
 			mcp.WithContext(ctx),
