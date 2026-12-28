@@ -17,7 +17,7 @@ import (
 // Environ is tunneld's environment for a program it starts, without the
 // tunnel's password, which a viewer at the program could try passwords
 // against offline, or the tunnel's token, which holds its secret and its
-// identity's token; nor the hooks' address, which a tunneld it starts would try to bind again. Matched
+// identity's token. Matched
 // without case, as Windows reads names. A program running as the same user
 // can still read tunneld's own from /proc/<pid>/environ.
 func Environ() []string {
@@ -50,8 +50,7 @@ func TerminalHidden() []string {
 // hides is whether Environ leaves name out.
 func hides(name string) bool {
 	_, hid := hidden.Load(name)
-	return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv) ||
-		name == v1.HooksAddrEnv
+	return hid || strings.EqualFold(name, v1.WWWAuthenticateEnv) || strings.EqualFold(name, tunnel.TokenEnv)
 }
 
 // hidesFromTerminal is whether TerminalEnviron leaves name out.
@@ -96,8 +95,7 @@ func hideUnlessSet(name string) {
 }
 
 // Hide keeps names out of Environ for the rest of the process: variables
-// set for tunneld itself, a run payload's LIBTUNNEL_ and TUNNELD_ among them,
-// that no program it starts should see.
+// set for tunneld itself that no program it starts should see.
 func Hide(names ...string) {
 	for _, name := range names {
 		hidden.Store(name, true)

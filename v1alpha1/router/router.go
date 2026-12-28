@@ -328,8 +328,7 @@ func toAgentShell(at *url.URL, path string) http.Handler {
 
 // WithHooks puts h's HooksService (Hooks.Handler) at hooks.ServicePath on
 // the router's mux, behind the secret alone (see authorize): the provider
-// holding the token calls it over the tunnel. The lifecycle hooks are never
-// here. The tunnel sends this path over HTTP/2 without TLS, so Exec's
+// holding the token calls it over the tunnel. The tunnel sends this path over HTTP/2 without TLS, so Exec's
 // two-way stream crosses it; over HTTP/1.1 Connect refuses one with a 505,
 // and Run is how a caller that can't stream its request runs a command.
 // Which hooks answer is asked on every request, so applied

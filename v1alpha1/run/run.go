@@ -88,9 +88,6 @@ type RunImpl struct {
 	// none of the run's own lines on stderr; said is whether it has.
 	silent bool
 	said   bool
-	// originSaid is whether a run payload's HTTP_ORIGIN kept over the
-	// tunnel's has been said.
-	originSaid bool
 
 	// screen is the console a frame was drawn on for an earlier tunnel of
 	// this call, nil when none was: that frame is still up, showing the same
@@ -114,10 +111,8 @@ func WithTunnel(make func(ctx context.Context, token string, opts ...tunnel.Opti
 	return func(r *RunImpl) { r.tunnel = make }
 }
 
-// WithLifecycle is the run's stage, told where the run is: its first create request
-// waits for Started, and everything else the run stands up, the router and
-// MCP behind it, is serving while it waits. Nil creates at once and hands
-// nothing over.
+// WithLifecycle is the run's stage, told where the run is. Nil hands nothing
+// over.
 func WithLifecycle(l lifecycle.Lifecycle) Option { return func(r *RunImpl) { r.lifecycle = l } }
 
 // WithUserAgent sets the User-Agent the create request says which tunneld is asking with.
@@ -212,16 +207,6 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		run.router.Cancel()
 	}()
 
-	// A microVM's hooks, on a listener of their own when one is named, for
-	// as long as the run: never the router's, which the tunnel reaches.
-	// Served once the router and MCP are up, and handed the run before
-	// anything waits, so a run hook is never kept waiting on the origins.
-	if run.lifecycle != nil {
-		if err := run.lifecycle.Serve(ctx); err != nil {
-			return err
-		}
-	}
-
 	// The first set, before the first create request, even an empty one: a run
 	// with no origin still has a tunnel to add them to. One already sent is
 	// taken even when ctx is done, so a run stopped early still creates with
@@ -246,23 +231,8 @@ func (r *RunImpl) Run(ctx context.Context, opts ...Option) error {
 		}
 	}
 
-	// A microVM's run creates nothing before its hooks call Run. A start
-	// already given is taken even when ctx is done, as the origins are.
-	if run.lifecycle != nil {
-		select {
-		case <-run.lifecycle.Started():
-		default:
-			run.lifecycle.Serving()
-			select {
-			case <-run.lifecycle.Started():
-			case <-ctx.Done():
-				return nil
-			}
-		}
-	}
-
-	// A token in the environment, a run payload's included, is the tunnel to
-	// take up first, over the one cached.
+	// A token in the environment is the tunnel to take up first, over the
+	// one cached.
 	token := cmp.Or(os.Getenv(tunnel.TokenEnv), run.token)
 	for {
 		tun, stop := run.create(ctx, token)
@@ -365,23 +335,10 @@ func (r *RunImpl) up(ctx context.Context, tun tunnel.Tunnel) (string, error) {
 	}
 
 	// The tunnel's origin, in the environment of everything started from
-	// here on, before the lifecycle hears the tunnel is up: what a hook's
-	// scripts are started with once it has. Programs already running keep
-	// the one they started with. A run payload's is kept over it: the
-	// provider knows the address its sandboxes answer on.
+	// here on, before the lifecycle hears the tunnel is up. Programs
+	// already running keep the one they started with.
 	origin := public.Scheme + "://" + public.Host
-	payload := ""
-	if r.lifecycle != nil {
-		payload = r.lifecycle.Origin()
-	}
-	switch was := os.Getenv(v1.HTTPOriginEnv); {
-	case payload != "":
-		if payload != origin && !r.originSaid {
-			log.Info("keeping the run payload's "+v1.HTTPOriginEnv+" over the tunnel's", "payload", payload, "tunnel", origin)
-			r.originSaid = true
-		}
-		_ = os.Setenv(v1.HTTPOriginEnv, payload)
-	case was != origin:
+	if was := os.Getenv(v1.HTTPOriginEnv); was != origin {
 		if was != "" {
 			log.Warn("the tunnel's origin changed; programs already running keep the old "+v1.HTTPOriginEnv+" until restarted",
 				"was", was, "now", origin)

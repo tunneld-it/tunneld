@@ -236,19 +236,6 @@ const (
 	// v1alpha1.WithCacheDir beats it, for the token.
 	CacheDirEnv = "TUNNELD_CACHE_DIR"
 
-	// HooksAddrEnv names the address a microVM's hooks are served on, as
-	// :32768: HooksService, commands and files for the VM's caller, and the
-	// lifecycle hooks hooks.d answers, on a listener of their own, never the
-	// router's, which the tunnel reaches. Set, the tunnel is created only on
-	// the provider's run hook; unset, none is opened and the tunnel starts
-	// at once. What reaches the address is its only guard.
-	HooksAddrEnv = "TUNNELD_HOOKS_ADDR"
-
-	// HooksDirEnv names the directory whose executables answer a microVM's
-	// lifecycle hooks, each run as <file> <hook>: /etc/tunneld/hooks.d when
-	// unset. Read only when HooksAddrEnv opens the hooks' listener.
-	HooksDirEnv = "TUNNELD_HOOKS_DIR"
-
 	// QREnv names whether a run prints its address as a QR code on stderr
 	// once the tunnel is up — the mirror of --qr, which beats it. Any value
 	// strconv.ParseBool accepts works. stdout is untouched either way: it

@@ -1639,10 +1639,6 @@ after construction still lands.
 | `TUNNELD_ORIGINS` | the arguments | Local origins, comma-separated in the order argv would take them. An origin URL containing a literal comma has to arrive as an argument, which is parsed for no separator. |
 | `TUNNELD_NO_CACHE` | `--no-cache` | Whether to skip caching the tunnel's token, so every run creates a fresh hostname. Any value `strconv.ParseBool` accepts. |
 | `TUNNELD_CACHE_DIR` | *(no flag)* | The directory a run's cached token, `.pid` and `.log` go in, directly; a relative one is resolved against the working directory. Unset, `<user cache dir>/tunneld/`. A token is credentials, so one inside a checkout is one `git add` can commit. `-k` and `-l` look there too. `make clean` does not remove it. |
-| `TUNNELD_HOOKS_ADDR` | *(no flag)* | The address a microVM's hooks are served on, such as `:32768` (IPv6 and IPv4), or `0.0.0.0:32768` (IPv4 alone): see [A microVM's hooks](./hooks.md). Set, the tunnel is created only once the provider's `run` hook comes. Unset, none is opened and the tunnel starts at once. Nothing but what reaches the address guards it. |
-| `TUNNELD_HOOKS_DIR` | *(no flag)* | The directory whose executables answer a microVM's lifecycle hooks: see [A microVM's hooks](./hooks.md#lifecycle-hooks). Unset, `/etc/tunneld/hooks.d`. |
-| `TUNNELD_HOOKS_PATHS` | *(no flag)* | Lifecycle paths served beside the providers' own, comma-separated. |
-| `TUNNELD_HOOKS_<HOOK>_TIMEOUT` | *(no flag)* | How long a lifecycle hook may take, from 1 s up to its ceiling: see [Time](./hooks.md#time). |
 | `TUNNELD_PROVIDER` | *(no flag)* | The provider to create against: a host, asked over https, or over http when it is `localhost`. A development and override knob. Default `tunneld.to`. |
 | `TUNNELD_LOG` | `--log-level` | Level of the tunnel's stderr logger. Unset, it is silent. The name predates the flag, which is why it is not `TUNNELD_LOG_LEVEL`. |
 | `TUNNELD_QR` | `--qr` | Whether to print the address as a QR code on stderr. Any value `strconv.ParseBool` accepts. |
@@ -1766,17 +1762,13 @@ the relay all get through, and `none` otherwise. A run reaches the edge only
 through the provider's relay, a WebSocket on HTTPS 443, so there is no check
 of the edge's own ports.
 
-## A microVM's hooks
+## `HooksService`
 
-`TUNNELD_HOOKS_ADDR=:32768` opens a listener of its own for whatever runs a
-microVM: `HooksService`, which runs commands, reads their output, and reads
-and writes files, and the provider's lifecycle hooks, which the scripts in
-`/etc/tunneld/hooks.d/` answer. The router's own listener, which the tunnel
-reaches, serves `HooksService` too, behind the tunnel's secret, and never the
-lifecycle hooks; the tunnel sends it over HTTP/2 to the router's loopback TLS
-listener, so `Exec`'s
-two-way stream crosses, and `Run` serves a caller that can't stream its
-request. All of it is in [A microVM's hooks](./hooks.md).
+`HooksService` runs commands, reads their output, and reads and writes files,
+for whoever holds the tunnel's token: it is on the tunnel, behind the
+tunnel's secret. The tunnel sends it over HTTP/2 to the router's loopback TLS
+listener, so `Exec`'s two-way stream crosses, and `Run` serves a caller that
+can't stream its request. All of it is in [`HooksService`](./hooks.md).
 
 ## Running in a container
 
