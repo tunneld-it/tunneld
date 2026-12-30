@@ -175,13 +175,13 @@ Everything else is the origins', passed through exactly as it was sent.
 | Path | Auth | Answers |
 | ---- | ---- | ------- |
 | `GET /_tunneld/` | token | the run's status, `application/json`: `{version, provider, machine: {tunnel, hostname, username, pid, pwd}, origins: [{scheme, provider, ref, id, address}]}`, every origin as [`origin_list`](#agents) gives it, never its arguments or URI; asked with `Accept: text/html` on a run with an [agent shell](#no-arguments-at-all), its read-only terminal page instead |
-| `GET /_tunneld/attach` | token | the agent shell's terminal socket, read-only (`/_tunneld/attach/embedded` from a framed page); a `404` without one |
+| `GET /_tunneld/attach` | token | the agent shell's terminal socket, read-only (`/_tunneld/attach/embedded` from a framed page, which posts `{type: "tunneld.ended"}` to the page framing it once the terminal has ended); a `404` without one |
 | `GET /_tunneld/alive` | token | the agent shell's liveness, what its page asks once its socket has dropped; a `404` without one |
 | `DELETE /_tunneld/` | token | `202`, then the run ends as Ctrl-C ends it: the tunnel drains, and tunneld exits `0` |
 | `GET /_tunneld/ping` | none | `200 pong`: the edge, the tunnel and tunneld are all up, whatever state the origins are in |
 | `GET /_tunneld/.env` | token | the run's cache file as last saved — `TUNNELD_TOKEN` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
 | `POST /_tunneld/mcp` | token, or a token for it from anyone signed in at the provider on an unprotected tunnel or, on an SSO tunnel, a listed person | an [MCP](https://modelcontextprotocol.io) server for agents: see [Agents](#agents) |
-| `GET /_tunneld/files/<folder>/<name>` | token, or a URL signed for it | a file a [machine tool](#agents) keeps in its cache folder (`read`, `shell`, `write` or `edit` under the cache directory), never one at the cache's root; a `.tar.gz` or `.zip` there is none of, whose `.dir` beside it names a directory, is that directory as a gzipped tarball or a zip, streamed as it is walked. A browser shows an image, a PDF or plain text, unless `download=1` asks for a download; any other type, HTML and SVG included, is a download. `nosniff` and `Content-Security-Policy: sandbox` on all |
+| `GET /_tunneld/files/<folder>/<name>` | token, or a URL signed for it | a file a [machine tool](#agents) keeps in its cache folder (`read`, `shell`, `write`, `edit` or `download` under the cache directory), never one at the cache's root; one there is none of, whose `.file` beside it names a file, is that file as it is now, always a download; a `.tar.gz` or `.zip` there is none of, whose `.dir` beside it names a directory, is that directory as a gzipped tarball or a zip, streamed as it is walked. A browser shows an image, a PDF or plain text, unless `download=1` asks for a download; any other type, HTML and SVG included, is a download. `nosniff` and `Content-Security-Policy: sandbox` on all |
 | `GET /_tunneld/client.json` | none | the tunnel's own OAuth client, a [Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/): see [Single Sign-On](#single-sign-on) |
 | `GET /_tunneld/callback` | none | where the provider sends a browser back after it signs in |
 
@@ -280,6 +280,7 @@ It offers these tools so far:
 | `shared` | as `terminal_sessions` | everything the tunnel shares, `{machine, sessions}`, each session as `terminal_sessions` gives one |
 | `shell` | none beyond opening the server | runs `command` in the agent shell, as a person at it would; see [the machine tools](#the-machine-tools) |
 | `read` | none beyond opening the server | a page of a text file, a directory's entries, or any other file as media, by a URL signed for ten minutes; see [the machine tools](#the-machine-tools) |
+| `download` | none beyond opening the server | a URL signed for ten minutes that downloads `path`, any file or a whole directory; see [the machine tools](#the-machine-tools) |
 | `write` | none beyond opening the server | writes `content` to `path` through the agent shell, answering the patch; see [the machine tools](#the-machine-tools) |
 | `edit` | none beyond opening the server | replaces `oldString` with `newString` in `path`, OpenCode's way, written through `write`; see [the machine tools](#the-machine-tools) |
 | `wait` | none beyond opening the server | waits for one of the caller's background commands to end, at most 90 seconds |
@@ -296,10 +297,12 @@ a `url` still names an origin, a program it shared included, with no
 
 `shell`, `read`, `write`, `edit`, `wait` and `cancel` are OpenCode's file and
 shell tools, under OpenCode's names, with its inputs, its outputs and the
-text its model reads. They act on the machine tunneld runs on, and only on a
-run with an [agent shell](#no-arguments-at-all): each is run there, as a
-person at it would, so a person watching its page sees what an agent does.
-On a run without one, `shell`, `read`, `write` and `edit` are refused.
+text its model reads; `download` is tunneld's own. They act on the machine
+tunneld runs on, and only on a run with an
+[agent shell](#no-arguments-at-all): each is run there, as a person at it
+would, so a person watching its page sees what an agent does.
+On a run without one, `shell`, `read`, `write`, `edit` and `download` are
+refused.
 
 **How a call runs.** tunneld writes the command into a script,
 `<cache>/<tool>/<id>.sh`, and types one line into the agent shell,
@@ -389,6 +392,15 @@ directory's own name. On Windows it is `…/<id>.zip`, its folders and
 regular files; either name is served for either system. The signature is an HMAC-SHA256 keyed by the tunnel's
 secret, over the path and when it expires; the snapshot is kept that long,
 and a page's or listing's removed once answered.
+
+**`download`.** For a person to keep a file, not for a model to read it: any
+type, text included, and any size. The agent shell lists `path` (`ls -ld`), so
+its screen shows what was handed out, and the answer is `{name, size, uri}`:
+the name it downloads as, its bytes, and a URL signed for ten minutes as
+`read`'s is, `https://<host>/_tunneld/files/download/<id>?expires=…&signature=…`.
+Nothing is copied: the URL downloads what is at `path` when it is fetched, a
+`404` once that is gone. A directory's is `…/<id>.tar.gz`, or `.zip` on
+Windows, as `read`'s, with no `size`.
 
 **Commands, and how they exit.** The shell tunneld starts marks its commands
 (OSC 133): a prompt, a command starting, and a command ending with its

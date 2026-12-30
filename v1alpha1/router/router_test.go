@@ -2449,15 +2449,23 @@ func TestProxyHoldsTheScope(t *testing.T) {
 // URL signed for it, until that expires, never with the signature changed;
 // only from their folders, never the cache's root; a browser is let show an
 // image, a PDF or plain text, unless download is asked for, and downloads
-// any other, HTML included.
+// any other, HTML included, and any a .file names, by its own name, none
+// once it is gone.
 func TestServeFile(t *testing.T) {
 	cacheDir := t.TempDir()
 	t.Setenv(v1.CacheDirEnv, cacheDir)
+	report := filepath.Join(t.TempDir(), "report.txt")
+	if err := os.WriteFile(report, []byte("a report\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, content := range map[string]string{
 		"read/1.png":  "\x89PNG\r\n\x1a\n\x00\x00\x00\x0dIHDR",
 		"read/2.html": "<html><script>alert(1)</script></html>",
 		"read/3.txt":  "plain text\n",
 		"token.env":   "TUNNELD_TOKEN='secret'\n",
+
+		"download/4.file": report,
+		"download/5.file": report + ".gone",
 	} {
 		path := filepath.Join(cacheDir, name)
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
@@ -2483,6 +2491,8 @@ func TestServeFile(t *testing.T) {
 		"signed text":          {signed("read/3.txt", soon), "", 200, "inline; filename=3.txt"},
 		"HTML, a download":     {signed("read/2.html", soon), "", 200, "attachment; filename=2.html"},
 		"a download asked for": {signed("read/1.png", soon) + "&download=1", "", 200, "attachment; filename=1.png"},
+		"a file named":         {signed("download/4", soon), "", 200, "attachment; filename=report.txt"},
+		"a file named, gone":   {signed("download/5", soon), "", 404, ""},
 		"the secret":           {base + "files/read/1.png", tokenOf(secret), 200, "inline; filename=1.png"},
 		"expired":              {signed("read/1.png", time.Now().Add(-time.Second)), "", 401, ""},
 		"another file's":       {strings.Replace(signed("read/3.txt", soon), "3.txt", "1.png", 1), "", 401, ""},

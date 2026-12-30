@@ -1379,7 +1379,7 @@ func publicOnly(_, address string, _ syscall.RawConn) error {
 
 // fileFolders are the cache folders a file is served from, the machine
 // tools' own: never the cache's root, which holds every run's token.
-var fileFolders = []string{"read", "shell", "write", "edit"}
+var fileFolders = []string{"read", "shell", "write", "edit", "download"}
 
 // shownTypes are the files a browser is let show, not only download: none
 // that can run script on the tunnel's hostname, so neither HTML nor SVG, and
@@ -1389,8 +1389,9 @@ var shownTypes = []string{"image/png", "image/jpeg", "image/gif", "image/webp", 
 // serveFile answers ControlPath+"files/{folder}/{name}": name in one of the
 // fileFolders of the cache, by its own name and no path, nothing a browser
 // can run. A type in shownTypes is shown in the browser unless download is
-// asked for; any other is a download. Its cache lasts no longer than the
-// signature it came with.
+// asked for; any other is a download. A name there is no file of, whose .file
+// beside it names one, is that file as it is now, always a download, by its
+// own name. Its cache lasts no longer than the signature it came with.
 func serveFile(w http.ResponseWriter, req *http.Request) {
 	folder, name := req.PathValue("folder"), req.PathValue("name")
 	cacheDir := cacheutil.Dir()
@@ -1412,7 +1413,13 @@ func serveFile(w http.ResponseWriter, req *http.Request) {
 			}
 		}
 	}
-	file, err := os.Open(filepath.Join(cacheDir, folder, name))
+	path, named := filepath.Join(cacheDir, folder, name), false
+	if target, err := os.ReadFile(path + ".file"); err == nil {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			path, named = string(target), true
+		}
+	}
+	file, err := os.Open(path)
 	if err != nil {
 		http.NotFound(w, req)
 		return
@@ -1431,7 +1438,7 @@ func serveFile(w http.ResponseWriter, req *http.Request) {
 	}
 	contentType := http.DetectContentType(head[:n])
 	disposition := "attachment"
-	if base, _, _ := strings.Cut(contentType, ";"); slices.Contains(shownTypes, base) && req.URL.Query().Get("download") == "" {
+	if base, _, _ := strings.Cut(contentType, ";"); slices.Contains(shownTypes, base) && !named && req.URL.Query().Get("download") == "" {
 		disposition = "inline"
 	}
 	cacheControl := "private, no-store"
@@ -1439,7 +1446,7 @@ func serveFile(w http.ResponseWriter, req *http.Request) {
 		cacheControl = "private, max-age=" + strconv.FormatInt(max(0, expires-time.Now().Unix()), 10)
 	}
 	w.Header().Set("Content-Type", contentType)
-	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": name}))
+	w.Header().Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": filepath.Base(path)}))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.Header().Set("Cache-Control", cacheControl)

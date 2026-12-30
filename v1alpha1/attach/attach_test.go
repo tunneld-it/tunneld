@@ -318,6 +318,8 @@ func TestPage(t *testing.T) {
 		{"the page can say the socket is gone", "/", http.StatusOK, `id="gone"`},
 		{"and offers a way back", "/", http.StatusOK, "location.reload()"},
 		{"after asking whether there is one", "/", http.StatusOK, "/alive"},
+		// A page framing this one, such as tunneld.it's card, cannot see in.
+		{"and tells the page framing it once there is none", "/", http.StatusOK, `window.parent.postMessage({ type: 'tunneld.ended' }, '*')`},
 		// The hostname is the tunnel's only credential, and a Referer would
 		// carry it to whatever a link names: tunneld.to, from the frame's
 		// own build line, or anywhere a program's output points.
