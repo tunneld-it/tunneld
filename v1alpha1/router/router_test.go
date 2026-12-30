@@ -453,7 +453,8 @@ func ask(t *testing.T, method, url, auth string) (*http.Response, string) {
 // TestAgentShell pins watching the agent shell from the ControlPath, behind
 // the secret, the shell a real attacher serves: GET ControlPath asking for
 // text/html is its page, alive its /alive, and attach a socket that reaches
-// it read-only, so a watcher's keystroke never reaches the program. Without
+// it read-only, so a watcher's keystroke never reaches the program. The page
+// asks for those under its own address, whichever that is. Without
 // the secret, refused; without asking for HTML, the JSON; with no agent
 // shell, the JSON and a 404.
 func TestAgentShell(t *testing.T) {
@@ -481,8 +482,8 @@ func TestAgentShell(t *testing.T) {
 		return get(t, loopback, req)
 	}
 	for _, path := range []string{base, status, status + "?w=1"} {
-		if resp, body := html(path, tokenOf(secret)); resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(body, "xterm") {
-			t.Errorf("GET %s = %d %s, want the agent shell's page", path, resp.StatusCode, resp.Header.Get("Content-Type"))
+		if resp, body := html(path, tokenOf(secret)); resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") || !strings.Contains(body, "true  ? location.pathname") {
+			t.Errorf("GET %s = %d %s, want the agent shell's page, as a watch page", path, resp.StatusCode, resp.Header.Get("Content-Type"))
 		}
 	}
 	if resp, _ := ask(t, "GET", status+"alive", tokenOf(secret)); resp.StatusCode != 200 {

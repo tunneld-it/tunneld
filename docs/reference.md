@@ -939,7 +939,9 @@ no `url`, and their answer about it carries `watch_url`,
 terminal page, whose socket (`/_tunneld/attach`) and liveness check
 (`/_tunneld/alive`) take the same secret. A browser cannot send that header,
 so a provider that holds the secret, as tunneld.it does, decides who may
-watch and adds it. What a watcher types, pastes or scrolls reaches nothing,
+watch and adds it. The page asks for both under its own address, so a
+provider may serve it at another, such as `https://tunneld.to/w/<code>`,
+sending on what is under it, with the socket's `Origin` the tunnel's own. What a watcher types, pastes or scrolls reaches nothing,
 and its frame offers no quit or restart; the agent's tools type.
 
 **In a Kubernetes pod** (`KUBERNETES_SERVICE_HOST` and `KUBERNETES_SERVICE_PORT`
