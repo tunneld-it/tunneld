@@ -175,7 +175,7 @@ Everything else is the origins', passed through exactly as it was sent.
 | Path | Auth | Answers |
 | ---- | ---- | ------- |
 | `GET /_tunneld/` | token | the run's status, `application/json`: `{version, provider, machine: {tunnel, hostname, username, pid, pwd}, origins: [{scheme, provider, ref, id, address}]}`, every origin as [`origin_list`](#agents) gives it, never its arguments or URI; asked with `Accept: text/html` on a run with an [agent shell](#no-arguments-at-all), its read-only terminal page instead |
-| `GET /_tunneld/attach` | token | the agent shell's terminal socket, read-only (`/_tunneld/attach/embedded` from a framed page); a `404` without one |
+| `GET /_tunneld/attach` | token | the agent shell's terminal socket, read-only (`/_tunneld/attach/embedded` from a framed page, which posts `{type: "tunneld.ended"}` to the page framing it once the terminal has ended); a `404` without one |
 | `GET /_tunneld/alive` | token | the agent shell's liveness, what its page asks once its socket has dropped; a `404` without one |
 | `DELETE /_tunneld/` | token | `202`, then the run ends as Ctrl-C ends it: the tunnel drains, and tunneld exits `0` |
 | `GET /_tunneld/ping` | none | `200 pong`: the edge, the tunnel and tunneld are all up, whatever state the origins are in |

@@ -407,8 +407,7 @@
 
     again.hidden = true;
     if (reason) return; // an explicit one is already the whole story
-    fetch(base + '/alive' + location.search, { cache: 'no-store' })
-      .then((r) => (r.ok ? r.text() : ''))
+    alive()
       .then((offer) => {
         // Both words are the server's, because only it knows whether the run
         // is still going. Reconnecting to a shell somebody detached from is
@@ -419,9 +418,25 @@
         why.textContent = offer === 'reconnect' ? 'detached' : 'ended';
         again.textContent = offer;
         again.hidden = !offer;
+        if (!offer && embedded) setTimeout(tellParent, 5000);
       })
       .catch(() => { why.textContent = 'ended'; });
   };
+
+  // alive is what coming back would do, or '' when nothing would. Any other
+  // answer is another origin's: a terminal no longer shared may have its
+  // requests sent to a web app that still is.
+  const alive = () => fetch(base + '/alive' + location.search, { cache: 'no-store' })
+    .then((r) => (r.ok ? r.text() : ''))
+    .then((offer) => (['reconnect', 'restart'].includes(offer) ? offer : ''));
+
+  // tellParent tells the page framing this one, which cannot see in here, that
+  // the terminal has ended. It asks once more first, since a tunnel that is
+  // only reconnecting answers as an ended one does. A question that never got
+  // there is this viewer's own connection, and says nothing.
+  const tellParent = () => alive()
+    .then((offer) => { if (!offer) window.parent.postMessage({ type: 'tunneld.ended' }, '*'); })
+    .catch(() => {});
 
   term.onData((data) => send(STDIN, encoder.encode(data)));
 
