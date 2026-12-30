@@ -1706,7 +1706,7 @@ DNS
 Edge  https://tunneld.to/cloudflared and its relay on 443
   GET              401 Unauthorized, certificate issued by "WE1 (Google Trust Services)"  ✓
   POST             401 Unauthorized  ✓
-  sign-in          challenged, token endpoint https://tunneld.it/token  ✓
+  sign-in          challenged, token endpoint https://iam.tunneld.it/token  ✓
   relay            wss://tunneld.to/cloudflared: the provider answered the upgrade (401 Unauthorized)  ✓
 
 Install  this platform's binary
