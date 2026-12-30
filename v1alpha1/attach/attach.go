@@ -991,7 +991,12 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 	//
 	// The page handler renders the terminal page. A render failure is logged
 	// and answered with a plain error rather than a half-written page.
-	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) {
+	//
+	// watched is the page served as a watch page, at whatever address its
+	// server gives it: it asks for its socket and its /alive under that
+	// address. An origin's asks for them at the root, where its tunnel's
+	// router takes them by the query alone.
+	servePage := func(w http.ResponseWriter, watched bool) {
 		var rendered strings.Builder
 		// The notice is page chrome, not container output: it states how the
 		// container was started, which was already true before the socket opened
@@ -1025,9 +1030,10 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 		// the run is still going, which is not knowable when the page is
 		// built and is exactly knowable when it is asked — see /alive.
 		data := struct {
-			Notice string
-			Origin string
-		}{notice, s.target.Origin()}
+			Notice  string
+			Origin  string
+			Watched bool
+		}{notice, s.target.Origin(), watched}
 		if err := page.Execute(&rendered, data); err != nil {
 			s.log.Error("attach render failed", "container", s.target.Name(), "error", err)
 			http.Error(w, "attach: "+err.Error(), http.StatusInternalServerError)
@@ -1037,7 +1043,9 @@ func serve(ctx context.Context, target Target, banner string, logs logs.Log, sin
 		if _, err := io.WriteString(w, rendered.String()); err != nil {
 			s.log.Debug("attach write failed", "error", err) // visitor went away
 		}
-	})
+	}
+	mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, _ *http.Request) { servePage(w, false) })
+	mux.HandleFunc("GET /watch", func(w http.ResponseWriter, _ *http.Request) { servePage(w, true) })
 	// Whether coming back is worth offering, asked after a socket has gone
 	// rather than answered when the page was built: a page is served while the
 	// terminal is live and read when it is not, and the two endings a viewer

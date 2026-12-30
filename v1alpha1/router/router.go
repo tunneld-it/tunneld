@@ -676,7 +676,7 @@ func (r *RouterImpl) status(next http.Handler) http.Handler {
 				http.Error(w, err.Error(), http.StatusServiceUnavailable)
 				return
 			}
-			toAgentShell(at, "/").ServeHTTP(w, req)
+			toAgentShell(at, "/watch").ServeHTTP(w, req)
 			return
 		}
 		run := tool.Context{Cache: c}
