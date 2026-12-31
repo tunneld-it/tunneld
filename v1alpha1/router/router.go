@@ -21,11 +21,13 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"crypto/tls"
 	"crypto/x509"
 	_ "embed"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -214,6 +216,10 @@ type routes struct {
 //	                         folder, or a directory one names, as a tarball
 //	                         or a zip (see serveFile), to the secret or a URL
 //	                         signed for it (see signutil)
+//	PUT ControlPath+"files/upload/<name>"
+//	                         201 or 200 the file sent, written to the path
+//	                         upload kept for it (see receiveFile), to the
+//	                         secret or a URL signed for it
 //
 // and, once WithCache has been applied, whatever the cache's Handlers answer —
 // the default cache's being:
@@ -230,6 +236,7 @@ func New(opts ...Option) *RouterImpl {
 		_, _ = io.WriteString(w, "pong")
 	})
 	mux.HandleFunc("GET "+ControlPath+"files/{folder}/{name}", serveFile)
+	mux.HandleFunc("PUT "+uploadPath+"{name}", receiveFile)
 	return v1.Apply(&RouterImpl{
 		log: discard, mux: mux, live: &routes{}, env: &env{auth: fallback, cache: cache.None{}},
 		origin: func() string { return ProviderOrigin("") },
@@ -739,8 +746,12 @@ func (r *RouterImpl) authorize(next http.Handler) http.Handler {
 			next.ServeHTTP(w, req)
 			return
 		}
-		// A file opens to a URL signed for it, until it expires.
-		if query := req.URL.Query(); strings.HasPrefix(name, "files/") && (req.Method == http.MethodGet || req.Method == http.MethodHead) &&
+		// A file opens to a URL signed for it, until it expires. The signature
+		// says no method, so a PUT is taken only on upload's own path: a link
+		// that downloads a file never writes it.
+		fetched := strings.HasPrefix(name, "files/") && (req.Method == http.MethodGet || req.Method == http.MethodHead)
+		sent := strings.HasPrefix(req.URL.Path, uploadPath) && req.Method == http.MethodPut
+		if query := req.URL.Query(); (fetched || sent) &&
 			signutil.Valid(secret, req.URL.Path, query.Get("expires"), query.Get("signature"), time.Now()) {
 			next.ServeHTTP(w, req)
 			return
@@ -1451,6 +1462,99 @@ func serveFile(w http.ResponseWriter, req *http.Request) {
 	w.Header().Set("Content-Security-Policy", "sandbox")
 	w.Header().Set("Cache-Control", cacheControl)
 	http.ServeContent(w, req, name, info.ModTime(), file)
+}
+
+// uploadPath is what a file is sent to, by its upload's name. No file is
+// served from its folder: it is none of fileFolders.
+const uploadPath = ControlPath + "files/upload/"
+
+// receiveFile takes the file sent to uploadPath+"{name}" and writes it to the
+// path upload kept as name: whole or not at all, by way of a file beside it,
+// so a transfer that breaks off leaves what was there. One kept as .create
+// makes a file, and is a 409 when there is one by then; as .overwrite it
+// replaces one, whose mode it keeps. Answers the size and the SHA-256 of what
+// was written, for the sender to check: 201 for a file made, 200 for one
+// replaced.
+func receiveFile(w http.ResponseWriter, req *http.Request) {
+	name, cacheDir := req.PathValue("name"), cacheutil.Dir()
+	if name != filepath.Base(name) || strings.HasPrefix(name, ".") || cacheDir == "" {
+		http.NotFound(w, req)
+		return
+	}
+	kept := filepath.Join(cacheDir, "upload", name)
+	target, err := os.ReadFile(kept + ".create")
+	overwrite := err != nil
+	if overwrite {
+		if target, err = os.ReadFile(kept + ".overwrite"); err != nil {
+			http.NotFound(w, req)
+			return
+		}
+	}
+	path := string(target)
+	fail := func(status int, err error) { http.Error(w, "The file was not written: "+err.Error(), status) }
+	// The file a symlink is to, which is what is replaced.
+	resolved, err := filepath.EvalSymlinks(path)
+	switch {
+	case err == nil && !overwrite:
+		fail(http.StatusConflict, errors.New("there is one there already"))
+		return
+	case err == nil:
+		path = resolved
+	}
+
+	partial, err := os.CreateTemp(filepath.Dir(path), ".tunneld-upload-*")
+	if err != nil {
+		fail(http.StatusInternalServerError, err)
+		return
+	}
+	defer func() { _ = os.Remove(partial.Name()) }()
+	hash := sha256.New()
+	size, err := io.Copy(io.MultiWriter(partial, hash), req.Body)
+	if err = errors.Join(err, partial.Close()); err != nil {
+		fail(http.StatusInternalServerError, err)
+		return
+	}
+
+	// Made here, empty, for the mode a new file has, and so that one someone
+	// else made meanwhile is never replaced unasked.
+	made, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o666)
+	created := err == nil
+	switch {
+	case created:
+		_ = made.Close()
+	case !errors.Is(err, fs.ErrExist):
+		fail(http.StatusInternalServerError, err)
+		return
+	case !overwrite:
+		fail(http.StatusConflict, errors.New("there is one there already"))
+		return
+	}
+	info, err := os.Stat(path)
+	if err == nil && !info.Mode().IsRegular() {
+		err = errors.New("what is there is not a file")
+	}
+	if err == nil {
+		err = os.Chmod(partial.Name(), info.Mode().Perm())
+	}
+	if err == nil {
+		err = os.Rename(partial.Name(), path)
+	}
+	if err != nil {
+		if created {
+			_ = os.Remove(path)
+		}
+		fail(http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	if created {
+		w.WriteHeader(http.StatusCreated)
+	}
+	_ = json.NewEncoder(w).Encode(struct {
+		Size   int64  `json:"size"`
+		SHA256 string `json:"sha256"`
+	}{size, hex.EncodeToString(hash.Sum(nil))})
 }
 
 // serveTarball answers with the directory at dir as a gzipped tarball, as

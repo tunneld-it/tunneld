@@ -40,10 +40,6 @@ type Out struct {
 	URI  string `json:"uri" jsonschema:"Where it downloads from, for ten minutes"`
 }
 
-// targetKeptFor is how long the file naming what a link downloads is kept:
-// as long as the link's signature is good for.
-const targetKeptFor = 10 * time.Minute
-
 // run answers a URL on the tunnel, signed for ten minutes, that downloads
 // what is at in.Path when it is fetched: nothing is copied, only named, by a
 // .file or .dir in download's cache folder the router finds it by. The agent
@@ -78,27 +74,18 @@ func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 		return refuse("Path is not a file or directory: " + in.Path)
 	}
 
-	// shell made the folder, for its output.
-	dir := filepath.Join(cacheutil.Dir(), req.Params.Name)
-	sweep(dir, start)
 	kind := ".file"
 	if info.IsDir() {
 		kind = ".dir"
 	}
-	target, err := os.CreateTemp(dir, "*"+kind)
-	if err != nil {
-		return refuse(err.Error())
-	}
-	_, err = target.WriteString(path)
-	if closed := target.Close(); err == nil {
-		err = closed
-	}
+	// shell made the folder, for its output.
+	target, err := tool.KeepTarget(filepath.Join(cacheutil.Dir(), req.Params.Name), kind, path)
 	if err != nil {
 		return refuse(err.Error())
 	}
 
 	out := Out{Name: filepath.Base(path)}
-	served := strings.TrimSuffix(target.Name(), kind)
+	served := strings.TrimSuffix(target, kind)
 	if info.IsDir() {
 		archive := ".tar.gz"
 		if runtime.GOOS == "windows" {
@@ -115,17 +102,4 @@ func run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	}
 	c.Logged(ctx, "download", "linked", start)
 	return &sdk.CallToolResult{Content: []sdk.Content{&sdk.TextContent{Text: out.Name + " downloads from " + out.URI + " for ten minutes."}}}, out, nil
-}
-
-// sweep removes the .file and .dir files in dir whose links have expired.
-func sweep(dir string, now time.Time) {
-	entries, _ := os.ReadDir(dir)
-	for _, entry := range entries {
-		if kind := filepath.Ext(entry.Name()); kind != ".file" && kind != ".dir" {
-			continue
-		}
-		if info, err := entry.Info(); err == nil && now.Sub(info.ModTime()) > targetKeptFor {
-			_ = os.Remove(filepath.Join(dir, entry.Name()))
-		}
-	}
 }

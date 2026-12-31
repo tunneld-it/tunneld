@@ -5,10 +5,13 @@ package tool
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -305,5 +308,31 @@ func TestFileURL(t *testing.T) {
 		if got := tc.c.FileURL(tc.path); got != "" {
 			t.Errorf("FileURL for %s = %q, want none", name, got)
 		}
+	}
+}
+
+// TestKeepTarget pins KeepTarget: a path in a file of its own, ending in its
+// kind, those whose links have expired removed, and nothing else.
+func TestKeepTarget(t *testing.T) {
+	dir := t.TempDir()
+	for name, age := range map[string]time.Duration{"1.file": 11 * time.Minute, "2.create": 11 * time.Minute, "3.dir": time.Minute, "4.out": time.Hour} {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chtimes(path, time.Now().Add(-age), time.Now().Add(-age)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	target, err := KeepTarget(dir, ".overwrite", "/srv/a file")
+	if held, readErr := os.ReadFile(target); err != nil || readErr != nil || filepath.Ext(target) != ".overwrite" || string(held) != "/srv/a file" {
+		t.Errorf("KeepTarget = %s holding %q (%v), want the path in an .overwrite", target, held, errors.Join(err, readErr))
+	}
+	kept, err := filepath.Glob(filepath.Join(dir, "*"))
+	if want := []string{filepath.Join(dir, "3.dir"), filepath.Join(dir, "4.out"), target}; err != nil || len(kept) != 3 || !slices.Contains(kept, want[0]) || !slices.Contains(kept, want[1]) || !slices.Contains(kept, target) {
+		t.Errorf("left %v (%v), want %v", kept, err, want)
+	}
+	if _, err := KeepTarget(filepath.Join(dir, "none"), ".file", "x"); err == nil {
+		t.Error("KeepTarget in a directory that is not there = no error")
 	}
 }

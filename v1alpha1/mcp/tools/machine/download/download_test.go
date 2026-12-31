@@ -84,7 +84,7 @@ func TestDownload(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(folder, name), nil, 0o600); err != nil {
 			t.Fatal(err)
 		}
-		expired := time.Now().Add(-targetKeptFor - time.Minute)
+		expired := time.Now().Add(-11 * time.Minute)
 		if err := os.Chtimes(filepath.Join(folder, name), expired, expired); err != nil {
 			t.Fatal(err)
 		}

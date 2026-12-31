@@ -182,6 +182,7 @@ Everything else is the origins', passed through exactly as it was sent.
 | `GET /_tunneld/.env` | token | the run's cache file as last saved — `TUNNELD_TOKEN` and what the run settled on — with a password's `TUNNELD_WWW_AUTHENTICATE` redacted (`Basic pw="$pbkdf2-sha256$i=600000$…$…"`: every parameter as set, but pw's salt and hash; the file on disk keeps them), or a bare `404` before the first save |
 | `POST /_tunneld/mcp` | token, or a token for it from anyone signed in at the provider on an unprotected tunnel or, on an SSO tunnel, a listed person | an [MCP](https://modelcontextprotocol.io) server for agents: see [Agents](#agents) |
 | `GET /_tunneld/files/<folder>/<name>` | token, or a URL signed for it | a file a [machine tool](#agents) keeps in its cache folder (`read`, `shell`, `write`, `edit` or `download` under the cache directory), never one at the cache's root; one there is none of, whose `.file` beside it names a file, is that file as it is now, always a download; a `.tar.gz` or `.zip` there is none of, whose `.dir` beside it names a directory, is that directory as a gzipped tarball or a zip, streamed as it is walked. A browser shows an image, a PDF or plain text, unless `download=1` asks for a download; any other type, HTML and SVG included, is a download. `nosniff` and `Content-Security-Policy: sandbox` on all |
+| `PUT /_tunneld/files/upload/<name>` | token, or a URL signed for it | takes the file sent as its body, and writes it to the path [`upload`](#the-machine-tools) was asked for: `201` for a new file and `200` for one replaced, with `{size, sha256}` of what was written; `409` when one is there and `overwrite` was not set; `404` for no such upload. Nothing is served from here, and no other file takes a `PUT`, so a link that downloads a file never writes it |
 | `GET /_tunneld/client.json` | none | the tunnel's own OAuth client, a [Client ID Metadata Document](https://datatracker.ietf.org/doc/draft-ietf-oauth-client-id-metadata-document/): see [Single Sign-On](#single-sign-on) |
 | `GET /_tunneld/callback` | none | where the provider sends a browser back after it signs in |
 
@@ -281,6 +282,7 @@ It offers these tools so far:
 | `shell` | none beyond opening the server | runs `command` in the agent shell, as a person at it would; see [the machine tools](#the-machine-tools) |
 | `read` | none beyond opening the server | a page of a text file, a directory's entries, or any other file as media, by a URL signed for ten minutes; see [the machine tools](#the-machine-tools) |
 | `download` | none beyond opening the server | a URL signed for ten minutes that downloads `path`, any file or a whole directory; see [the machine tools](#the-machine-tools) |
+| `upload` | none beyond opening the server | a URL signed for ten minutes that a file is `PUT` to, written to `path`; see [the machine tools](#the-machine-tools) |
 | `write` | none beyond opening the server | writes `content` to `path` through the agent shell, answering the patch; see [the machine tools](#the-machine-tools) |
 | `edit` | none beyond opening the server | replaces `oldString` with `newString` in `path`, OpenCode's way, written through `write`; see [the machine tools](#the-machine-tools) |
 | `wait` | none beyond opening the server | waits for one of the caller's background commands to end, at most 90 seconds |
@@ -297,12 +299,12 @@ a `url` still names an origin, a program it shared included, with no
 
 `shell`, `read`, `write`, `edit`, `wait` and `cancel` are OpenCode's file and
 shell tools, under OpenCode's names, with its inputs, its outputs and the
-text its model reads; `download` is tunneld's own. They act on the machine
+text its model reads; `download` and `upload` are tunneld's own. They act on the machine
 tunneld runs on, and only on a run with an
 [agent shell](#no-arguments-at-all): each is run there, as a person at it
 would, so a person watching its page sees what an agent does.
-On a run without one, `shell`, `read`, `write`, `edit` and `download` are
-refused.
+On a run without one, `shell`, `read`, `write`, `edit`, `download` and
+`upload` are refused.
 
 **How a call runs.** tunneld writes the command into a script,
 `<cache>/<tool>/<id>.sh`, and types one line into the agent shell,
@@ -401,6 +403,27 @@ the name it downloads as, its bytes, and a URL signed for ten minutes as
 Nothing is copied: the URL downloads what is at `path` when it is fetched, a
 `404` once that is gone. A directory's is `…/<id>.tar.gz`, or `.zip` on
 Windows, as `read`'s, with no `size`.
+
+**`upload`.** For a file that is somewhere else, an agent's own machine or a
+person's: any type, sent straight to this machine rather than through the
+model. The agent shell makes `path`'s directory (`mkdir -p`), so its screen
+shows where a file is to come, and the answer is `{uri, method, expiresAt}`:
+a URL signed for ten minutes,
+`https://<host>/_tunneld/files/upload/<id>?expires=…&signature=…`, that takes
+one `PUT` or more until `expiresAt`, the file's bytes its body:
+
+```sh
+curl --fail --upload-file report.pdf "$uri"
+```
+
+It answers `{size, sha256}` of what was written, for the sender to check. The
+file is written beside `path` and moved there once it has all come, so one that
+breaks off leaves what was there, and can be sent again. A file already at
+`path` is refused, when `upload` is called and again when the file comes,
+unless `overwrite` is set: then it is replaced, its mode kept, and a symlink's
+target rather than the symlink. A new file has the mode any program's would. A
+`path` that is a directory is refused: it names the file. tunneld sets no
+size limit; what is in front of the tunnel may, and answers for itself.
 
 **Commands, and how they exit.** The shell tunneld starts marks its commands
 (OSC 133): a prompt, a command starting, and a command ending with its
