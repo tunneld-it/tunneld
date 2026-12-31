@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"strings"
 	"time"
@@ -54,10 +55,11 @@ var Tool = tool.New(sdk.Tool{
 
 // In is what shell takes.
 type In struct {
-	Command    string `json:"command" jsonschema:"Shell command string to execute"`
-	Workdir    string `json:"workdir,omitempty" jsonschema:"Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead."`
-	Timeout    *int   `json:"timeout,omitempty" jsonschema:"Optional timeout in milliseconds. The foreground wait defaults to and is capped at 90000 (90 seconds). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command."`
-	Background bool   "json:\"background,omitempty\" jsonschema:\"Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call `wait` if you need the result before continuing. Don't poll for completion.\""
+	Command    string            `json:"command" jsonschema:"Shell command string to execute"`
+	Workdir    string            `json:"workdir,omitempty" jsonschema:"Working directory to execute the command in. Defaults to the current working directory. When possible, avoid changing directories in the command and set the working directory here instead."`
+	Env        map[string]string `json:"env,omitempty" jsonschema:"Environment variables for the command alone. Their values are not shown on the terminal, unlike the command's own text, so put a secret here rather than in the command."`
+	Timeout    *int              `json:"timeout,omitempty" jsonschema:"Optional timeout in milliseconds. The foreground wait defaults to and is capped at 90000 (90 seconds). After that, the command moves to the background and you will be notified when it finishes. With background: true, an explicit timeout stops the command."`
+	Background bool              "json:\"background,omitempty\" jsonschema:\"Run the command in the background and return immediately (useful for dev servers and long-running builds). You do not need to use '&' at the end of the command when using this parameter. You will be notified when it completes; call `wait` if you need the result before continuing. Don't poll for completion.\""
 }
 
 // ShellIDMetaKey is what a tool running its command through Run, write,
@@ -69,6 +71,10 @@ const ShellIDMetaKey = "mcp.tunneld.it/ShellID"
 // turn is the agent shell's: whichever call holds it is the one typing into
 // it. A run has one agent shell.
 var turn = make(chan struct{}, 1)
+
+// variableName is what every shell takes as a variable's name, which its
+// export names unquoted.
+var variableName = regexp.MustCompile(`^[A-Za-z_][A-Za-z0-9_]*$`)
 
 // sessionIDMetaKey is the session a call's _meta names, as its caller gives
 // it, which the box around each command shows as it is: one agent's commands,
@@ -118,6 +124,12 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	if strings.ContainsRune(in.Command, 0) || strings.ContainsRune(in.Workdir, 0) {
 		c.Logged(ctx, "shell", "refused", start)
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: "The command or its workdir has a NUL byte, which a shell cannot carry."}}}, out, nil
+	}
+	for name, value := range in.Env {
+		if !variableName.MatchString(name) || strings.ContainsRune(value, 0) {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: fmt.Sprintf("env: %q is not a variable name, or its value has a NUL byte, which a shell cannot carry.", name)}}}, out, nil
+		}
 	}
 	terminal, err := c.Shell.Terminal()
 	if err != nil {
@@ -228,6 +240,7 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	out.FullOutputPath = outputPath
 	files := machine.Files{
 		Script: filepath.Join(outputDir, out.ShellID+".sh"),
+		Env:    filepath.Join(outputDir, out.ShellID+".env"),
 		PID:    filepath.Join(outputDir, out.ShellID+".pid"),
 		Code:   filepath.Join(outputDir, out.ShellID+".code"),
 		Part:   filepath.Join(outputDir, out.ShellID+".part"),
@@ -239,7 +252,9 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	// called, its shellID and when; each line of the command inside,
 	// wrapped to fit; its bottom where, its timeout and whether in the
 	// background, when it says. Then what opens the command's subshells,
-	// the command on lines of its own, and what closes them.
+	// the command on lines of its own, and what closes them. Its env is
+	// sourced from a file of its own: the shell prints the script's text
+	// when it says a job was stopped or is done.
 	// The client by the name it gives: in each request's _meta, or its
 	// initialize, which a stateless server is sent by none but a client of
 	// the newest protocol; else by its User-Agent.
@@ -305,12 +320,26 @@ func Run(c tool.Context, ctx context.Context, req *sdk.CallToolRequest, in In) (
 	if workdir != "" {
 		opening = "( sh -c 'echo $PPID' > " + quote(files.PID) + "; cd -- " + quote(workdir) + " && ("
 	}
+	if len(in.Env) > 0 {
+		opening += " . " + quote(files.Env)
+	}
 	closing := "); echo $? > " + quote(files.Part) + " ) < /dev/null 2>&1 | { tee " + quote(out.FullOutputPath) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + "; }"
 	if in.Background {
 		closing = "); echo $? > " + quote(files.Part) + "; mv -f " + quote(files.Part) + " " + quote(files.Code) + " ) < /dev/null > " + quote(out.FullOutputPath) + " 2>&1 &"
 	}
 	script := strings.Join([]string{printBox, opening, in.Command, closing}, "\n") + "\n"
+	if len(in.Env) > 0 {
+		var exports strings.Builder
+		for name, value := range in.Env {
+			exports.WriteString("export " + name + "=" + quote(value) + "\n")
+		}
+		if err := os.WriteFile(files.Env, []byte(exports.String()), 0o600); err != nil {
+			c.Logged(ctx, "shell", "refused", start)
+			return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
+		}
+	}
 	if err := os.WriteFile(files.Script, []byte(script), 0o600); err != nil {
+		files.RemoveStatus()
 		c.Logged(ctx, "shell", "refused", start)
 		return &sdk.CallToolResult{IsError: true, Content: []sdk.Content{&sdk.TextContent{Text: err.Error()}}}, out, nil
 	}

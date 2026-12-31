@@ -299,7 +299,8 @@ a `url` still names an origin, a program it shared included, with no
 
 `shell`, `read`, `write`, `edit`, `wait` and `cancel` are OpenCode's file and
 shell tools, under OpenCode's names, with its inputs, its outputs and the
-text its model reads; `download` and `upload` are tunneld's own. They act on the machine
+text its model reads, and an `env` of tunneld's own on `shell`; `download` and
+`upload` are tunneld's own. They act on the machine
 tunneld runs on, and only on a run with an
 [agent shell](#no-arguments-at-all): each is run there, as a person at it
 would, so a person watching its page sees what an agent does.
@@ -317,7 +318,10 @@ call's `shellID` and the time; inside, the command, each line wrapped to
 fit, a control character drawn as `cat -v` draws it (`^[`, `^M`) and never
 acted on; its bottom the `workdir`, the timeout, whether in the background,
 and the session the call's `_meta` names (`mcp.tunneld.it/SessionID`), as it
-is, when given, each border cut to the terminal's width. Then the command, in a subshell of its own inside
+is, when given, each border cut to the terminal's width. The box never shows
+a command's `env`, nor does what the shell says of a job: its variables are
+exported, for that command alone, from `<id>.env`, a file only its user can
+read, removed once the command ends. Then the command, in a subshell of its own inside
 one that `cd`s to `workdir`, so the agent shell stays where it is, with
 `/dev/null` as its input: a question gets no answer, at once. Its output and
 errors go through `tee` into `<id>.out`, which is kept; its status into
@@ -325,8 +329,9 @@ errors go through `tee` into `<id>.out`, which is kept; its status into
 shell is zsh, bash, sh, ksh or dash, and `sh` stands in for any other. One
 call types at a time; a full-screen program on the screen is refused, and a
 command still running there is waited out, both for no longer than the
-call's timeout. A NUL byte in a command, a path or `workdir` is refused, and
-so is a cache directory, or a tool's folder in it, that group or others can
+call's timeout. A NUL byte in a command, a path, `workdir` or a value of
+`env` is refused, and so is an `env` name that isn't letters, digits and `_`,
+the first no digit, and a cache directory, or a tool's folder in it, that group or others can
 write.
 
 **`shell`.** `timeout` is 90000 ms when left out or 0, and at most that in the

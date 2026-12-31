@@ -95,7 +95,7 @@ func TestShell(t *testing.T) {
 	if !strings.Contains(body, `"watch_url":"https://0tabc.tunneld.domain/_tunneld"`) || !strings.Contains(body, `"exitCode":0`) || strings.Contains(body, `"pid":0`) || !strings.Contains(body, `"pid":`) {
 		t.Errorf("shell = %s, want its watch_url, exit code 0 and pid", body)
 	}
-	for _, file := range []string{".sh", ".pid", ".code", ".part"} {
+	for _, file := range []string{".sh", ".env", ".pid", ".code", ".part"} {
 		if _, err := os.Stat(filepath.Join(cacheDir, "shell", shellID[1]+file)); !os.IsNotExist(err) {
 			t.Errorf("%s%s left behind once the command ended: %v", shellID[1], file, err)
 		}
@@ -109,6 +109,13 @@ func TestShell(t *testing.T) {
 	for _, args := range []string{`{"command":"echo a\u0000b"}`, `{"command":"true","workdir":"/tmp\u0000"}`} {
 		if status, body := tooltest.Call(t, Tool, c, nil, args); status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "NUL byte") {
 			t.Errorf("shell %s = %d %s, want a tool error saying it has a NUL byte", args, status, body)
+		}
+	}
+
+	// Nor is a variable's name that isn't one, or a value with a NUL byte.
+	for _, args := range []string{`{"command":"true","env":{"A B":"c"}}`, `{"command":"true","env":{"A;id;B":"c"}}`, `{"command":"true","env":{"":"c"}}`, `{"command":"true","env":{"A":"b\u0000"}}`} {
+		if status, body := tooltest.Call(t, Tool, c, nil, args); status != 200 || !strings.Contains(body, `"isError":true`) || !strings.Contains(body, "is not a variable name") {
+			t.Errorf("shell %s = %d %s, want a tool error saying the name or its value can't be one", args, status, body)
 		}
 	}
 
@@ -300,6 +307,31 @@ func TestShell(t *testing.T) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%s.pid left behind once its command was stopped: %v", out.ShellID, err)
 		}
+	}
+
+	// Its env is the command's alone, each value as it is, and never on the
+	// screen: not in the box, nor when the shell says the command was
+	// stopped, moved to the background or is done. Its file goes with it.
+	const secret = `s3cr'et $HOME "x"`
+	env := `"env":{"KEY":` + strconv.Quote(secret) + `,"OTHER":"two\nlines"}`
+	if out := call(`{"command":"printf %s \"$KEY|$OTHER\" | wc -c; sh -c 'test -n \"$KEY\"'",` + env + `}`); strings.TrimSpace(out.Output) != strconv.Itoa(len(secret+"|two\nlines")) || exitCode(out) != "0" {
+		t.Errorf("shell with env = %+v, want its values whole, in what it starts too", out)
+	}
+	if out := call(`{"command":"echo \"[$KEY$OTHER]\""}`); out.Output != "[]\n" {
+		t.Errorf("shell after one with env = %+v, want none of it left", out)
+	}
+	for _, args := range []string{`{"command":"sleep 0.6; test -n \"$KEY\"","timeout":200,` + env + `}`, `{"command":"sleep 0.1; test -n \"$KEY\"","background":true,` + env + `}`} {
+		out := call(args)
+		if job := ended(out.ShellID); exitCode(Out{ExitCode: job.Result.ExitCode}) != "0" {
+			t.Errorf("job %s = %+v, want it to have its env", args, job.Result)
+		}
+		call(`{"command":"true"}`)
+		if _, err := os.Stat(filepath.Join(cacheDir, "shell", out.ShellID+".env")); !os.IsNotExist(err) {
+			t.Errorf("%s.env left behind once the command ended: %v", out.ShellID, err)
+		}
+	}
+	if screen, err := agentShell.Terminal(); err != nil || strings.Contains(strings.Join(screen.Screen().Rows, ""), "s3cr") {
+		t.Errorf("the agent shell's screen shows a command's env: %v", err)
 	}
 
 	// Two calls at once take turns: each runs its own command and answers
