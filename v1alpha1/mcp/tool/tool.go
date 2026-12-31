@@ -9,8 +9,11 @@ package tool
 
 import (
 	"context"
+	"errors"
 	"log/slog"
+	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -255,7 +258,7 @@ func (c Context) Logged(ctx context.Context, tool, ended string, start time.Time
 const fileLife = 10 * time.Minute
 
 // FileURL is where the file at path, in a machine tool's cache folder, is
-// fetched from over the tunnel for the next ten minutes, by a URL signed for
+// fetched from, or in upload's sent to, over the tunnel for the next ten minutes, by a URL signed for
 // it: <base>_tunneld/files/<folder>/<name>?expires=…&signature=…. "" while
 // the tunnel or its secret is not known, or for a file not in such a folder.
 func (c Context) FileURL(path string) string {
@@ -270,6 +273,33 @@ func (c Context) FileURL(path string) string {
 	controlled := v1.ControlPath + "files/" + filepath.ToSlash(rel)
 	expires := time.Now().Add(fileLife)
 	return base + strings.TrimPrefix(controlled, "/") + "?expires=" + strconv.FormatInt(expires.Unix(), 10) + "&signature=" + signutil.Signature(c.Cache.Secret(), controlled, expires)
+}
+
+// targetKinds are what a file KeepTarget keeps ends in, by what the link does
+// with the path it holds: downloads the file or the directory there, or
+// writes a file there, new or over one.
+var targetKinds = []string{".file", ".dir", ".create", ".overwrite"}
+
+// KeepTarget keeps path, which a link is to, in a new file in dir, a machine
+// tool's cache folder, ending in kind, one of targetKinds, and answers that
+// file's own path: the router finds what a link is to by it. Those in dir
+// whose links have expired are removed.
+func KeepTarget(dir, kind, path string) (string, error) {
+	entries, _ := os.ReadDir(dir)
+	for _, entry := range entries {
+		if !slices.Contains(targetKinds, filepath.Ext(entry.Name())) {
+			continue
+		}
+		if info, err := entry.Info(); err == nil && time.Since(info.ModTime()) > fileLife {
+			_ = os.Remove(filepath.Join(dir, entry.Name()))
+		}
+	}
+	target, err := os.CreateTemp(dir, "*"+kind)
+	if err != nil {
+		return "", err
+	}
+	_, err = target.WriteString(path)
+	return target.Name(), errors.Join(err, target.Close())
 }
 
 // WatchURL is where a person watches the terminal url names, read-only: the

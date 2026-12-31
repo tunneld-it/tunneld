@@ -13,8 +13,10 @@ import (
 	"cmp"
 	"compress/gzip"
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -34,6 +36,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/iotest"
 	"time"
 
 	"connectrpc.com/connect"
@@ -2509,6 +2512,119 @@ func TestServeFile(t *testing.T) {
 		if tc.status == 200 && (resp.Header.Get("X-Content-Type-Options") != "nosniff" || resp.Header.Get("Content-Security-Policy") != "sandbox") {
 			t.Errorf("%s answered without nosniff and a sandbox: %v", name, resp.Header)
 		}
+	}
+}
+
+// TestReceiveFile pins what is sent to an upload's link: written to the path
+// kept for it, its size and SHA-256 answered; a file there already refused,
+// or replaced with its mode kept, as upload was asked; one that breaks off
+// writing nothing and leaving what was there; only to a URL signed for it or
+// the secret, never to one that downloads a file, and nothing served back.
+func TestReceiveFile(t *testing.T) {
+	cacheDir, dir := t.TempDir(), t.TempDir()
+	t.Setenv(v1.CacheDirEnv, cacheDir)
+	for name, content := range map[string]string{
+		filepath.Join(cacheDir, "upload/1.create"):    filepath.Join(dir, "new.bin"),
+		filepath.Join(cacheDir, "upload/2.create"):    filepath.Join(dir, "taken.txt"),
+		filepath.Join(cacheDir, "upload/3.overwrite"): filepath.Join(dir, "taken.txt"),
+		filepath.Join(cacheDir, "upload/4.create"):    filepath.Join(dir, "gone", "x"),
+		filepath.Join(cacheDir, "upload/5.create"):    filepath.Join(dir, "partial.bin"),
+		filepath.Join(cacheDir, "download/6.file"):    filepath.Join(dir, "taken.txt"),
+		filepath.Join(dir, "taken.txt"):               "was here",
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte(content), 0o640); err != nil {
+			t.Fatal(err)
+		}
+	}
+	secret := []byte("the tunnel's secret")
+	base := controlOf(t, New(), "", WithCache(cacheOf{"x\n", secret, runKey}))
+	signed := func(name string, expires time.Time) string {
+		path := ControlPath + "files/" + name
+		return base + "files/" + name + "?expires=" + strconv.FormatInt(expires.Unix(), 10) + "&signature=" + signutil.Signature(secret, path, expires)
+	}
+	soon := time.Now().Add(10 * time.Minute)
+	put := func(url, auth string, body io.Reader) (int, string) {
+		t.Helper()
+		req, err := http.NewRequest("PUT", url, body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if auth != "" {
+			req.Header.Set("Authorization", auth)
+		}
+		resp, answer := get(t, loopback, req)
+		return resp.StatusCode, answer
+	}
+	for _, tc := range []struct {
+		name, url, auth, sent string
+		status                int
+		file, holds           string
+	}{
+		{"no signature", base + "files/upload/1", "", "x", 401, "new.bin", ""},
+		{"expired", signed("upload/1", time.Now().Add(-time.Second)), "", "x", 401, "new.bin", ""},
+		{"another upload's", strings.Replace(signed("upload/2", soon), "upload/2", "upload/1", 1), "", "x", 401, "new.bin", ""},
+		{"a download's link", signed("download/6", soon), "", "x", 401, "taken.txt", "was here"},
+		{"no such upload", signed("upload/9", soon), "", "x", 404, "", ""},
+		{"a new file", signed("upload/1", soon), "", "\x00\xffbytes", 201, "new.bin", "\x00\xffbytes"},
+		{"it again, there now", signed("upload/1", soon), "", "x", 409, "new.bin", "\x00\xffbytes"},
+		{"one there already", signed("upload/2", soon), "", "x", 409, "taken.txt", "was here"},
+		{"one replaced", signed("upload/3", soon), "", "replaced", 200, "taken.txt", "replaced"},
+		{"the secret", base + "files/upload/3", tokenOf(secret), "", 200, "taken.txt", ""},
+		{"its directory gone", signed("upload/4", soon), "", "x", 500, "", ""},
+	} {
+		status, answer := put(tc.url, tc.auth, strings.NewReader(tc.sent))
+		if status != tc.status {
+			t.Errorf("%s = %d %s, want %d", tc.name, status, answer, tc.status)
+		}
+		if holds, _ := os.ReadFile(filepath.Join(dir, tc.file)); tc.file != "" && string(holds) != tc.holds {
+			t.Errorf("%s: %s holds %q, want %q", tc.name, tc.file, holds, tc.holds)
+		}
+		if status >= 300 {
+			continue
+		}
+		sum := sha256.Sum256([]byte(tc.sent))
+		if want := `{"size":` + strconv.Itoa(len(tc.sent)) + `,"sha256":"` + hex.EncodeToString(sum[:]) + `"}`; strings.TrimSpace(answer) != want {
+			t.Errorf("%s answered %s, want %s", tc.name, answer, want)
+		}
+	}
+	// Windows has no mode bits to keep.
+	if info, err := os.Stat(filepath.Join(dir, "taken.txt")); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o640 {
+		t.Errorf("the file replaced = %v (%v), want its mode kept", info, err)
+	}
+
+	// The sender breaks off part way.
+	req, err := http.NewRequest("PUT", signed("upload/5", soon), io.MultiReader(strings.NewReader("half"), iotest.ErrReader(errors.New("gone"))))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp, err := http.DefaultClient.Do(req); err == nil {
+		_ = resp.Body.Close()
+		t.Errorf("a transfer that broke off = %d, want none", resp.StatusCode)
+	}
+	if resp, _ := ask(t, "GET", signed("upload/1", soon), ""); resp.StatusCode != 404 {
+		t.Errorf("GET of an upload = %d, want 404: nothing is served from it", resp.StatusCode)
+	}
+	// Its partial file goes once the server sees it end.
+	var names []string
+	for range 100 {
+		entries, err := os.ReadDir(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		names = nil
+		for _, entry := range entries {
+			names = append(names, entry.Name())
+		}
+		if len(names) == 2 {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if want := []string{"new.bin", "taken.txt"}; !slices.Equal(names, want) {
+		t.Errorf("the directory holds %v, want %v: nothing of a transfer that broke off", names, want)
 	}
 }
 
