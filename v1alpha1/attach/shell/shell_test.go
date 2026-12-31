@@ -5,6 +5,7 @@ package shell
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"log/slog"
 	"os"
@@ -146,6 +147,56 @@ func TestAttachRunsTheProgram(t *testing.T) {
 
 	if err := target.AttachContainer(t.Context(), "", "", "", strings.NewReader(""), out, &sink{}, true, resize); err != nil {
 		t.Fatalf("AttachContainer() = %v", err)
+	}
+	if got := out.String(); !strings.Contains(got, "TUNNELD_FIXTURE_OK") {
+		t.Errorf("attach wrote %q, want the program's own output", got)
+	}
+}
+
+// slowDoneContext is a context whose Done takes delay to answer. os/exec asks
+// for Done once more after it has started a program, so an attach given one
+// goes on only when a short program is already exiting.
+type slowDoneContext struct {
+	context.Context
+	delay time.Duration
+}
+
+func (c slowDoneContext) Done() <-chan struct{} {
+	time.Sleep(c.delay)
+	return c.Context.Done()
+}
+
+// TestAttachReturnsWhenTheProgramExitsAtOnce pins an attach to a program that
+// has written its output and is exiting before anything has read its
+// terminal: the output still arrives, and the attach returns.
+func TestAttachReturnsWhenTheProgramExitsAtOnce(t *testing.T) {
+	needsPTY(t)
+	path := write(t, t.TempDir(), "tunneld-fixture", 0o755)
+	target, err := New().Open(t.Context(), v1.Origin{Ref: path}, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatalf("Open() = %v", err)
+	}
+	defer func() { _ = target.Close() }()
+
+	// The first run of a new file is slow on macOS, which checks it.
+	if err := exec.Command(path).Run(); err != nil {
+		t.Fatal(err)
+	}
+	out := &sink{}
+	resize := make(chan remotecommand.TerminalSize)
+	close(resize)
+	attached := make(chan error, 1)
+	go func() {
+		ctx := slowDoneContext{Context: t.Context(), delay: 200 * time.Millisecond}
+		attached <- target.AttachContainer(ctx, "", "", "", strings.NewReader(""), out, &sink{}, true, resize)
+	}()
+	select {
+	case err := <-attached:
+		if err != nil {
+			t.Fatalf("AttachContainer() = %v", err)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the attach did not return after its program exited")
 	}
 	if got := out.String(); !strings.Contains(got, "TUNNELD_FIXTURE_OK") {
 		t.Errorf("attach wrote %q, want the program's own output", got)

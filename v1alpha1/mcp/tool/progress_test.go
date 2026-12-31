@@ -192,7 +192,14 @@ func TestProgress(t *testing.T) {
 			t.Errorf("notification %v carries spans before any ended", p.Progress)
 		}
 	}
-	raw, _ := last.Meta["otlp.tunneld.it/logs"].(string)
+	// A record goes on the first notification after it: a tick, when one lands
+	// between the call's line and its end.
+	var raw string
+	for _, p := range sent {
+		if records, ok := p.Meta["otlp.tunneld.it/logs"].(string); ok {
+			raw += records
+		}
+	}
 	var logged struct {
 		ResourceLogs []struct {
 			ScopeLogs []struct {

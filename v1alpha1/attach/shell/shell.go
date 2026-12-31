@@ -404,18 +404,22 @@ func (a *TargetImpl) AttachContainer(ctx context.Context, _, _, _ string, in io.
 	case <-time.After(firstSizeWait):
 	case <-ctx.Done():
 	}
+	// Software flow control off before the program can write a byte, so
+	// nobody's Ctrl-S freezes the screen for everybody else. Not fatal if it
+	// fails: what is lost is a key behaving oddly, where refusing to run the
+	// program at all would lose the origin.
+	//
+	// Never once the program has started: on macOS, a terminal whose settings
+	// are written while its program is exiting with output still unread never
+	// lets the program finish exiting, nor a read of the master return.
+	if err := unmeter(term); err != nil {
+		a.log.Debug("could not turn off flow control", "program", a.ref, "error", err)
+	}
 	err = startOn(cmd, slave)
 	_ = slave.Close()
 	if err != nil {
 		_ = term.Close()
 		return fmt.Errorf("run %s: %w", a.ref, err)
-	}
-	// Software flow control off before the program can write a byte, so
-	// nobody's Ctrl-S freezes the screen for everybody else. Not fatal if it
-	// fails: what is lost is a key behaving oddly, where refusing to run the
-	// program at all would lose the origin.
-	if err := unmeter(term); err != nil {
-		a.log.Debug("could not turn off flow control", "program", a.ref, "error", err)
 	}
 
 	// Published under the lock so Close can reach them, and refused outright
